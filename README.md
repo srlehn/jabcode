@@ -200,14 +200,14 @@ jabcode encode --symbols 0:4x4:0,2:4x4:0 --output cascade.png < payload.bin
 - Decoder build tags are additive. Untagged `Decode` accepts ISO only;
   `jabcode_high_color`, `jabcode_bsi`, and `jabcode_legacy` add their compiled
   routes to the same automatic read. The CLI-only `--only` flag restricts the
-  read to a comma-separated subset of them, for oracle or debugging work.
+  read to a comma-separated subset of them, for debugging and conformance work.
 - `jabcode_high_color` adds decoding of the non-standard ISO-derived 16-
   through 256-color modes. `jabcode_non_iso_encode` adds the public encoder
   profile selector with `hc` and `bsi` output. Use the corresponding decoder
   tag as well when the same binary must read what it writes. Physical
-  robustness decreases with color density: measured capture
-  limits range from camera-grade 16/32 colors to scanner-grade 128 colors,
-  while 256 colors remain pixel-exact only. See `WithColors` for details.
+  robustness decreases with color density: capture limits range from
+  camera-grade 16/32 colors to scanner-grade 128 colors, while 256 colors
+  remain pixel-exact only. See `WithColors` for details.
 - `jabcode_legacy` adds read-only current and pre-v2.0 C-reference formats,
   including docked multi-symbol codes. No legacy encoder is exposed.
 - `jabcode_bsi` adds exact BSI TR-03137 primary and recursively docked-secondary
@@ -220,18 +220,20 @@ jabcode encode --symbols 0:4x4:0,2:4x4:0 --output cascade.png < payload.bin
   by default because the artifacts would grow every dependant binary by 13 MB
   with the ISO catalog alone and by 26 MB where `jabcode_bsi` or
   `jabcode_legacy` add the C-family one. Both forms carry identical bytes; the
-  default pays a one-off multi-second sweep instead, and only when a decode
+  default computes the catalog once at run time instead, and only when a decode
   reaches the GPU parity-matrix path.
 - `Decode` is intended to return errors, not panic, on malformed or hostile
   images. Callers should still bound untrusted image dimensions before decoding.
 - Native large resolution-pyramid reads use Vulkan preprocessing automatically
-  on measured discrete GPUs. There is no GPU build tag or required runtime
-  configuration; smaller images, unavailable Vulkan and unmeasured adapter
-  classes use the CPU path transparently. `GOOS=js` builds compile the same
-  reader with its CPU path and exclude Vulki and purego. Regular Go `js/wasm`
-  is the verified browser target. The OS-only build constraint also selects
-  the CPU files for GopherJS without making a GopherJS execution or language
-  compatibility claim. The native GPU path persists a Vulkan pipeline cache
+  when the selected adapter reports a discrete-GPU device type. There is no GPU
+  build tag or required runtime configuration; smaller images, unavailable
+  Vulkan and software implementations such as llvmpipe use the CPU path
+  transparently. `GOOS=js` builds run the same reader over a WebGPU session
+  when a large enough frame has a browser GPU, and over the CPU path otherwise;
+  Vulki and purego are excluded there. Regular Go `js/wasm` is the tested
+  browser target. The OS-only build constraint also selects the CPU files for
+  GopherJS without making a GopherJS execution or language compatibility
+  claim. The native GPU path persists a Vulkan pipeline cache
   under the user cache directory
   (`vulki/pipeline-*.bin`); set `VULKI_PIPELINE_CACHE=off` to disable it or
   `VULKI_PIPELINE_CACHE_PATH` to relocate it.

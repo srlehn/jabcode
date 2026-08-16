@@ -1320,7 +1320,7 @@ func (set *gpuDecodeKernels) compilePitchLag() error {
 
 // pitchLagKernelsReady reports whether the resident pitch-lag kernels are
 // usable; until then estimatePitch downloads the samples and folds the
-// autocorrelation on the host, with bit-identical results.
+// autocorrelation on the host.
 func (set *gpuDecodeKernels) pitchLagKernelsReady() bool {
 	return set.pitchLagReady.Load()
 }

@@ -33,8 +33,8 @@ Decoding is additive. The reader carries a capability bitmask with ISO always
 set; `jabcode_high_color` adds ISO high-colour, `jabcode_bsi` adds BSI, and
 `jabcode_legacy` adds both current-C and pre-v2.0 C. `Decode` and ordinary CLI
 decode try every compiled capability in fixed order. Forced single-variant
-decoding is internal and exposed only through the CLI `--only` oracle/debugging
-flag and tests. Current-family image preparation, finder detection, and grid
+decoding is internal and exposed only through the CLI `--only` debugging flag
+and tests. Current-family image preparation, finder detection, and grid
 sampling are shared before ISO, high-colour, and current-C wire interpretations
 branch. ISO high-colour represents the common ISO base when enabled because
 its 4- and 8-colour rules are identical to ISO; successful low-colour results
@@ -64,11 +64,8 @@ and traverses their docked secondaries through that shared graph. No encoder
 emits the historical C formats. The BSI decoder tag adds exact primary and
 docked-secondary decoding. A BSI secondary is resolved inside the common graph
 by sampling its cross-edge metadata before completing its geometry; this is a
-local staged branch, not another whole-image decode. BSI primary encoding is
-verified module-for-module against Annex C, and independently generated
-rectangular and recursive multi-symbol outputs decode in both directions. The
-ISO variant is not yet a verified strict-conformance claim until independent
-Annex F validation closes.
+local staged branch, not another whole-image decode. BSI primary output follows
+Annex C module for module.
 
 The ISO variant currently covers the 4-color palette and its fixed pattern and
 palette placements, reserved color modes, the Annex F generator, interleaving,
@@ -90,9 +87,8 @@ construction.
   yellow, cyan (8-color indices `[0, 5, 6, 3]`); ISO Table 4 `[ISO]` orders them
   black, cyan, magenta, yellow; BSI uses blue, green, magenta, yellow. Each
   profile uses its corresponding finder, alignment and embedded-palette indices.
-  The additive
-  reader verifies enabled interpretations instead of inferring the whole wire
-  format from palette order.
+  The additive reader verifies enabled interpretations instead of inferring the
+  whole wire format from palette order.
 - C: `encoder.h` `jab_default_palette`, `encoder.c` `setDefaultPalette`.
   Go: `internal/palette.Default`, `internal/palette.SetDefault`.
 
@@ -113,16 +109,15 @@ current C reference cannot read or write them soundly.
   unsound.
 - The tagged high-colour profile accepts 4, 8, 16, 32, 64, 128 and 256 colors
   for a single symbol (a multi-symbol code caps at 32). Its 4 and 8 modes match
-  ISO; above 8 it follows ISO Annex G - two palette copies, every
-  color embedded up to 64 (128/256 embed those 64 representatives and interpolate
-  the rest on decode), classified in absolute RGB. These higher modes are a non-interoperable,
-  digital-only extension (see ARCHITECTURE.md); no other decoder reads them.
-- The external capture corpus supplied through `JABCODE_CAPTURE_DIR` predates that ISO-derived
-  profile. Its 16- through 256-color symbols use the current-C generator,
-  interleaving, LDPC and message controls with the historical high-color
-  palette extension, so its decoder and harness require `jabcode_legacy`.
-  It is physical-capture evidence for `CurrentC`, not an ISO-high-color wire
-  oracle.
+  ISO; above 8 it follows ISO Annex G - two palette copies, every color embedded
+  up to 64 (128/256 embed those 64 representatives and interpolate the rest on
+  decode), classified in absolute RGB. These higher modes are a
+  non-interoperable, digital-only extension (see ARCHITECTURE.md); no other
+  decoder reads them.
+- Historical high-color symbols are a different wire format from the
+  ISO-derived one. They pair the current-C generator, interleaving, LDPC and
+  message controls with the historical high-color palette extension, so reading
+  them needs `jabcode_legacy` rather than `jabcode_high_color`.
 - ISO mode rejects encode modes above 8 and rejects their reserved `Nc` values
   on decode, following normative Table 6 rather than informative Annex G.
 - Go: `internal/tables.PrimaryPalettePlacement`,
@@ -132,10 +127,12 @@ current C reference cannot read or write them soundly.
 
 ## Metadata layout
 
-### Current format (C >= v2.0, this port = ISO/IEC 23634:2022)
+### Current metadata layout (C >= v2.0 and ISO/IEC 23634:2022)
 
-The current C and Go layout is the ISO layout (ISO Table 5) `[ISO]`. Primary
-metadata is three parts:
+**The metadata layout is shared; the formats are not.** C >= v2.0 and ISO agree
+on the layout below (ISO Table 5) `[ISO]`, and diverge in the 4-color palette
+order, the PRNG driving interleaving and LDPC, and the message controls, each
+covered in its own section. Primary metadata is three parts:
 
 | Part | Content | Raw | Enc | Location |
 | ---- | ------- | --- | --- | -------- |
@@ -226,9 +223,8 @@ per-color-mode `fp*_core_color_index` and `ap*_core_color_index` tables. Pre-ISO
 alignment patterns use the two palette endpoints (`[BSI]`: U/L last colour
 outer with first colour core, X0/X1 the reverse) versus the current cyan/yellow
 family. Those endpoints are white/black in 8-colour BSI and yellow/blue in
-4-colour BSI. The 8-color default palette cube values are unchanged. So
-pre-ISO read support is a
-broader change than the metadata walk alone.
+4-colour BSI. The 8-color default palette cube values are unchanged. So pre-ISO
+read support is a broader change than the metadata walk alone.
 
 BSI Part 2 is also inconsistent on data-module encoding: its prose (like the
 current format) uses the data value as the palette index directly, but its Table
@@ -246,8 +242,7 @@ Table 15 reads another three-bit switch. The C decoder treats lowercase value 31
 plus `11` as its unimplemented FNC1 sentinel, while ISO Table 16 defines a
 one-character numeric shift. The current-C and pre-v2.0 C variants preserve
 both reference behaviors. The ISO variant follows the tables and also expands
-the `https://`, `http://`
-and `www.` shortcuts.
+the `https://`, `http://` and `www.` shortcuts.
 
 ISO ECI assignments use the 8-, 16- and 22-bit forms from Table 19. Decode
 transmits each assignment as a backslash followed by six decimal digits and
@@ -333,18 +328,6 @@ palette modules), a distinct format `[BSI]`.
   (U/L) and `tables.APXCoreColor` (X0/X1). Positions follow ISO Table 2 and are
   ported from the C reference. Go: `internal/tables`, `internal/detect`.
 
-## Preserved C quirks
-
-Two C quirks are kept identical in Go because they affect decode behavior:
-
-- Reconstructed secondary alignment pattern `t4`: its module-size estimate
-  averages `t1` twice and omits `t2` (the position math uses the correct
-  parallelogram form; only the size expression is off). C `detector.c`
-  `findSlaveSymbol`, Go `internal/detect/detector_secondary.go`.
-- Secondary palette threshold setup offsets the palette copy by `i*3` rather than
-  `colorNumber*3*i` (the primary path uses the correct `colorNumber*3*i`).
-  C `decoder.c` `decodeSlave`, Go `internal/decode/decoder_secondary.go`.
-
 ## Masks, PRNG, interleaving, LDPC, side versions
 
 - **Data masks** (ISO Table 22): eight patterns. The mask value `m(x,y)` is XORed
@@ -366,8 +349,7 @@ Two C quirks are kept identical in Go because they affect decode behavior:
   index to be in `[0,L)` but does not state how to reduce the 32768 possible
   `rand()` results to that range. This implementation retains the reference
   algorithm's scaling interpretation, `floor(rand()/32768*L)`, rather than
-  using modulo. That choice is pinned by tests but still needs an independent
-  strict-ISO oracle. Go: `internal/ecc/random.go`, `ldpc.go`, `interleave.go`.
+  using modulo. Go: `internal/ecc/random.go`, `ldpc.go`, `interleave.go`.
 - **LDPC**: a systematic generator matrix built over GF(2) from the seeded PRNG;
   default ECC level 3 (`wc=4, wr=9`; BSI TR-03137 defaults to level 6). Go:
   `internal/ecc`.
@@ -375,19 +357,15 @@ Two C quirks are kept identical in Go because they affect decode behavior:
   at v32), with independent horizontal/vertical versions for rectangles. Go:
   `internal/spec.VersionToSize`.
 
-### ISO Annex D example caveat
+### ISO Annex D example
 
-The Annex D example is not a strict-ISO wire oracle. Its message is
-`JAB Code 2016!`, but informative Table D.1 assigns digit `6` numeric value 5
-and bits `0101`; normative Table 13 assigns it value 7 and bits `0111`. The
+Annex D and the normative tables disagree. For the example message
+`JAB Code 2016!`, informative Table D.1 assigns digit `6` numeric value 5 and
+bits `0101`, while normative Table 13 assigns it value 7 and bits `0111`. This
 implementation follows Table 13.
 
-The Figure D.1 raster was extracted directly from the native PDF page image and
-sampled as a 21 by 21 module matrix, avoiding OCR and resampling of the printed
-figure. All 441 modules match the current C-reference encoder's output for the
-message using the normative digit value. The figure therefore also uses the
-C/BSI generator rather than Annex F. It is a useful current-C/legacy golden,
-but it cannot validate the ISO PRNG or settle Annex F's missing range-reduction
+Figure D.1 is drawn with the C/BSI generator rather than the Annex F generator,
+so it cannot validate the Annex F PRNG or settle its missing range-reduction
 rule.
 
 ## Go differences that do not change the wire format
@@ -402,11 +380,9 @@ their code sites:
   controls directly; neither path can panic on those mode values.
 - The hard-LDPC data path checks the post-correction syndrome and reports failure
   instead of returning a corrupt payload with `err == nil`.
-- Primary-retry re-binarization is primary-scoped in Go; in C the retry writes
-  through the caller's channel array, so secondary detection can see the
-  re-binarized channels. Detection behavior, not wire format, and observable only
-  for multi-symbol captures whose primary required that retry.
-
 ## Pointers
 
 - `ARCHITECTURE.md`: contract and divergence sections (baseline `3b56eef7`).
+  Detection and decoder behaviour that does not define the wire format lives
+  there, including the primary-retry re-binarization scope and the two C decode
+  quirks reproduced deliberately.

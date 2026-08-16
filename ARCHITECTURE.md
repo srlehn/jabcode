@@ -215,58 +215,59 @@ files without implying a GopherJS runtime compatibility claim. Regular Go
 `js/wasm` is the tested browser execution path.
 For a native frame of at least 1024 by 1024 pixels, automatic selection lazily
 opens Vulkan once and uses it only when the selected adapter reports a
-discrete-GPU device type; smaller work, unavailable Vulkan, CPU implementations
-such as llvmpipe, and currently unmeasured adapter classes use CPU. One retained
+discrete-GPU device type; smaller work, unavailable Vulkan and CPU
+implementations such as llvmpipe use the CPU path. One retained
 GPU workspace is leased to a decode and cached for another same-sized call. It
 uploads the finest pyramid image once, derives every half-resolution level on
-the device,
-and runs each upright level's complete raw, average-RGB, descreen and print
-finder ladder against one detector state. The finder row scan runs on the
-device against the resident packed masks. Its arithmetic was built as an exact
-reformulation of the CPU detector's float64 (integer forms where a rational
-margin exists, software binary64 elsewhere), so today's hit records restore to
-walk order bit-identically; routes without a device session keep the CPU scan.
+the device, and runs each upright level's complete raw, average-RGB, descreen
+and print finder ladder against one detector state. The finder row scan runs on
+the device against the resident packed masks; routes without a device session
+keep the CPU scan.
 The finder-window RGB reduction writes its three averages straight into the
 next binarizer pass's parameter block, so the adaptive retry is one submission
 and those thresholds do not make a download-upload round trip. Diagnostics may
 still request the three values with their other evidence.
-The per-hit cross-check chain and the descreen tier's pitch autocorrelation fold
-were built the same way. **That agreement is a property of how these kernels
-were written, not a contract on what may replace them:** a device tier may
-diverge from its CPU counterpart in arithmetic, sampling or search order where
-that decodes more or decodes faster, and the acceptance gate is the capture
-census, not equality with the CPU path.
+
+**No device stage is contracted bit for bit against its CPU counterpart.**
+Kernels compute in native f32 while the CPU detector uses float64, so a device
+tier may decide a threshold case differently, and it may diverge in arithmetic,
+sampling or search order where that decodes more or decodes faster. What is
+contracted is the outcome: a tier may not change whether a candidate survives,
+and the acceptance gate is the capture census, not equality with the CPU
+path.
 
 Every route context replays the chains and the fold on the device, falling back
 to the CPU twin only where there is no device or the kernels have not finished
-compiling. Replay was once reserved for the borrowed-device constructions on a
-measurement that proved to have the wrong sign: what drives the cost is how many
-candidate hits the scan produces, and the CPU twin pays for every rejected one,
-so scan-only is around a quarter slower on full-resolution captures and roughly
-four times slower on dense small-module symbols. Each finder family's chain is
-its own kernel module (a family
-compiled out of the decoder embeds no chain module), and the chain kernels
-still compile in the background at workspace creation to keep the
-persistent pipeline cache warm; nothing ever blocks on their compilation.
+compiling. What drives the cost of the CPU twin is the number of candidate hits
+the scan produces, because the twin pays for every rejected one. Each finder
+family's chain is its own kernel module, and a family compiled out of the
+decoder embeds no chain module. The chain kernels compile in the background at
+workspace creation to keep the persistent pipeline cache warm; nothing ever
+blocks on their compilation.
 Record readback is sized to the actual hit count, and a pass whose records
 overflow the capacity grows the buffers to the reported count and rescans
 the still resident masks once; only a pathological canvas or a failed
-growth keeps the bit-identical CPU row walk for that pass. The scan's
+growth keeps the CPU row walk for that pass. The scan's
 arrival-order records are validated and restored to channel, row and
 sequence order on the host before replay. Each hit retains its original
 record index so device chain outcomes remain mapped to the correct hit.
-Only those records, the packed binary masks, compact
-finder-neighborhood and pitch reductions, and pixels required by a host
-fallback or diagnostics cross back. Resident geometry, sampling, metadata and
-payload stages consume their inputs where they already are; the packed masks
-expand into byte masks lazily, only when a fallback walk, a vertical scan or
-diagnostics reads mask pixels. The descreen
-tier's lattice-pitch autocorrelation also folds on the device in the same
-softfloat64 arithmetic (per-line means round-trip through the host, whose
-native divisions the small-divisor softfloat cannot reproduce), so an
-estimate downloads only line sums and the summed lags; until those kernels
-warm, or on any device failure, the estimate downloads the samples and
-folds on the host with bit-identical results.
+Resident geometry, sampling, metadata and payload stages consume their inputs
+where they already are. The descreen tier's lattice-pitch autocorrelation also
+folds on the device, so an estimate returns only line sums and the summed lags;
+until those kernels warm, or on any device failure, the estimate falls back to
+folding the samples on the host.
+
+**The transfers that remain are violations of the transfer contract, not
+permitted behaviour.** The contract for the device decode route is one
+host-to-device upload and one compact device-to-host download per image, with
+no exemption for a failed decode, a fallback route, a diagnostic route or
+initialization. What still crosses is the scan's arrival-order records, the
+packed binary masks, the finder-neighborhood and pitch reductions, and the
+pixels a host fallback or diagnostics materializes after the fact - the packed
+masks expand into byte masks lazily, only when a fallback walk, a vertical scan
+or diagnostics reads mask pixels. Each of these exists because a host stage
+still consumes it, and each disappears when that stage moves onto the device.
+Treat them as the remaining work, not as design.
 Routes run concurrently: each leases a route context sized for its
 canvas from the workspace pool, owning the parameter buffer, binding sets,
 resident binarizer and finder-pass preparer it mutates, while the device, the
@@ -731,22 +732,17 @@ the colour count so its 4- and 8-colour paths stay identical to ISO:
 With every embedded colour captured exactly and the interpolation
 (`interpolatePalette`, for 128/256) reconstructing the rest from correct anchors,
 all counts round-trip across a payload sweep on pixel-exact synthetic input.
-Physical robustness shrinks with the palette and is measured on the committed
-real-capture set (an external corpus supplied through `JABCODE_CAPTURE_DIR`,
-frontal well-lit captures at
-maximum ECC): a phone camera photographing a display reads 16 colours reliably
+Physical robustness shrinks with the palette, at frontal well-lit capture and
+maximum ECC: a phone camera photographing a display reads 16 colours reliably
 and 32 marginally, the same camera on a laser print reads up to 32, a flatbed
 scan reads up to 128, and 256 decodes only pixel-exact digital images. The
-measured mechanism is classification density, not geometry: on verified
-true-grid samples, the data-module bit error rate against the re-encoded
-ground truth crosses what the strongest LDPC setting (wc/wr 6/7, soft retry
-included) corrects at roughly 7 percent - decoding capture rows measure
-0.063-0.069, the nearest failing camera rows 0.072-0.086, and display
-128c/256c reach 0.19-0.21. The higher palettes pack the RGB cube to about one
-quantisation step between neighbours (256 colours on roughly 8x8x4 levels), so
-capture noise and illumination casts collapse adjacent colours. Treat 64c+ as
-a lossless synthetic container or at most scanner-grade codes, not
-camera-scannable ones. Finder detection needs no change - the finder
+limiting mechanism is classification density, not geometry: even on a
+geometrically correct grid the data-module error rate crosses what the strongest
+LDPC setting corrects, because the higher palettes pack the RGB cube to about
+one quantisation step between neighbours and capture noise and illumination
+casts then collapse adjacent colours. Treat 64c+ as a lossless synthetic
+container or at most scanner-grade codes, not camera-scannable ones. Finder
+detection needs no change - the finder
 cores carry the same physical colours in every mode. The palette-placement order
 is the identity beyond the eight reference-shuffled slots, shared by encoder and
 decoder. These codes are not interoperable - no other decoder reads them (the
@@ -815,11 +811,19 @@ in two deliberate ways:
   secondaries on the first-pass channels. Observable only for a multi-symbol
   code whose primary needed the retry.
 
-Everything else in the current-C variant matches C
-behaviour, including a couple of decode quirks preserved verbatim; those are
-flagged with a "kept
-identical" comment at their code sites. ISO is the default encoder format and
-the always-present first decoder capability.
+Two C decode quirks are reproduced deliberately, because they change what the
+reference decoder reads rather than what the encoder writes, and a reader that
+"fixed" them would disagree with every existing C-produced symbol:
+
+- **Reconstructed secondary alignment pattern `t4`.** Its module-size estimate
+  averages `t1` twice and omits `t2`; the position math uses the correct
+  parallelogram form, so only the size expression is affected.
+- **Secondary palette threshold setup** offsets the palette copy by `i*3`
+  rather than `colorNumber*3*i`, which the primary path gets right.
+
+Both are flagged with a "kept identical" comment at their code sites. Everything
+else in the current-C variant matches C behaviour. ISO is the default encoder
+format and the always-present first decoder capability.
 
 ### Robustness extensions beyond the C reference
 

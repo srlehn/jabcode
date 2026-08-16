@@ -830,10 +830,9 @@ func (preparer *gpuFinderPassPreparer) estimatePitch() (int, int, error) {
 	if minDim < 4 {
 		return 0, 0, nil
 	}
-	// The resident fold follows the per-hit chains: bit-identical either way,
-	// so it rides the same policy rather than being decided separately, and
-	// falls back to the CPU twin whenever the pitch-lag kernels are not
-	// compiled yet.
+	// The resident fold follows the per-hit chains' policy rather than being
+	// decided separately, and falls back to the CPU twin whenever the pitch-lag
+	// kernels are not compiled yet.
 	if !preparer.resident.binarizer.scanOnly && preparer.kernels.pitchLagKernelsReady() {
 		if px, py, err := preparer.estimatePitchResident(minDim); err == nil {
 			return px, py, nil
@@ -844,8 +843,9 @@ func (preparer *gpuFinderPassPreparer) estimatePitch() (int, int, error) {
 }
 
 // estimatePitchResident folds the autocorrelation on the device and
-// downloads only the summed lags; the result is bit-identical to
-// estimatePitchDownloaded.
+// downloads only the summed lags. It answers the same dominant lag as
+// estimatePitchDownloaded without reproducing its arithmetic exactly, so a
+// near-tie between two lags may fall either way.
 func (preparer *gpuFinderPassPreparer) estimatePitchResident(minDim int) (int, int, error) {
 	rows, columns, maxLag, err := preparer.pitchResidentACF(minDim)
 	if err != nil {

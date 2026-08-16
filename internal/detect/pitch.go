@@ -86,8 +86,9 @@ func dominantLag(lines [][]float64, maxLag int) int {
 }
 
 // acfAccumulate sums the per-line biased autocorrelations over lags
-// [0, maxLag]. The GPU pitch estimator reproduces this fold bit for bit in
-// its softfloat kernels; keep the accumulation order in sync.
+// [0, maxLag]. The GPU pitch estimator folds the same way; the two are not
+// contracted bit for bit, but a reordering here changes which lag wins on a
+// near-tie, so keep the accumulation order in sync.
 func acfAccumulate(lines [][]float64, maxLag int) []float64 {
 	acf := make([]float64, maxLag+1)
 	// Centring once per line rather than inside the lag sweep removes two
