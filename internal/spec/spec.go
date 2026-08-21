@@ -87,12 +87,13 @@ const (
 )
 
 // PaletteCopies returns how many redundant copies of the colour palette a symbol
-// embeds. The 4- and 8-colour modes embed four (the reference layout), matching
-// the C library exactly. The higher modes embed two, following ISO/IEC 23634
-// Annex G ("128 modules reserved for two colour palettes"): with two copies the
-// up-to-64 embedded colours fit the primary symbol's fixed metadata region, which
-// four copies overflow. The count is the same on encode and decode, so the
-// palette round-trips.
+// embeds. The 4- and 8-colour modes embed four, which ISO/IEC 23634 4.3.9
+// requires outright. The higher modes embed two: ISO covers them only in
+// informative Annex G, whose budget is 128 modules for two palettes, while BSI
+// TR-03137 Part 2 3.3.8 says normatively that two shall be placed. With two
+// copies the up-to-64 embedded colours fit the primary symbol's fixed metadata
+// region, which four copies overflow. The count is the same on encode and
+// decode, so the palette round-trips.
 func PaletteCopies(colorNumber int) int {
 	if colorNumber <= 8 {
 		return ColorPaletteNumber
@@ -102,9 +103,11 @@ func PaletteCopies(colorNumber int) int {
 
 // PaletteFinderColors returns how many of a symbol's palette colors are carried
 // by the finder (primary) or alignment (secondary) patterns rather than embedded
-// in the metadata region. The reference 4/8-color layout carries the first two
-// there; the higher modes carry none, because their finder cores are not palette
-// colors 0 and 1 (ISO/IEC 23634 Annex G embeds every color in the palettes).
+// in the metadata region. ISO/IEC 23634 4.3.9 has each embedded palette carry
+// every colour "except the two colours used by the nearest finder pattern or
+// alignment pattern U or L", so the 4- and 8-colour modes carry two there. The
+// higher modes carry none, because their finder cores are not palette colors 0
+// and 1 (ISO/IEC 23634 Annex G embeds every color in the palettes).
 func PaletteFinderColors(colorNumber int) int {
 	if colorNumber <= 8 {
 		return 2
