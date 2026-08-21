@@ -117,24 +117,44 @@ func statusName(s int) string {
 	}
 }
 
+// diagSymbolPaletteLayout reports how many palette copies a symbol actually
+// carries. The count comes from the buffer rather than from the number of copies
+// the mode embeds, because a symbol whose embedded copies do not cover all four
+// spatial corners expands them so that each corner has its own: reading the
+// embedded count instead would dump one region twice and never show the other.
 func diagSymbolPaletteLayout(symbol *core.DecodedSymbol) (colorNumber, copies int, ok bool) {
 	if symbol == nil || len(symbol.Palette) == 0 || symbol.Meta.NC < 0 || symbol.Meta.NC > 7 {
 		return 0, 0, false
 	}
 	colorNumber = 1 << (symbol.Meta.NC + 1)
-	copies = spec.PaletteCopies(colorNumber)
-	if copies <= 0 || len(symbol.Palette) < colorNumber*3*copies {
+	copies, ok = paletteCopiesInBuffer(len(symbol.Palette), colorNumber)
+	if !ok {
 		return 0, 0, false
 	}
 	return colorNumber, copies, true
 }
 
+// paletteCopiesInBuffer returns the whole palette copies a buffer holds. A
+// length that is not a whole number of copies is a truncated or foreign buffer,
+// not a smaller palette.
+func paletteCopiesInBuffer(length, colorNumber int) (copies int, ok bool) {
+	size := colorNumber * 3
+	if size <= 0 || length%size != 0 {
+		return 0, false
+	}
+	copies = length / size
+	if copies < 1 || copies > spec.ColorPaletteNumber {
+		return 0, false
+	}
+	return copies, true
+}
+
 // diagPalette reports the embedded palette copies against the canonical
 // palette, including their cross-copy disagreement.
 func diagPalette(w io.Writer, pal []byte, colorNumber int, variant wire.Variant) {
-	copies := spec.PaletteCopies(colorNumber)
+	copies, ok := paletteCopiesInBuffer(len(pal), colorNumber)
 	canonical := palette.SetDefaultVariant(colorNumber, variant)
-	if copies <= 0 || canonical == nil || len(pal) < colorNumber*3*copies {
+	if !ok || canonical == nil {
 		diagLogf(w, "  palette dump skipped (colorNumber=%d len=%d)", colorNumber, len(pal))
 		return
 	}

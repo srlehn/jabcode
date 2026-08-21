@@ -536,23 +536,33 @@ func TestDiagHighColorClassificationUsesEveryPaletteCopy(t *testing.T) {
 	}
 }
 
+// TestDiagSymbolPaletteLayout covers both palette shapes a symbol can hand the
+// diagnostics: the copies the mode embeds, and the per-corner expansion a
+// high-colour secondary carries. The count has to come from the buffer, or the
+// dump shows one region twice and hides the other.
 func TestDiagSymbolPaletteLayout(t *testing.T) {
-	for _, colors := range []int{8, 128} {
+	for _, tc := range []struct {
+		colors, copies int
+	}{
+		{8, spec.PaletteCopies(8)},
+		{128, spec.PaletteCopies(128)},
+		{128, spec.ColorPaletteNumber},
+	} {
 		sym := &core.DecodedSymbol{
-			Palette: make([]byte, colors*3*spec.PaletteCopies(colors)),
+			Palette: make([]byte, tc.colors*3*tc.copies),
 		}
-		sym.Meta.NC = spec.Log2Int(colors) - 1
+		sym.Meta.NC = spec.Log2Int(tc.colors) - 1
 		gotColors, gotCopies, ok := diagSymbolPaletteLayout(sym)
 		if !ok {
-			t.Fatalf("colors %d layout rejected", colors)
+			t.Fatalf("colors %d in %d copies: layout rejected", tc.colors, tc.copies)
 		}
-		if gotColors != colors || gotCopies != spec.PaletteCopies(colors) {
-			t.Fatalf("colors %d layout = (%d,%d), want (%d,%d)",
-				colors, gotColors, gotCopies, colors, spec.PaletteCopies(colors))
+		if gotColors != tc.colors || gotCopies != tc.copies {
+			t.Fatalf("colors %d in %d copies: layout = (%d,%d), want (%d,%d)",
+				tc.colors, tc.copies, gotColors, gotCopies, tc.colors, tc.copies)
 		}
 		sym.Palette = sym.Palette[:len(sym.Palette)-1]
 		if _, _, ok := diagSymbolPaletteLayout(sym); ok {
-			t.Fatalf("colors %d truncated palette accepted", colors)
+			t.Fatalf("colors %d in %d copies: truncated palette accepted", tc.colors, tc.copies)
 		}
 	}
 }
