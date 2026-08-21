@@ -561,8 +561,11 @@ var SymbolPos = [61]image.Point{
 	{5, 0},
 }
 
-// SecondaryPalettePosition gives the position of the first 32 palette modules
-// in a secondary symbol.
+// SecondaryPalettePosition gives the placement order inside one of a secondary
+// symbol's four 32-module palette regions. Its 32 coordinates are the serpentine
+// walk of the upper-left region in ISO/IEC 23634:2022 Figure G.2 (column x=4
+// downwards, x=5 upwards, x=6 down, x=7 up); the other three regions are its
+// rotations. The length is the region size, not a colour ceiling.
 var SecondaryPalettePosition = [32]image.Point{
 	{4, 5},
 	{4, 6},
@@ -596,4 +599,45 @@ var SecondaryPalettePosition = [32]image.Point{
 	{7, 7},
 	{7, 6},
 	{7, 5},
+}
+
+// SecondaryPaletteModules returns the modules carrying secondary palette colour
+// i, one per embedded copy, and how many of them there are.
+//
+// The four regions of Figure G.2 hold 128 modules for two palettes of up to 64
+// colours (ISO/IEC 23634:2022 G.3), so each colour is embedded twice. BSI
+// TR-03137 Part 2 3.4.4 states the pairing normatively for the same layout: the
+// two copies go in diagonally opposite regions, the palette's first half in one
+// diagonal pair and its second half in the other. The 4- and 8-colour modes
+// instead embed four copies, one per region, at the placement ISO fixes for the
+// modes it defines; they are identified by firstColor, since only they carry
+// palette colours 0 and 1 in the alignment patterns.
+func SecondaryPaletteModules(i, firstColor, paletteCount, width, height int) (pts [4]image.Point, n int) {
+	rotations := func(p image.Point) [4]image.Point {
+		return [4]image.Point{
+			{p.X, p.Y},
+			{width - 1 - p.Y, p.X},
+			{width - 1 - p.X, height - 1 - p.Y},
+			{p.Y, height - 1 - p.X},
+		}
+	}
+	if firstColor > 0 {
+		return rotations(SecondaryPalettePosition[i-firstColor]), 4
+	}
+	half := paletteCount / 2
+	if i < half {
+		r := rotations(SecondaryPalettePosition[i])
+		return [4]image.Point{r[0], r[2]}, 2
+	}
+	r := rotations(SecondaryPalettePosition[i-half])
+	return [4]image.Point{r[1], r[3]}, 2
+}
+
+// SecondaryPaletteFits reports whether a secondary symbol's embedded palette
+// addresses only positions the regions actually have.
+func SecondaryPaletteFits(firstColor, paletteCount int) bool {
+	if firstColor > 0 {
+		return paletteCount-firstColor <= len(SecondaryPalettePosition)
+	}
+	return (paletteCount+1)/2 <= len(SecondaryPalettePosition)
 }

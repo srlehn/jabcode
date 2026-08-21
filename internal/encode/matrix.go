@@ -235,18 +235,16 @@ func (e *encoder) placePaletteAndMetadata(index int, set func(int, int, byte)) {
 		return
 	}
 
-	// Secondary symbol: palette is placed at up to four rotations around the
-	// border - one per embedded copy (four for 4/8-color, two for the higher
-	// modes). In 4/8-color symbols the first two colors live in the alignment
+	// Secondary symbol: the palette is placed in the four regions around the
+	// border. In 4/8-color symbols the first two colors live in the alignment
 	// patterns, so the position table starts at color 2; the higher modes embed
 	// every color here (ISO Annex G), so it starts at color 0.
 	firstColor := spec.PaletteFinderColors(e.colors)
 	for i := firstColor; i < paletteCount; i++ {
-		pos := tables.SecondaryPalettePosition[i-firstColor]
 		color := palIndex[tables.SecondaryPalettePlacementIndexVariant(i, e.colors, e.format.Variant())%e.colors]
-		rot := [4][2]int{{pos.X, pos.Y}, {w - 1 - pos.Y, pos.X}, {w - 1 - pos.X, h - 1 - pos.Y}, {pos.Y, h - 1 - pos.X}}
-		for p := range copies {
-			set(rot[p][0], rot[p][1], color)
+		pts, n := tables.SecondaryPaletteModules(i, firstColor, paletteCount, w, h)
+		for _, pt := range pts[:n] {
+			set(pt.X, pt.Y, color)
 		}
 	}
 }

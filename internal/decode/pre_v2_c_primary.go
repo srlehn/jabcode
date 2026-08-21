@@ -9,6 +9,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/tables"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -18,17 +19,6 @@ const (
 	preV2CPaletteCopies              = 2
 	preV2CLogicalPaletteCopies       = 4
 )
-
-var preV2CSecondaryPalettePositions = [32]image.Point{
-	image.Pt(4, 5), image.Pt(4, 6), image.Pt(4, 7), image.Pt(4, 8),
-	image.Pt(4, 9), image.Pt(4, 10), image.Pt(4, 11), image.Pt(4, 12),
-	image.Pt(5, 12), image.Pt(5, 11), image.Pt(5, 10), image.Pt(5, 9),
-	image.Pt(5, 8), image.Pt(5, 7), image.Pt(5, 6), image.Pt(5, 5),
-	image.Pt(6, 5), image.Pt(6, 6), image.Pt(6, 7), image.Pt(6, 8),
-	image.Pt(6, 9), image.Pt(6, 10), image.Pt(6, 11), image.Pt(6, 12),
-	image.Pt(7, 12), image.Pt(7, 11), image.Pt(7, 10), image.Pt(7, 9),
-	image.Pt(7, 8), image.Pt(7, 7), image.Pt(7, 6), image.Pt(7, 5),
-}
 
 // PreV2CPrimaryObservation is a sampled pre-v2.0 C-reference primary whose
 // metadata and palette are established but whose payload correction has not
@@ -338,7 +328,7 @@ func readPreV2CSecondaryPalette(matrix *core.Bitmap, symbol *core.DecodedSymbol,
 	colorNumber := 1 << (symbol.Meta.NC + 1)
 	physical := make([]byte, colorNumber*3*preV2CPaletteCopies)
 	for colorIndex := 0; colorIndex < min(colorNumber, 64); colorIndex++ {
-		pos := preV2CSecondaryPalettePositions[colorIndex/2]
+		pos := tables.SecondaryPalettePosition[colorIndex/2]
 		var x, y int
 		if colorIndex%2 == 0 {
 			x, y = pos.X, pos.Y

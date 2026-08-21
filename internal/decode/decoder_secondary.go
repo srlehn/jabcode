@@ -1,8 +1,6 @@
 package decode
 
 import (
-	"image"
-
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
@@ -14,10 +12,9 @@ func readColorPaletteInSecondary(matrix *core.Bitmap, symbol *core.DecodedSymbol
 	// Ports readColorPaletteInSlave in decoder.c.
 	colorNumber := 1 << (symbol.Meta.NC + 1)
 	firstColor := spec.PaletteFinderColors(colorNumber)
-	// The secondary palette-position table places a bounded number of embedded
-	// colors; beyond that the layout is undefined, so those symbols cannot be a
-	// docked secondary. Reject rather than index the table OOB.
-	if min(colorNumber, 64)-firstColor > len(tables.SecondaryPalettePosition) {
+	// The four palette regions hold 32 modules each; a palette that would address
+	// past them has no defined layout, so reject rather than index the table OOB.
+	if !tables.SecondaryPaletteFits(firstColor, min(colorNumber, 64)) {
 		return MetadataFailed
 	}
 	copies := spec.PaletteCopies(colorNumber)
@@ -33,20 +30,13 @@ func readColorPaletteInSecondary(matrix *core.Bitmap, symbol *core.DecodedSymbol
 		}
 	}
 
-	for colorCounter := firstColor; colorCounter < min(colorNumber, 64); colorCounter++ {
+	paletteCount := min(colorNumber, 64)
+	for colorCounter := firstColor; colorCounter < paletteCount; colorCounter++ {
 		ci := tables.SecondaryPalettePlacementIndexVariant(colorCounter, colorNumber, symbol.WireVariant) % colorNumber
-		pos := tables.SecondaryPalettePosition[colorCounter-firstColor]
-		// The palette is placed at up to four rotations around the border, one per
-		// embedded copy. Skip any rotation landing outside the matrix so a
-		// wrongly-sized symbol fails downstream, not by indexing out of range.
-		rot := [4]image.Point{
-			{pos.X, pos.Y},
-			{matrix.Width - 1 - pos.Y, pos.X},
-			{matrix.Width - 1 - pos.X, matrix.Height - 1 - pos.Y},
-			{pos.Y, matrix.Height - 1 - pos.X},
-		}
-		for pIndex := range copies {
-			pt := rot[pIndex]
+		// Skip any position landing outside the matrix so a wrongly-sized symbol
+		// fails downstream, not by indexing out of range.
+		pts, n := tables.SecondaryPaletteModules(colorCounter, firstColor, paletteCount, matrix.Width, matrix.Height)
+		for pIndex, pt := range pts[:n] {
 			if pt.X < 0 || pt.Y < 0 || pt.X >= matrix.Width || pt.Y >= matrix.Height {
 				continue
 			}

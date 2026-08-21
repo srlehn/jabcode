@@ -15,12 +15,6 @@ import (
 const (
 	defaultColorNumber = 8
 	defaultModuleSize  = 12
-	// maxCurrentSecondaryColors is the largest color count usable in a
-	// current-family multi-symbol code.
-	// A docked secondary places its palette at the fixed positions of a 32-entry
-	// table, so it embeds at most 32 colors. The BSI layout carries 64 palette
-	// representatives and supports every configured color count.
-	maxCurrentSecondaryColors = 32
 )
 
 // Encoder encodes data into a JAB Code. Configure it with the With* options;
@@ -88,9 +82,9 @@ type Option func(*Encoder)
 // about one quantization step between neighbors, so camera noise and
 // illumination casts collapse adjacent colors). Use the higher modes as a
 // lossless digital container, or at most scanner-grade codes; prefer 4 or 8
-// for anything camera-scanned or when the other end is not this library. A
-// current-family multi-symbol code caps at 32 colors. The BSI profile uses its
-// separate two-palette secondary layout and supports every listed color count.
+// for anything camera-scanned or when the other end is not this library. Every
+// listed color count works in a docked cascade as well as a single symbol, in
+// both the current family and the BSI profile.
 func WithColors(n int) Option { return func(e *Encoder) { e.colors = n } }
 
 // WithModuleSize sets the side length, in pixels, of each module.
@@ -196,10 +190,6 @@ func (e *Encoder) validate() error {
 	if e.format == wire.EncodeISO23634 && e.colors > 8 {
 		return errors.New("jabcode: ISO/IEC 23634 reserves module color modes above 8 colors")
 	}
-	if e.symbolNumber > 1 && e.format != wire.EncodeBSI && e.colors > maxCurrentSecondaryColors {
-		return fmt.Errorf("jabcode: multi-symbol codes support at most %d colors, not %d (the docked-secondary palette layout has no positions beyond that)",
-			maxCurrentSecondaryColors, e.colors)
-	}
 	if len(e.controls) > 0 {
 		if e.format != wire.EncodeISO23634 {
 			return errors.New("jabcode: structured controls require the ISO/IEC 23634 encoder")
@@ -216,9 +206,8 @@ func (e *Encoder) validate() error {
 
 // Encode encodes data into a JAB Code image, single or multi-symbol, at any ECC
 // level. The default ISO format supports 4 and 8 colors; the tagged high-color
-// format adds 16/32/64/128/256 as described by WithColors. Current-family
-// multi-symbol output caps at 32 colors; tagged BSI output uses its distinct
-// secondary palette layout through 256 colors.
+// format adds 16/32/64/128/256 as described by WithColors, in a docked cascade
+// as well as a single symbol.
 func (e *Encoder) Encode(data []byte) (image.Image, error) {
 	if len(data) == 0 {
 		return nil, errors.New("jabcode: no input data")

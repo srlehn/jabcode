@@ -747,10 +747,12 @@ cores carry the same physical colours in every mode. The palette-placement order
 is the identity beyond the eight reference-shuffled slots, shared by encoder and
 decoder. These codes are not interoperable - no other decoder reads them (the
 reference is broken for the reasons above) - so the CLI warns on stderr and
-`WithColors` documents it. A current-family docked secondary caps at 32
-colours, the size of its palette-position table. BSI uses its separate
-two-palette secondary layout and carries up to 64 representatives for all
-specified colour modes through 256.
+`WithColors` documents it. A docked secondary embeds its palette the way
+ISO/IEC 23634:2022 Figure G.2 and BSI TR-03137 Part 2 3.4.4 lay it out: four
+regions of 32 modules, each colour placed twice in diagonally opposite regions,
+the palette's first half in one diagonal pair and its second half in the other.
+That carries the 64 representatives every mode reduces to, so the current family
+and BSI both reach 256 colours in a cascade.
 
 *Message controls, ECI and FNC1.* The current-C and pre-v2.0 C variants retain
 the reference decoder's partial-message behavior when their unimplemented

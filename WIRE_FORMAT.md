@@ -107,9 +107,9 @@ current C reference cannot read or write them soundly.
   above 8 index out of bounds. `genColorPalette` (16-256) and
   `interpolatePalette` (128/256) exist, but the table overflow makes the path
   unsound.
-- The tagged high-colour profile accepts 4, 8, 16, 32, 64, 128 and 256 colors
-  for a single symbol (a multi-symbol code caps at 32). Its 4 and 8 modes match
-  ISO; above 8 it follows ISO Annex G - two palette copies, every color embedded
+- The tagged high-colour profile accepts 4, 8, 16, 32, 64, 128 and 256 colors,
+  in a single symbol or a docked cascade alike. Its 4 and 8 modes match ISO;
+  above 8 it follows ISO Annex G - two palette copies, every color embedded
   up to 64 (128/256 embed those 64 representatives and interpolate the rest on
   decode), classified in absolute RGB. These higher modes are a
   non-interoperable, digital-only extension (see ARCHITECTURE.md); no other
@@ -299,6 +299,19 @@ metadata region (the finder cores are not palette colors 0 and 1 in these
 modes); 128/256 embed those 64 representatives and interpolate the rest.
 Pre-ISO BSI TR-03137 embeds two palette copies as well (up to 128 reserved
 palette modules), a distinct format `[BSI]`.
+
+A secondary symbol's palette region is **four regions of 32 modules**, drawn in
+ISO/IEC 23634:2022 Figure G.2 `[ISO]` (Figure G.2 is the secondary; G.3 is the
+primary). The figure's 0-127 index numbers are a placement order that visits the
+four regions round-robin - upper-left, upper-right, lower-right, lower-left - so
+each region holds one residue class mod 4, and `SecondaryPalettePosition` is the
+within-region order of the upper-left one. G.3 splits those 128 modules into two
+palettes of up to 64 colors each, and BSI TR-03137 Part 2 3.4.4 `[BSI]` states
+the pairing normatively for the same layout: each color is placed twice in
+**diagonally opposite** regions, the palette's first half in one diagonal pair
+and its second half in the other. The 4- and 8-color modes instead place four
+copies, one per region, which is the placement ISO fixes for the modes it
+defines.
 
 - C: `master_palette_placement_index`, `slave_palette_placement_index`,
   `slave_palette_position`, `readColorPaletteInMaster`,

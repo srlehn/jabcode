@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/png"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/core"
@@ -139,9 +138,11 @@ func TestHighColorModePinned(t *testing.T) {
 }
 
 // TestEncodeColorLimits checks the color-count guards: an invalid count is
-// rejected, and a multi-symbol code beyond the secondary palette limit is rejected
-// (with the expected message) rather than panicking. Every single-symbol count up
-// to 256 is accepted - covered by TestDecodeHighColor.
+// rejected, and every valid one encodes in a docked cascade as well as alone.
+// A secondary embeds its palette twice across four regions of 32 modules, so
+// the 64 representatives every mode reduces to fit whatever the count.
+// Round-trips are covered by TestDecodeHighColor and
+// TestEncodeMultiSymbolRoundTrip.
 func TestEncodeColorLimits(t *testing.T) {
 	if _, err := NewEncoder(WithColors(7)).Encode([]byte("x")); err == nil {
 		t.Error("colors 7: expected an invalid-color-number error, got none")
@@ -152,9 +153,8 @@ func TestEncodeColorLimits(t *testing.T) {
 	for _, colors := range []int{64, 128, 256} {
 		multi := NewEncoder(highColorOption(), WithColors(colors), WithSymbols(
 			[]int{0, 2}, []image.Point{{X: 4, Y: 4}, {X: 4, Y: 4}}, []int{0, 0}))
-		_, err := multi.Encode([]byte("x"))
-		if err == nil || !strings.Contains(err.Error(), "multi-symbol") {
-			t.Errorf("multi-symbol colors %d: want a multi-symbol color-limit error, got %v", colors, err)
+		if _, err := multi.Encode([]byte("x")); err != nil {
+			t.Errorf("multi-symbol colors %d: %v", colors, err)
 		}
 	}
 }
