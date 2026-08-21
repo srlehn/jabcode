@@ -28,8 +28,13 @@ func boxBlurV(src, dst []float64, w, h, radius int) {
 				dst[x+lane] = values[lane] / win
 			}
 			for y := 1; y < h; y++ {
-				sum = sum.Add(simd.LoadFloat64s(src[min(max(y+radius, 0), h-1)*w+x:]))
-				sum = sum.Sub(simd.LoadFloat64s(src[min(max(y-1-radius, 0), h-1)*w+x:]))
+				// The window advances by one rounded step, not by a rounded add
+				// and a rounded subtract: (sum+a)-b and sum+(a-b) are different
+				// float64s, and the columnwise form the scalar paths and the
+				// equivalence oracle share does the latter.
+				enter := simd.LoadFloat64s(src[min(max(y+radius, 0), h-1)*w+x:])
+				leave := simd.LoadFloat64s(src[min(max(y-1-radius, 0), h-1)*w+x:])
+				sum = sum.Add(enter.Sub(leave))
 				sum.Store(values[:lanes])
 				for lane := range lanes {
 					dst[y*w+x+lane] = values[lane] / win
@@ -43,8 +48,7 @@ func boxBlurV(src, dst []float64, w, h, radius int) {
 			}
 			dst[x] = sum / win
 			for y := 1; y < h; y++ {
-				sum += src[min(max(y+radius, 0), h-1)*w+x]
-				sum -= src[min(max(y-1-radius, 0), h-1)*w+x]
+				sum += src[min(max(y+radius, 0), h-1)*w+x] - src[min(max(y-1-radius, 0), h-1)*w+x]
 				dst[y*w+x] = sum / win
 			}
 		}
