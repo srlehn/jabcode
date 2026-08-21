@@ -37,7 +37,7 @@ func (obs *PrimaryObservation) ModuleCosts(x, y int, dst []float64) []float64 {
 	rgb := [3]byte{m.Pix[off], m.Pix[off+1], m.Pix[off+2]}
 
 	pal := obs.Symbol.Palette
-	base := colorNumber * 3 * (pIndex % spec.PaletteCopies(colorNumber))
+	base := colorNumber * 3 * paletteCopyForCorner(pIndex, colorNumber, pal)
 	for i := range colorNumber {
 		dr := float64(rgb[0]) - float64(pal[base+i*3+0])
 		dg := float64(rgb[1]) - float64(pal[base+i*3+1])

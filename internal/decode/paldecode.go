@@ -107,6 +107,19 @@ func nearestPalette(matrix *core.Bitmap, x, y int) int {
 	return pIndex
 }
 
+// paletteCopyForCorner folds one of nearestPalette's four spatial corners onto a
+// copy of the embedded palette. The palette states its own copy count, because
+// how many copies reach a corner is a property of the symbol that carried them:
+// a layout whose copies cover all four corners keeps them apart, while one that
+// stores only the two copies it embedded folds opposite corners together.
+func paletteCopyForCorner(corner, colorNumber int, palette []byte) int {
+	copies := len(palette) / (colorNumber * 3)
+	if copies < 1 {
+		return 0
+	}
+	return corner % copies
+}
+
 // DecodeModuleHD maps the sampled RGB of module (x,y) to its palette index by
 // nearest normalized color, with a black check and a black/white tie-break.
 func DecodeModuleHD(matrix *core.Bitmap, palette []byte, colorNumber int, normPalette, palThs []float64, x, y int) byte {
@@ -177,9 +190,7 @@ func DecodeModuleHD(matrix *core.Bitmap, palette []byte, colorNumber int, normPa
 // so absolute distance against it tracks any global shift the whole symbol took.
 func decodeModuleAbs(rgb [3]byte, palette []byte, colorNumber, pIndex int) byte {
 	best, bi := math.Inf(1), byte(0)
-	// The higher modes embed fewer copies than the four spatial corners
-	// nearestPalette ranks among; fold the corner index onto an embedded copy.
-	base := colorNumber * 3 * (pIndex % spec.PaletteCopies(colorNumber))
+	base := colorNumber * 3 * paletteCopyForCorner(pIndex, colorNumber, palette)
 	for i := range colorNumber {
 		dr := float64(rgb[0]) - float64(palette[base+i*3+0])
 		dg := float64(rgb[1]) - float64(palette[base+i*3+1])
@@ -209,7 +220,7 @@ func moduleReliabilities(matrix *core.Bitmap, colorNumber int, palette []byte, n
 	dist := make([]float64, colorNumber)
 	if colorNumber > 8 {
 		rgb := [3]byte{matrix.Pix[off], matrix.Pix[off+1], matrix.Pix[off+2]}
-		base := colorNumber * 3 * (pIndex % spec.PaletteCopies(colorNumber))
+		base := colorNumber * 3 * paletteCopyForCorner(pIndex, colorNumber, palette)
 		for i := range colorNumber {
 			dr := float64(rgb[0]) - float64(palette[base+i*3+0])
 			dg := float64(rgb[1]) - float64(palette[base+i*3+1])

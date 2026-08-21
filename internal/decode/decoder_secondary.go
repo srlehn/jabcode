@@ -47,7 +47,29 @@ func readColorPaletteInSecondary(matrix *core.Bitmap, symbol *core.DecodedSymbol
 	if colorNumber > 64 {
 		interpolatePalette(symbol.Palette, colorNumber)
 	}
+	if copies < spec.ColorPaletteNumber {
+		symbol.Palette = expandSecondaryPalette(symbol.Palette, colorNumber)
+	}
 	return core.Success
+}
+
+// expandSecondaryPalette gives each spatial corner its own logical palette when
+// the symbol embedded fewer copies than there are corners.
+//
+// Above 8 colours each colour is embedded twice, in diagonally opposite regions,
+// and SecondaryPaletteModules always returns the copy anchored to the top edge
+// first. Copy 0 is therefore sampled entirely from the symbol's upper half and
+// copy 1 from its lower half, so the two upper corners take the first and the
+// two lower corners the second. Folding the corner index onto the copy index
+// instead would hand the upper-right corner the lower palette, and any vertical
+// illumination gradient then defeats the local calibration the copies exist for.
+func expandSecondaryPalette(physical []byte, colorNumber int) []byte {
+	copySize := colorNumber * 3
+	logical := make([]byte, copySize*spec.ColorPaletteNumber)
+	for corner, physicalIndex := range [spec.ColorPaletteNumber]int{0, 0, 1, 1} {
+		copy(logical[corner*copySize:(corner+1)*copySize], physical[physicalIndex*copySize:(physicalIndex+1)*copySize])
+	}
+	return logical
 }
 
 // DecodeSecondary decodes a secondary symbol from its sampled matrix.
