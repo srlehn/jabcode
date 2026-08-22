@@ -258,6 +258,16 @@ func TestGPUDecodePyramidCurrentTransferBudget(t *testing.T) {
 // because the first image legitimately pays for whatever the device did not
 // have yet.
 func TestGPUDecodePyramidReusesSessionState(t *testing.T) {
+	// Every assertion below counts device transfers, so on a machine with no
+	// device there is nothing to count and the pinned set is empty rather than
+	// wrong. Probe for one the way the sibling tests in this file do; without
+	// this the whole package fails wherever Vulkan is unavailable.
+	if device, err := vulki.Open(); err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	} else if err := device.Close(); err != nil {
+		t.Fatalf("close the device availability probe: %v", err)
+	}
+
 	// Two payloads of the same length render to the same version, so the second
 	// image is different pixels rather than the same frame again.
 	payloads := [][]byte{
