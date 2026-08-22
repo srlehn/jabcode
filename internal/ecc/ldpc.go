@@ -379,6 +379,20 @@ func (layout HardBlockLayout) TrailingGrossSub() int {
 	return layout.Pg - layout.trailingBlocks*layout.GrossSub
 }
 
+// metadataColumnWeight is ISO/IEC 23634 Annex C step 1: the metadata LDPC
+// column weight is 2 for a metadata length shorter than 36 bits and 3 from 36
+// up. No metadata part any supported format produces reaches 36 - ISO Part II
+// is 19 net and the longest, BSI Part III, is 30 - so the boundary itself is
+// unreachable. It is written the way the annex writes it so it cannot be read
+// as the other rule, and it lives here alone because the hard and soft decoders
+// both rebind wc and must not drift onto opposite sides of it.
+func metadataColumnWeight(netLength int) int {
+	if netLength >= 36 {
+		return 3
+	}
+	return 2
+}
+
 // HardBlockSplit resolves the sub-block layout a gross codeword of the given
 // bit length decodes under. It is the one place the split is derived, so a
 // corrector that batches the blocks elsewhere cannot drift from the decoder.
@@ -390,16 +404,7 @@ func HardBlockSplit(length, wc, wr int) HardBlockLayout {
 	} else {
 		layout.Pg = length
 		layout.Pn = length / 2
-		// ISO/IEC 23634 Annex C step 1: wc is 2 for a metadata length shorter
-		// than 36 bits and 3 from 36 up. No metadata part any supported format
-		// produces reaches 36 - ISO Part II is 19 net and the longest, BSI
-		// Part III, is 30 - so the boundary itself is unreachable; it is
-		// written the way the annex writes it so it cannot be read as the
-		// other rule.
-		layout.WC = 2
-		if layout.Pn >= 36 {
-			layout.WC = 3
-		}
+		layout.WC = metadataColumnWeight(layout.Pn)
 	}
 	if layout.Pg == 0 {
 		return layout

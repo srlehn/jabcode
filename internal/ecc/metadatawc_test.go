@@ -25,5 +25,10 @@ func TestMetadataWeightBoundary(t *testing.T) {
 			t.Errorf("net %d: WC = %d, Pn = %d; want WC %d, Pn %d",
 				tc.net, got.WC, got.Pn, tc.wc, tc.net)
 		}
+		// The hard and soft decoders share one helper precisely so they cannot
+		// end up on opposite sides of this boundary; pin the helper too.
+		if got := metadataColumnWeight(tc.net); got != tc.wc {
+			t.Errorf("net %d: metadataColumnWeight = %d, want %d", tc.net, got, tc.wc)
+		}
 	}
 }
