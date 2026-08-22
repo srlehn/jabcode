@@ -237,7 +237,10 @@ func averagePixelValue(bm *core.Bitmap, fps []FinderPattern) [3]float32 {
 	bpp := bm.Channels
 	bytesPerRow := bm.Width * bpp
 
-	for i := range 4 {
+	// A caller may hold fewer than four patterns - a family-restricted route
+	// reaches this with none at all - and the average is over whichever
+	// contributed, so iterate what is there rather than the four slots.
+	for i := range min(4, len(fps)) {
 		if fps[i].FoundCount <= 0 {
 			continue
 		}
