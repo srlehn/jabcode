@@ -114,7 +114,7 @@ func TestGPULDPCSoftResidentBound(t *testing.T) {
 
 // metadataParityPlan builds the device plan for one primary-metadata part. The
 // metadata codes take HardBlockSplit's wr <= 3 branch, which **discards the
-// caller's wc**: it sets WC to 2 unless the net length exceeds 36. The host
+// caller's wc**: it sets WC to 2 below a net length of 36. The host
 // decoder then builds its parity-check matrix from that rebound value, so a
 // plan built from the wc the caller passed would be solving a different system.
 func metadataParityPlan(t *testing.T, wc, length int) gpuLDPCPlan {

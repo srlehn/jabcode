@@ -665,13 +665,30 @@ var MixedISOTransmitted = [9][]byte{
 // than one byte.
 const MixedISOFirstMultiByte = 23
 
+// MixedISOSequence matches one of the nine UTF-8 sequences ISO/IEC 23634
+// Table 13 gives for mixed-mode values 23 to 31 at the start of input,
+// returning the mixed-mode value and how many bytes it spans.
+//
+// It is how the ISO encoder reaches those values: EncodingValue cannot, because
+// the table is indexed by a single byte and ISO spends two or three on each of
+// these characters.
+func MixedISOSequence(input []byte) (value, size int, ok bool) {
+	for i, seq := range MixedISOTransmitted {
+		if len(input) >= len(seq) && string(input[:len(seq)]) == string(seq) {
+			return MixedISOFirstMultiByte + i, len(seq), true
+		}
+	}
+	return 0, 0, false
+}
+
 // EncodingValue is EncodingTable[char][mode] for the given wire variant.
 //
 // The ISO route cannot reach the mixed-mode entries at or above
 // MixedISOFirstMultiByte from a single input byte, because ISO transmits those
 // nine values as multi-byte UTF-8 rather than as the ISO-8859-15 byte the table
-// is indexed by. Those characters take the byte mode there instead, which
-// transmits them unchanged whatever the caller's character set.
+// is indexed by. A lone 0xC4 is not "A with diaeresis" there, so it takes the
+// byte mode; the UTF-8 spelling reaches the mixed mode through
+// MixedISOSequence.
 func EncodingValue(char, mode int, variant wire.Variant) int {
 	v := EncodingTable[char][mode]
 	if variant.UsesISO23634Base() && mode == mixedModeIndex && v >= MixedISOFirstMultiByte {

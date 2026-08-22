@@ -289,12 +289,15 @@ as UTF-8 sequences (`226,130,172` for the euro sign, `195,132` for A with
 diaeresis, and so on), exactly as values 20 to 22 are listed as `44,32`,
 `46,32` and `58,32`. The ISO variant transmits those sequences; the current-C,
 pre-v2.0 C and BSI variants transmit the single ISO-8859-15 byte the reference
-emits (164, 167, 196, 214, 220, 223, 228, 246, 252). Because the ISO decoder
-cannot reach those values from a single input byte, the ISO encoder does not
-select mixed mode for them either: `tables.EncodingValue` hides the nine
-entries, and the characters take the byte mode, which transmits them unchanged
-in whatever character set the caller used. Go:
-`internal/tables.MixedISOTransmitted`.
+emits (164, 167, 196, 214, 220, 223, 228, 246, 252).
+
+The ISO encoder matches the same nine sequences on the input, so each is one
+mixed-mode character of five bits rather than a two- or three-character byte
+run, which is what 5.2's "shortest bit stream" asks for. A **lone** ISO-8859-15
+byte is not one of these characters under ISO - ISO spends two or three bytes on
+each - so `tables.EncodingValue` keeps it out of the mixed mode and it travels
+as byte-mode data, unchanged in whatever character set the caller used. Go:
+`internal/tables.MixedISOTransmitted`, `MixedISOSequence`.
 
 - C: `decoder.c` `decodeData`. Go: `internal/decode/decoder.go` `DecodeData`
   and `DecodeDataProfile`.
@@ -376,12 +379,14 @@ defines.
   index to be in `[0,L)` but does not state how to reduce the 32768 possible
   `rand()` results to that range. This implementation retains the reference
   algorithm's scaling interpretation, `floor(rand()/32768*L)`, rather than
-  using modulo. **This choice is this port's own and it is not interoperable
-  by construction**: nothing in ISO/IEC 23634 selects it over modulo, and the C
-  reference is no guide because it runs a different generator, so two
-  implementations can both conform and still interleave differently. Anything
-  asserting that ISO conformance alone pins the interleaved stream is wrong
-  here. Go: `internal/ecc/random.go`, `ldpc.go`, `interleave.go`.
+  using modulo. The shape is the reference's: `interleave.c` reduces with
+  `(jab_float)lcg64_temper() / (jab_float)UINT32_MAX * (length - i)`, so scaling
+  by the generator's maximum is what the only existing implementation does, even
+  though its generator is not Annex F's. **What ISO does not do is decide it**:
+  a reader interoperates with any writer that reduces the same way, but
+  conformance to ISO/IEC 23634 alone does not make two implementations agree on
+  the interleaved stream, because modulo would conform equally. Go:
+  `internal/ecc/random.go`, `ldpc.go`, `interleave.go`.
 - **LDPC**: a systematic generator matrix built over GF(2) from the seeded PRNG;
   default ECC level 3 (`wc=4, wr=9`; BSI TR-03137 defaults to level 6). Go:
   `internal/ecc`.

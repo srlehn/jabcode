@@ -77,7 +77,10 @@ func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLen
 	}
 	curr[0][0] = 0
 
-	jumpNext := false // current char pairs with the next (CR/LF, "x ")
+	// jumpBytes is how many extra input bytes the current character spans: one
+	// for the reference's CR/LF and "x " pairs, and one or two for the UTF-8
+	// sequences ISO gives the nine non-ASCII mixed-mode values.
+	jumpBytes := 0
 	confirm := false
 	isShift := false
 	nbChar := 0
@@ -94,9 +97,22 @@ func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLen
 		step := i + 1
 		lastStep = step
 
+		// ISO spells nine mixed-mode characters as multi-byte UTF-8, so the
+		// mixed mode can take two or three input bytes as one character there.
+		isoMixedSize, isoMixedOK := 0, false
+		if variant.UsesISO23634Base() {
+			_, isoMixedSize, isoMixedOK = tables.MixedISOSequence(input[nbChar:])
+		}
+
 		// Cost to encode this character in each base mode.
 		for j := range numEncodingModes {
 			v := tables.EncodingValue(tmp, j, variant)
+			if isoMixedOK && j == spec.ModeMixed {
+				curr[step][j] = tables.CharacterSize[j]
+				curr[step][j+7] = tables.CharacterSize[j]
+				jumpBytes = isoMixedSize - 1
+				continue
+			}
 			switch {
 			case v > -1 && v < 64:
 				curr[step][j] = tables.CharacterSize[j]
@@ -104,7 +120,7 @@ func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLen
 			case (v == -18 && tmp1 == 10) || (v < -18 && tmp1 == 32):
 				curr[step][j] = tables.CharacterSize[j]
 				curr[step][j+7] = tables.CharacterSize[j]
-				jumpNext = true
+				jumpBytes = 1
 			default:
 				curr[step][j] = tables.EncMax
 				curr[step][j+7] = tables.EncMax
@@ -138,7 +154,7 @@ func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLen
 			if j > 6 {
 				pm := prev[step][j]
 				switch {
-				case (curr[step][pm] > length || (jumpNext && curr[step][pm]+tables.CharacterSize[pm%7] > length)) && j != 13:
+				case (curr[step][pm] > length || (jumpBytes > 0 && curr[step][pm]+tables.CharacterSize[pm%7] > length)) && j != 13:
 					index := pm
 					for loop := 1; index > 6 && step-loop >= 0; loop++ {
 						index = prev[step-loop][index]
@@ -148,11 +164,11 @@ func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLen
 					switchMode[2*index] = index
 					switchMode[2*index+1] = j
 					isShift = true
-					if jumpNext && j == 11 {
+					if jumpBytes > 0 && j == 11 {
 						confirm = true
 						prevModeIndex = index
 					}
-				case (curr[step][pm] > length || (jumpNext && curr[step][pm]+tables.CharacterSize[pm%7] > length)) && j == 13:
+				case (curr[step][pm] > length || (jumpBytes > 0 && curr[step][pm]+tables.CharacterSize[pm%7] > length)) && j == 13:
 					curr[step][pm] = length
 					prev[step+1][pm] = j
 					switchMode[2*pm] = pm
@@ -172,16 +188,18 @@ func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLen
 			switchMode[j] = tables.EncMax / 2
 		}
 
-		if jumpNext && confirm {
+		if jumpBytes > 0 && confirm {
 			for j := 0; j <= 2*numEncodingModes+1; j++ {
 				if j != prevModeIndex {
 					curr[step][j] = tables.EncMax
 				}
 			}
-			nbChar++
-			endOfLoop--
+			for range jumpBytes {
+				nbChar++
+				endOfLoop--
+			}
 		}
-		jumpNext = false
+		jumpBytes = 0
 		confirm = false
 		nbChar++
 	}
@@ -308,7 +326,22 @@ func encodeData(input []byte, encodedLength int, seq []int, variant wire.Variant
 
 		if seq[counter+1]%7 != spec.ModeByte {
 			et := tables.EncodingValue(tmp, seq[counter+1]%7, variant)
+			// The ISO mixed mode's nine multi-byte characters are matched on the
+			// input rather than looked up by byte, the same way the analyser
+			// costed them, so both sides cut the input at the same places.
+			isoValue, isoSize, isoOK := 0, 0, false
+			if seq[counter+1]%7 == spec.ModeMixed && variant.UsesISO23634Base() {
+				isoValue, isoSize, isoOK = tables.MixedISOSequence(input[current:])
+			}
 			switch {
+			case isoOK:
+				writeBits(encoded, isoValue, position, tables.CharacterSize[spec.ModeMixed])
+				position += tables.CharacterSize[spec.ModeMixed]
+				counter++
+				for range isoSize - 1 {
+					endOfLoop--
+					current++
+				}
 			case et > -1 && tables.CharacterSize[seq[counter+1]%7] < tables.EncMax:
 				writeBits(encoded, et, position, tables.CharacterSize[seq[counter+1]%7])
 				position += tables.CharacterSize[seq[counter+1]%7]
