@@ -20,7 +20,8 @@ import (
 //
 // Run it in release or nightly validation, together with an untagged suite run:
 // the untagged build compiles a different `catalogBytes`, and nothing in an
-// embedded-build run exercises that one.
+// embedded-build run exercises that one. It needs a C-family tag as well, and
+// says so by failing rather than skipping without one.
 func TestEmbeddedCatalogMatchesTheGenerator(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -30,8 +31,16 @@ func TestEmbeddedCatalogMatchesTheGenerator(t *testing.T) {
 		{name: "LCG", generator: GeneratorLCG},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			// A skip here would be the failure mode this gate exists to
+			// prevent: an ISO-only build carries no C-family artifact, so
+			// the command proves one catalog and leaves the other unproven
+			// while still printing a passing package line. The gate is
+			// opt-in behind its own tag, so refusing the build outright is
+			// the right answer rather than a quiet half-run.
 			if test.generator == GeneratorLCG && !lcgSelectable {
-				t.Skip("this build compiles no C-family wire variant")
+				t.Fatal("this build compiles no C-family wire variant, so it " +
+					"carries no C-family catalog to prove; add jabcode_bsi or " +
+					"jabcode_legacy")
 			}
 			embedded := Blob(test.generator)
 			if len(embedded) == 0 {
