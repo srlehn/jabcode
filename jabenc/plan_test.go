@@ -1,16 +1,16 @@
-package encoder_test
+package jabenc_test
 
 import (
 	"image"
 	"testing"
 
-	"github.com/srlehn/jabcode/encoder"
+	"github.com/srlehn/jabcode/jabenc"
 )
 
 func TestOpaquePlanExactCapacityAndGeometry(t *testing.T) {
-	plan, err := encoder.NewOpaquePlan(
+	plan, err := jabenc.NewOpaquePlan(
 		image.Pt(4, 4),
-		encoder.WithModuleSize(2),
+		jabenc.WithModuleSize(2),
 	)
 	if err != nil {
 		t.Fatalf("NewOpaquePlan: %v", err)
@@ -60,10 +60,10 @@ func TestOpaquePlanExactCapacityAndGeometry(t *testing.T) {
 }
 
 func TestOpaquePlanPinsNonDefaultECC(t *testing.T) {
-	plan, err := encoder.NewOpaquePlan(
+	plan, err := jabenc.NewOpaquePlan(
 		image.Pt(6, 5),
-		encoder.WithColors(4),
-		encoder.WithECCLevel(9),
+		jabenc.WithColors(4),
+		jabenc.WithECCLevel(9),
 	)
 	if err != nil {
 		t.Fatalf("NewOpaquePlan: %v", err)
@@ -77,9 +77,9 @@ func TestOpaquePlanPinsNonDefaultECC(t *testing.T) {
 }
 
 func TestOpaquePlanRejectsDivergentSymbolOptions(t *testing.T) {
-	_, err := encoder.NewOpaquePlan(
+	_, err := jabenc.NewOpaquePlan(
 		image.Pt(4, 4),
-		encoder.WithSymbols([]int{0}, []image.Point{image.Pt(3, 3)}, []int{3}),
+		jabenc.WithSymbols([]int{0}, []image.Point{image.Pt(3, 3)}, []int{3}),
 	)
 	if err == nil {
 		t.Fatal("WithSymbols was accepted by NewOpaquePlan")

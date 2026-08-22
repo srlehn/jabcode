@@ -2,23 +2,23 @@
 
 package jabcode
 
-import "github.com/srlehn/jabcode/encoder"
+import "github.com/srlehn/jabcode/jabenc"
 
 // Profile selects one encoder output format. Decoding is always additive and
 // has no corresponding public profile selector.
-type Profile = encoder.Profile
+type Profile = jabenc.Profile
 
 const (
 	// ProfileISO23634 selects the ISO/IEC 23634:2022 target.
-	ProfileISO23634 = encoder.ProfileISO23634
+	ProfileISO23634 = jabenc.ProfileISO23634
 	// ProfileHighColor extends the ISO format through 256 module colors.
-	ProfileHighColor = encoder.ProfileHighColor
+	ProfileHighColor = jabenc.ProfileHighColor
 	// ProfileBSI selects the BSI TR-03137-2 format.
-	ProfileBSI = encoder.ProfileBSI
+	ProfileBSI = jabenc.ProfileBSI
 )
 
 // WithProfile selects an optional encoder output format. The untagged encoder
 // is implicitly ISO and does not export this option or the Profile type.
 func WithProfile(profile Profile) Option {
-	return encoder.WithProfile(profile)
+	return jabenc.WithProfile(profile)
 }

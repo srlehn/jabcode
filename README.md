@@ -108,11 +108,11 @@ Native applications that only render symbols can import the dependency-light
 encoder package directly:
 
 ```go
-import "github.com/srlehn/jabcode/encoder"
+import "github.com/srlehn/jabcode/jabenc"
 
-img, err := encoder.New(
-    encoder.WithColors(8),
-    encoder.WithModuleSize(12),
+img, err := jabenc.New(
+    jabenc.WithColors(8),
+    jabenc.WithModuleSize(12),
 ).Encode([]byte("hello"))
 ```
 
@@ -124,10 +124,10 @@ For fixed-size binary transport frames, create one immutable byte-mode plan and
 use its exact capacity before splitting any data:
 
 ```go
-plan, err := encoder.NewOpaquePlan(
+plan, err := jabenc.NewOpaquePlan(
     image.Pt(8, 8),
-    encoder.WithColors(8),
-    encoder.WithModuleSize(4),
+    jabenc.WithColors(8),
+    jabenc.WithModuleSize(4),
 )
 if err != nil {
     panic(err)
@@ -241,7 +241,7 @@ jabcode encode --symbols 0:4x4:0,2:4x4:0 --output cascade.png < payload.bin
 ## Layout
 
 - Root package: public `Encoder` facade, `Decode`, and `Stream`.
-- `encoder`: dependency-light public encoder API for sender-only consumers.
+- `jabenc`: dependency-light public encoder API for sender-only consumers.
 - `internal/encode`: data encoding, matrix placement, masking, and rendering.
 - `internal/core`: shared pixel buffers, geometry, decoded-symbol types, and
   status values used by the read path.

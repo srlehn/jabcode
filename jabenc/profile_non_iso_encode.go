@@ -1,6 +1,6 @@
 //go:build jabcode_non_iso_encode
 
-package encoder
+package jabenc
 
 import (
 	"fmt"

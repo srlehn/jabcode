@@ -1,5 +1,5 @@
-// Package encoder provides the dependency-light public JAB Code write path.
-package encoder
+// Package jabenc provides the dependency-light public JAB Code write path.
+package jabenc
 
 import (
 	"errors"

@@ -1,4 +1,4 @@
-package encoder_test
+package jabenc_test
 
 import (
 	"bytes"
@@ -6,21 +6,21 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/srlehn/jabcode/encoder"
+	"github.com/srlehn/jabcode/jabenc"
 )
 
 func TestPublicEncoderDeterministicFixedVersion(t *testing.T) {
-	options := []encoder.Option{
-		encoder.WithModuleSize(2),
-		encoder.WithSymbols([]int{0}, []image.Point{image.Pt(4, 4)}, []int{0}),
+	options := []jabenc.Option{
+		jabenc.WithModuleSize(2),
+		jabenc.WithSymbols([]int{0}, []image.Point{image.Pt(4, 4)}, []int{0}),
 	}
 	payload := []byte("dependency-light deterministic encoder")
 
-	first, err := encoder.New(options...).Encode(payload)
+	first, err := jabenc.New(options...).Encode(payload)
 	if err != nil {
 		t.Fatalf("first encode: %v", err)
 	}
-	second, err := encoder.New(options...).Encode(payload)
+	second, err := jabenc.New(options...).Encode(payload)
 	if err != nil {
 		t.Fatalf("second encode: %v", err)
 	}
@@ -41,8 +41,8 @@ func TestPublicEncoderDeterministicFixedVersion(t *testing.T) {
 }
 
 func TestPublicEncoderRejectsInvalidFixedVersion(t *testing.T) {
-	_, err := encoder.New(
-		encoder.WithSymbols([]int{0}, []image.Point{image.Pt(33, 4)}, []int{0}),
+	_, err := jabenc.New(
+		jabenc.WithSymbols([]int{0}, []image.Point{image.Pt(33, 4)}, []int{0}),
 	).Encode([]byte("invalid version"))
 	if err == nil {
 		t.Fatal("version 33 was accepted")

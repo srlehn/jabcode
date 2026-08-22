@@ -1,4 +1,4 @@
-package encoder_test
+package jabenc_test
 
 import (
 	"fmt"
@@ -6,17 +6,17 @@ import (
 	"testing"
 
 	jabcode "github.com/srlehn/jabcode"
-	"github.com/srlehn/jabcode/encoder"
+	"github.com/srlehn/jabcode/jabenc"
 )
 
 func TestStructuredECIRoundTrip(t *testing.T) {
 	for _, assignment := range []int{0, 127, 128, 16383, 16384, 999999} {
 		t.Run(fmt.Sprint(assignment), func(t *testing.T) {
 			data := []byte("structured ECI")
-			img, err := encoder.New(
-				encoder.WithModuleSize(8),
-				encoder.WithControls([]encoder.Control{{
-					Kind: encoder.ControlECI, Assignment: assignment,
+			img, err := jabenc.New(
+				jabenc.WithModuleSize(8),
+				jabenc.WithControls([]jabenc.Control{{
+					Kind: jabenc.ControlECI, Assignment: assignment,
 				}}),
 			).Encode(data)
 			if err != nil {
@@ -39,12 +39,12 @@ func TestStructuredECIRoundTrip(t *testing.T) {
 
 func TestStructuredFNC1RoundTrip(t *testing.T) {
 	data := []byte("ABC")
-	img, err := encoder.New(
-		encoder.WithModuleSize(8),
-		encoder.WithControls([]encoder.Control{
-			{Kind: encoder.ControlFNC1Start, Offset: 0},
-			{Kind: encoder.ControlFNC1Separator, Offset: 1},
-			{Kind: encoder.ControlFNC1End, Offset: len(data)},
+	img, err := jabenc.New(
+		jabenc.WithModuleSize(8),
+		jabenc.WithControls([]jabenc.Control{
+			{Kind: jabenc.ControlFNC1Start, Offset: 0},
+			{Kind: jabenc.ControlFNC1Separator, Offset: 1},
+			{Kind: jabenc.ControlFNC1End, Offset: len(data)},
 		}),
 	).Encode(data)
 	if err != nil {
@@ -74,26 +74,26 @@ func TestStructuredFNC1RoundTrip(t *testing.T) {
 }
 
 func TestStructuredControlsRejectInvalidConfiguration(t *testing.T) {
-	_, err := encoder.New(
-		encoder.WithModuleSize(2),
-		encoder.WithControls([]encoder.Control{{Kind: encoder.ControlFNC1End}}),
+	_, err := jabenc.New(
+		jabenc.WithModuleSize(2),
+		jabenc.WithControls([]jabenc.Control{{Kind: jabenc.ControlFNC1End}}),
 	).Encode([]byte("data"))
 	if err == nil {
 		t.Fatal("unterminated FNC1 end was accepted")
 	}
 
-	_, err = encoder.New(
-		encoder.WithModuleSize(2),
-		encoder.WithControls([]encoder.Control{{Kind: encoder.ControlECI, Assignment: 1000000}}),
+	_, err = jabenc.New(
+		jabenc.WithModuleSize(2),
+		jabenc.WithControls([]jabenc.Control{{Kind: jabenc.ControlECI, Assignment: 1000000}}),
 	).Encode([]byte("data"))
 	if err == nil {
 		t.Fatal("out-of-range ECI assignment was accepted")
 	}
 
-	_, err = encoder.New(
-		encoder.WithModuleSize(2),
-		encoder.WithSymbols([]int{0, 1}, []image.Point{{5, 5}, {5, 5}}, []int{3, 3}),
-		encoder.WithControls([]encoder.Control{{Kind: encoder.ControlECI, Assignment: 26}}),
+	_, err = jabenc.New(
+		jabenc.WithModuleSize(2),
+		jabenc.WithSymbols([]int{0, 1}, []image.Point{{5, 5}, {5, 5}}, []int{3, 3}),
+		jabenc.WithControls([]jabenc.Control{{Kind: jabenc.ControlECI, Assignment: 26}}),
 	).Encode([]byte("data"))
 	if err == nil {
 		t.Fatal("structured controls were accepted for multi-symbol output")

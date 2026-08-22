@@ -1,4 +1,4 @@
-package encoder_test
+package jabenc_test
 
 import (
 	"os"

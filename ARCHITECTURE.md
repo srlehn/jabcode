@@ -55,7 +55,7 @@ The code has a small root package, a dependency-light public encoder package,
 a set of internal packages, and thin command-line front ends. The public API
 is deliberately small:
 
-- `encoder.Encoder`, built with `encoder.New(...Option)`, owns the public write
+- `jabenc.Encoder`, built with `jabenc.New(...Option)`, owns the public write
   path without importing the reader. The root `Encoder` and `NewEncoder`
   facade use the same type and implementation. Options are `WithColors`,
   `WithECCLevel`, `WithModuleSize`, and `WithSymbols`. The
@@ -83,7 +83,7 @@ Everything else lives under `internal/`.
 
 - **root (`jabcode`)** - public `Decode` (decode.go), `Stream` (stream.go), and
   an encoder facade for applications that need both directions.
-- **`encoder`** - public dependency-light write API and option validation. Its
+- **`jabenc`** - public dependency-light write API and option validation. Its
   dependency graph does not reach the reader, detector, Vulki, or purego.
   `NewOpaquePlan` binds one ISO-family primary version, color count, ECC level,
   module size, exact arbitrary-byte capacity, and fixed geometry to a byte-mode
@@ -147,7 +147,7 @@ where each step lives.
 ### Encode (bytes -> image)
 
 ```text
-encoder.New + Options          encoder/encoder.go
+jabenc.New + Options           jabenc/encoder.go
 root NewEncoder facade         encoder.go
         |
         v
