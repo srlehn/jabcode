@@ -376,7 +376,12 @@ defines.
   index to be in `[0,L)` but does not state how to reduce the 32768 possible
   `rand()` results to that range. This implementation retains the reference
   algorithm's scaling interpretation, `floor(rand()/32768*L)`, rather than
-  using modulo. Go: `internal/ecc/random.go`, `ldpc.go`, `interleave.go`.
+  using modulo. **This choice is this port's own and it is not interoperable
+  by construction**: nothing in ISO/IEC 23634 selects it over modulo, and the C
+  reference is no guide because it runs a different generator, so two
+  implementations can both conform and still interleave differently. Anything
+  asserting that ISO conformance alone pins the interleaved stream is wrong
+  here. Go: `internal/ecc/random.go`, `ldpc.go`, `interleave.go`.
 - **LDPC**: a systematic generator matrix built over GF(2) from the seeded PRNG;
   default ECC level 3 (`wc=4, wr=9`; BSI TR-03137 defaults to level 6). Go:
   `internal/ecc`.

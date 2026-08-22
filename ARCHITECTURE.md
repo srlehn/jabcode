@@ -700,9 +700,11 @@ modes: its palette-placement table is sized for eight colours and indexes out of
 bounds beyond that (undefined behaviour); its normalized-RGB module classifier
 collapses colours that share a hue but differ in brightness, exactly the
 intermediate levels a larger palette introduces; and it embeds the palette in
-four copies, where Annex G calls for two ("128 modules reserved for two colour
-palettes"). Finder detection, by contrast, is mode-independent: the finder cores
-carry the same physical colours in every mode.
+four copies, where Annex G's budget allows only two ("128 modules reserved for
+two colour palettes" - informative, and it is BSI TR-03137 Part 2 3.3.8 that
+says normatively that two shall be placed). Finder detection, by contrast, is
+mode-independent: the finder cores carry the same physical colours in every
+mode.
 
 The tagged high-colour profile adds working 16-, 32-, 64-, 128- and
 256-colour modes as a deliberate, non-standard ISO-derived extension following
