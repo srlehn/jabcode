@@ -4,9 +4,9 @@ CMD    := ./cmd/jabcode
 # the size rather than sweeping the catalogs on first decode. The library
 # default is the other way round, for dependants that link it.
 WIRE_TAGS := jabcode_high_color,jabcode_bsi,jabcode_legacy,jabcode_non_iso_encode
-BLOB_TAGS := jabcode_ldpc_catalog_blob
-TAGS   := $(WIRE_TAGS),$(BLOB_TAGS)
-GATE_TAGS := jabcode_bsi,$(BLOB_TAGS),jabcatalog_equivalence
+CATALOG_BLOB_TAGS := jabcode_ldpc_catalog_blob
+ALL_TAGS := $(WIRE_TAGS),$(CATALOG_BLOB_TAGS)
+CATALOG_PROOF_TAGS := jabcode_bsi,$(CATALOG_BLOB_TAGS),jabcatalog_equivalence
 GO_TOOL := $(if $(GO),$(GO),go)
 GOEXPERIMENT ?= simd
 
@@ -18,7 +18,7 @@ all: build
 .PHONY: build
 build:
 	@env CGO_ENABLED=0 GOEXPERIMENT="$(GOEXPERIMENT)" "$(GO_TOOL)" build \
-		-tags "$(TAGS)" \
+		-tags "$(ALL_TAGS)" \
 		-trimpath \
 		-ldflags '-s -w' \
 		-buildmode pie \
@@ -29,17 +29,18 @@ build:
 # coverage, and it costs about 42 s of the first wall and 77 s of the second.
 .PHONY: test
 test:
-	@"$(GO_TOOL)" test -count=1 -tags "$(BLOB_TAGS)" ./...
-	@"$(GO_TOOL)" test -count=1 -tags "$(TAGS)" ./...
+	@"$(GO_TOOL)" test -count=1 -tags "$(CATALOG_BLOB_TAGS)" ./...
+	@"$(GO_TOOL)" test -count=1 -tags "$(ALL_TAGS)" ./...
 
-# What the baseline gives up, recovered deliberately rather than dropped: the
-# embedded artifact's fidelity to the builder, byte for byte and for every
-# generator, and the two untagged-catalog suites, which are the only runs that
-# compile the lazy runtime catalog at all. Minutes, not seconds; this is release
-# and nightly work, never the edit loop.
-.PHONY: gate
-gate: test
-	@"$(GO_TOOL)" test -count=1 -tags "$(GATE_TAGS)" ./internal/ldpccatalog
+# The slow catalog-coverage suite. It is `test` plus what embedding the
+# catalogs leaves unproven: that the embedded artifact is byte for byte what
+# the builder produces, for every generator, and the two suites that compute
+# the catalogs instead, which are the only runs compiling the lazy runtime
+# catalog at all. Intentionally expensive - minutes, not seconds - so it is
+# release and nightly work rather than the edit loop.
+.PHONY: test-full
+test-full: test
+	@"$(GO_TOOL)" test -count=1 -tags "$(CATALOG_PROOF_TAGS)" ./internal/ldpccatalog
 	@"$(GO_TOOL)" test -count=1 ./...
 	@"$(GO_TOOL)" test -count=1 -tags "$(WIRE_TAGS)" ./...
 
