@@ -65,3 +65,42 @@ func TestAutomaticGPUAdapterClassification(t *testing.T) {
 		})
 	}
 }
+
+// TestAutomaticGPURouteAvailableGates pins the reasons the route declines
+// without needing any particular adapter present, so a machine with no Vulkan
+// at all still checks that each gate is consulted and that the cheap ones are
+// consulted first.
+func TestAutomaticGPURouteAvailableGates(t *testing.T) {
+	openCalls := 0
+	runtime := newGPUDecodeRuntime(newGPUDeviceCache(func() (*vulki.Device, error) {
+		openCalls++
+		return nil, errors.New("no adapter")
+	}))
+
+	if err := runtime.routeAvailable(1023, 1024); err == nil {
+		t.Fatal("routeAvailable below the pixel threshold = nil, want a reason")
+	}
+	if openCalls != 0 {
+		t.Fatalf("a below-threshold query opened Vulkan %d times", openCalls)
+	}
+
+	SetGPURoutesDisabled(true)
+	if err := runtime.routeAvailable(1024, 1024); err == nil {
+		t.Fatal("routeAvailable with the routes disabled = nil, want a reason")
+	}
+	SetGPURoutesDisabled(false)
+	if openCalls != 0 {
+		t.Fatalf("a disabled-route query opened Vulkan %d times", openCalls)
+	}
+
+	if err := runtime.routeAvailable(1024, 1024); err == nil {
+		t.Fatal("routeAvailable without an adapter = nil, want a reason")
+	}
+	if openCalls != 1 {
+		t.Fatalf("an eligible query opened Vulkan %d times, want once", openCalls)
+	}
+
+	if err := (*gpuDecodeRuntime)(nil).routeAvailable(1024, 1024); err == nil {
+		t.Fatal("routeAvailable on no runtime = nil, want a reason")
+	}
+}

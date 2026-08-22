@@ -33,6 +33,12 @@ type GPUDecodeSession struct {
 // machinery than the browser route's acquisition costs.
 func WarmAutomaticGPUDecode(int, int, int) {}
 
+// AutomaticGPURouteAvailable always reports unavailable without a Vulkan
+// route, so a caller that skips on it skips here.
+func AutomaticGPURouteAvailable(int, int) error {
+	return errors.New("jabcode: the automatic Vulkan device route is not compiled")
+}
+
 // WaitAutomaticGPUDecodeWarm has nothing to wait for without a Vulkan route.
 func WaitAutomaticGPUDecodeWarm() {}
 

@@ -258,16 +258,6 @@ func TestGPUDecodePyramidCurrentTransferBudget(t *testing.T) {
 // because the first image legitimately pays for whatever the device did not
 // have yet.
 func TestGPUDecodePyramidReusesSessionState(t *testing.T) {
-	// Every assertion below counts device transfers, so on a machine with no
-	// device there is nothing to count and the pinned set is empty rather than
-	// wrong. Probe for one the way the sibling tests in this file do; without
-	// this the whole package fails wherever Vulkan is unavailable.
-	if device, err := vulki.Open(); err != nil {
-		t.Skipf("Vulkan unavailable: %v", err)
-	} else if err := device.Close(); err != nil {
-		t.Fatalf("close the device availability probe: %v", err)
-	}
-
 	// Two payloads of the same length render to the same version, so the second
 	// image is different pixels rather than the same frame again.
 	payloads := [][]byte{
@@ -297,6 +287,15 @@ func TestGPUDecodePyramidReusesSessionState(t *testing.T) {
 			t.Fatalf("GPU reuse image %d does not hold at least two pyramid levels", at)
 		}
 		base = img.Bounds()
+	}
+
+	// Every assertion below counts transfers the automatic route makes, so the
+	// test has to skip wherever that route declines rather than fail. Whether
+	// Vulkan opens is a different question: a software or integrated adapter
+	// opens fine and is then rejected for not being discrete, so probing for
+	// Vulkan alone left this test failing on every such machine. Ask the route.
+	if err := detect.AutomaticGPURouteAvailable(base.Dx(), base.Dy()); err != nil {
+		t.Skipf("automatic device route unavailable: %v", err)
 	}
 
 	// Preparation is what the device owes once. Waiting for it is what lets both

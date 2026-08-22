@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 
@@ -108,4 +109,44 @@ func automaticGPUWorkload(width, height int) bool {
 
 func automaticGPUAdapter(info vulki.DeviceInfo) bool {
 	return info.DeviceType == vulki.DeviceTypeDiscreteGPU
+}
+
+// AutomaticGPURouteAvailable reports why the automatic device route cannot
+// engage for an image of this size, or nil when it can.
+//
+// vulki.Open answers a different question. It succeeds on a software or
+// integrated adapter, which the route then declines for not being discrete, so
+// a caller that probes only for Vulkan concludes the device route is live where
+// it is not. Callers asserting on device work ask here instead of restating the
+// route's rule and drifting from it.
+//
+// Answering is not free and not read-only: it runs the route's own lazy
+// discovery, so on an eligible machine the process-wide device is opened here
+// if it was not open already and stays open for the rest of the process,
+// exactly as the first eligible decode would have left it.
+func AutomaticGPURouteAvailable(width, height int) error {
+	return automaticGPUDecode.routeAvailable(width, height)
+}
+
+func (runtime *gpuDecodeRuntime) routeAvailable(width, height int) error {
+	if runtime == nil || runtime.devices == nil {
+		return errors.New("jabcode: the automatic GPU decode runtime is unavailable")
+	}
+	if gpuRoutesDisabled.Load() {
+		return errors.New("jabcode: the automatic GPU routes are disabled")
+	}
+	if !automaticGPUWorkload(width, height) {
+		return fmt.Errorf(
+			"jabcode: %dx%d is below the automatic GPU route's %d pixel threshold",
+			width, height, automaticGPUMinPixels,
+		)
+	}
+	device, err := runtime.devices.deviceFor(width, height)
+	if err != nil {
+		return err
+	}
+	if device == nil {
+		return fmt.Errorf("jabcode: no automatic GPU device for %dx%d", width, height)
+	}
+	return nil
 }
