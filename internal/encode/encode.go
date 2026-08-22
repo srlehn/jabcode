@@ -151,12 +151,12 @@ func (e *encoder) generate(data []byte) error {
 			return err
 		}
 	} else {
-		seq, encodedLength := analyzeInputData(data)
+		seq, encodedLength := analyzeInputData(data, e.format.Variant())
 		if seq == nil {
 			return errEncode
 		}
 		var err error
-		encoded, err = encodeData(data, encodedLength, seq)
+		encoded, err = encodeData(data, encodedLength, seq, e.format.Variant())
 		if err != nil {
 			return err
 		}

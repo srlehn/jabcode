@@ -641,3 +641,45 @@ func SecondaryPaletteFits(firstColor, paletteCount int) bool {
 	}
 	return (paletteCount+1)/2 <= len(SecondaryPalettePosition)
 }
+
+// MixedISOTransmitted holds what mixed-mode values 23 to 31 transmit under
+// ISO/IEC 23634:2022 Table 13, whose ISO column spells those nine entries as
+// UTF-8 byte sequences (5.3.1 makes UTF-8 the default interpretation). The
+// C-family and BSI variants transmit the ISO-8859-15 single bytes instead:
+// the same nine characters, in the character set BSI TR-03137 specifies.
+//
+// The value's index is its mixed-mode value minus MixedISOFirstMultiByte.
+var MixedISOTransmitted = [9][]byte{
+	{226, 130, 172}, // euro sign
+	{194, 167},      // section sign
+	{195, 132},      // A with diaeresis
+	{195, 150},      // O with diaeresis
+	{195, 156},      // U with diaeresis
+	{195, 159},      // sharp s
+	{195, 164},      // a with diaeresis
+	{195, 182},      // o with diaeresis
+	{195, 188},      // u with diaeresis
+}
+
+// MixedISOFirstMultiByte is the first mixed-mode value ISO transmits as more
+// than one byte.
+const MixedISOFirstMultiByte = 23
+
+// EncodingValue is EncodingTable[char][mode] for the given wire variant.
+//
+// The ISO route cannot reach the mixed-mode entries at or above
+// MixedISOFirstMultiByte from a single input byte, because ISO transmits those
+// nine values as multi-byte UTF-8 rather than as the ISO-8859-15 byte the table
+// is indexed by. Those characters take the byte mode there instead, which
+// transmits them unchanged whatever the caller's character set.
+func EncodingValue(char, mode int, variant wire.Variant) int {
+	v := EncodingTable[char][mode]
+	if variant.UsesISO23634Base() && mode == mixedModeIndex && v >= MixedISOFirstMultiByte {
+		return -1
+	}
+	return v
+}
+
+// mixedModeIndex is the mixed mode's column in EncodingTable. It mirrors
+// spec.ModeMixed, which this package cannot import.
+const mixedModeIndex = 4

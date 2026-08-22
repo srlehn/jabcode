@@ -8,11 +8,15 @@ import (
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/testutil"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // TestEncodeDataGolden verifies the data-encoding stage (analyzeInputData +
 // encodeData) reproduces the reference's chosen length and output bitstream for
-// a range of inputs exercising the different encoding modes.
+// a range of inputs exercising the different encoding modes. The vectors come
+// from the C reference, so they are read under its variant: the ISO route
+// differs deliberately on the nine mixed-mode characters ISO transmits as
+// UTF-8.
 func TestEncodeDataGolden(t *testing.T) {
 	f, err := os.Open(testutil.TestdataPath("encdata_golden.txt"))
 	if err != nil {
@@ -40,12 +44,12 @@ func TestEncodeDataGolden(t *testing.T) {
 			t.Fatalf("decode bitstream hex: %v", err)
 		}
 
-		seq, gotLen := analyzeInputData(input)
+		seq, gotLen := analyzeInputData(input, wire.CurrentC)
 		if gotLen != wantLen {
 			t.Errorf("%q: encoded length %d, want %d", input, gotLen, wantLen)
 			continue
 		}
-		got, err := encodeData(input, gotLen, seq)
+		got, err := encodeData(input, gotLen, seq, wire.CurrentC)
 		if err != nil {
 			t.Errorf("%q: encodeData: %v", input, err)
 			continue

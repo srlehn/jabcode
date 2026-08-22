@@ -46,14 +46,14 @@ func (e *encoder) generateBSIMulti(data []byte) error {
 		totalNetCapacity += netCapacities[index]
 	}
 
-	seq, minimumLength := analyzeInputData(data)
+	seq, minimumLength := analyzeInputData(data, wire.BSI)
 	if seq == nil {
 		return errEncode
 	}
 	if minimumLength > totalNetCapacity {
 		return errors.New("jabcode: message does not fit into the BSI symbols; use higher versions")
 	}
-	encoded, err := encodeData(data, totalNetCapacity, seq)
+	encoded, err := encodeData(data, totalNetCapacity, seq, wire.BSI)
 	if err != nil {
 		return err
 	}

@@ -29,11 +29,11 @@ func (e *encoder) generateMulti(data []byte) error {
 		return err
 	}
 
-	seq, encodedLength := analyzeInputData(data)
+	seq, encodedLength := analyzeInputData(data, e.format.Variant())
 	if seq == nil {
 		return errEncode
 	}
-	encoded, err := encodeData(data, encodedLength, seq)
+	encoded, err := encodeData(data, encodedLength, seq, e.format.Variant())
 	if err != nil {
 		return err
 	}

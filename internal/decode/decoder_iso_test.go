@@ -429,3 +429,55 @@ func TestDecodeDataISO23634RejectsInvalidControls(t *testing.T) {
 		})
 	}
 }
+
+// TestDecodeDataISO23634MixedNonASCII checks the nine mixed-mode characters
+// ISO/IEC 23634 Table 13 transmits as UTF-8 rather than as the single
+// ISO-8859-15 byte the C family and BSI use. 5.3.1 makes UTF-8 the default
+// interpretation, and the table spells each sequence out, the same way it
+// spells out the two-byte ", SP" entries the decoder already emitted.
+func TestDecodeDataISO23634MixedNonASCII(t *testing.T) {
+	cases := []struct {
+		name  string
+		value int
+		want  []byte
+	}{
+		{"euro sign", 23, []byte{226, 130, 172}},
+		{"section sign", 24, []byte{194, 167}},
+		{"A with diaeresis", 25, []byte{195, 132}},
+		{"O with diaeresis", 26, []byte{195, 150}},
+		{"U with diaeresis", 27, []byte{195, 156}},
+		{"sharp s", 28, []byte{195, 159}},
+		{"a with diaeresis", 29, []byte{195, 164}},
+		{"o with diaeresis", 30, []byte{195, 182}},
+		{"u with diaeresis", 31, []byte{195, 188}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var bits messageBits
+			bits.upper(1) // 'A', so the mixed shift returns to a known mode
+			bits.write(31, 5)
+			bits.write(1, 2) // shift to the mixed mode
+			bits.write(tc.value, 5)
+			bits.upper(2) // 'B'
+			requireISODecode(t, bits, append(append([]byte("]j1A"), tc.want...), 'B'))
+		})
+	}
+}
+
+// TestDecodeDataCFamilyMixedNonASCII pins the other side of that split: the C
+// family keeps the reference's single ISO-8859-15 byte.
+func TestDecodeDataCFamilyMixedNonASCII(t *testing.T) {
+	var bits messageBits
+	bits.upper(1) // 'A'
+	bits.write(31, 5)
+	bits.write(1, 2)
+	bits.write(25, 5) // A with diaeresis
+	bits.upper(2)     // 'B'
+	got, ok := DecodeDataVariant(bits, wire.CurrentC)
+	if !ok {
+		t.Fatal("DecodeDataVariant rejected a valid C-family message stream")
+	}
+	if want := []byte{'A', 196, 'B'}; !bytes.Equal(got, want) {
+		t.Fatalf("DecodeDataVariant = %v, want %v", got, want)
+	}
+}

@@ -507,6 +507,13 @@ func DecodeMessageVariant(bits []byte, variant wire.Variant) (Message, bool) {
 				case 22:
 					output.appendData(58, 32)
 				default:
+					// ISO/IEC 23634 Table 13 transmits the nine non-ASCII mixed
+					// values as UTF-8; the C family and BSI transmit the same
+					// characters as single ISO-8859-15 bytes.
+					if variant.UsesISO23634Base() && value >= tables.MixedISOFirstMultiByte {
+						output.appendData(tables.MixedISOTransmitted[value-tables.MixedISOFirstMultiByte]...)
+						break
+					}
 					output.appendData(decodingTableMixed[value])
 				}
 				mode = preMode

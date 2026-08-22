@@ -20,7 +20,7 @@ func (e *encoder) generateBSI(data []byte) error {
 	}
 	e.symbols = []symbol{{index: 0, host: -1}}
 
-	seq, minimumLength := analyzeInputData(data)
+	seq, minimumLength := analyzeInputData(data, wire.BSI)
 	if seq == nil {
 		return errEncode
 	}
@@ -36,7 +36,7 @@ func (e *encoder) generateBSI(data []byte) error {
 		return errors.New("jabcode: no BSI error-correction parameters fit the message")
 	}
 	netLength := netCapacity(capacity, s.wcwr[0], s.wcwr[1])
-	encoded, err := encodeData(data, netLength, seq)
+	encoded, err := encodeData(data, netLength, seq, wire.BSI)
 	if err != nil {
 		return err
 	}

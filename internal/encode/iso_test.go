@@ -1,6 +1,7 @@
 package encode
 
 import (
+	"github.com/srlehn/jabcode/internal/wire"
 	"strings"
 	"testing"
 )
@@ -17,11 +18,11 @@ func TestISOAnnexDMessageStream(t *testing.T) {
 		want[i] = wantText[i] - '0'
 	}
 
-	seq, encodedLength := analyzeInputData([]byte(message))
+	seq, encodedLength := analyzeInputData([]byte(message), wire.ISO23634)
 	if encodedLength != len(want) {
 		t.Fatalf("encoded length = %d, want %d", encodedLength, len(want))
 	}
-	got, err := encodeData([]byte(message), encodedLength, seq)
+	got, err := encodeData([]byte(message), encodedLength, seq, wire.ISO23634)
 	if err != nil {
 		t.Fatal(err)
 	}

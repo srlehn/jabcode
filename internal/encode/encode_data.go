@@ -5,6 +5,7 @@ import (
 
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // The mode-optimizer state space: indices 0..6 are the base encoding modes (the
@@ -50,7 +51,7 @@ func writeBits(bits []byte, dec, pos, length int) {
 // curr[s][m] is the fewest bits to encode the first s characters ending in mode
 // m; prev[s][m] records the predecessor mode for backtracking. Modes 7..13 are
 // single-character "shifts" that revert afterwards, tracked via switchMode.
-func analyzeInputData(input []byte) (seq []int, encodedLength int) {
+func analyzeInputData(input []byte, variant wire.Variant) (seq []int, encodedLength int) {
 	// Ports analyzeInputData in encoder.c.
 	n := len(input)
 
@@ -95,7 +96,7 @@ func analyzeInputData(input []byte) (seq []int, encodedLength int) {
 
 		// Cost to encode this character in each base mode.
 		for j := range numEncodingModes {
-			v := tables.EncodingTable[tmp][j]
+			v := tables.EncodingValue(tmp, j, variant)
 			switch {
 			case v > -1 && v < 64:
 				curr[step][j] = tables.CharacterSize[j]
@@ -267,7 +268,7 @@ func byteRunOverhead(counter, modeswitch int) int {
 // encodeData encodes the input into a bit-per-byte bitstream of length
 // encodedLength, following the optimal mode sequence from analyzeInputData.
 // It may mutate seq (shift-back bookkeeping).
-func encodeData(input []byte, encodedLength int, seq []int) ([]byte, error) {
+func encodeData(input []byte, encodedLength int, seq []int, variant wire.Variant) ([]byte, error) {
 	// Ports encodeData in encoder.c.
 	encoded := make([]byte, encodedLength)
 
@@ -306,7 +307,7 @@ func encodeData(input []byte, encodedLength int, seq []int) ([]byte, error) {
 		}
 
 		if seq[counter+1]%7 != spec.ModeByte {
-			et := tables.EncodingTable[tmp][seq[counter+1]%7]
+			et := tables.EncodingValue(tmp, seq[counter+1]%7, variant)
 			switch {
 			case et > -1 && tables.CharacterSize[seq[counter+1]%7] < tables.EncMax:
 				writeBits(encoded, et, position, tables.CharacterSize[seq[counter+1]%7])
