@@ -276,11 +276,25 @@ partial-message behavior without indexing beyond the character-size table. The
 encoder does not yet expose structured input for emitting ECI, FNC1 or ISO/IEC
 15434 controls.
 
-The default byte-mode interpretation also differs at the spec level: ISO/IEC
-23634 (5.3.1) specifies UTF-8 (ISO/IEC 10646); BSI TR-03137 specifies ISO/IEC
-8859-15 (ECI 000017). The byte-mode wire encoding is identical (raw 8-bit
-values) and the decoder emits those bytes, leaving the charset to the consumer,
-so this is a documented-semantics delta, not a byte-stream one.
+The default character set differs at the spec level: ISO/IEC 23634 (5.3.1)
+specifies UTF-8 (ISO/IEC 10646); BSI TR-03137 specifies ISO/IEC 8859-15 (ECI
+000017). In **byte mode** this is a documented-semantics delta and not a
+byte-stream one: the wire encoding is identical (raw 8-bit values) and the
+decoder emits those bytes, leaving the charset to the consumer.
+
+In **mixed mode** it is a byte-stream difference, because Table 13 gives the
+transmitted bytes of each character rather than a character name. Values 23 to
+31 - the euro and section signs and the seven umlaut letters - are listed there
+as UTF-8 sequences (`226,130,172` for the euro sign, `195,132` for A with
+diaeresis, and so on), exactly as values 20 to 22 are listed as `44,32`,
+`46,32` and `58,32`. The ISO variant transmits those sequences; the current-C,
+pre-v2.0 C and BSI variants transmit the single ISO-8859-15 byte the reference
+emits (164, 167, 196, 214, 220, 223, 228, 246, 252). Because the ISO decoder
+cannot reach those values from a single input byte, the ISO encoder does not
+select mixed mode for them either: `tables.EncodingValue` hides the nine
+entries, and the characters take the byte mode, which transmits them unchanged
+in whatever character set the caller used. Go:
+`internal/tables.MixedISOTransmitted`.
 
 - C: `decoder.c` `decodeData`. Go: `internal/decode/decoder.go` `DecodeData`
   and `DecodeDataProfile`.
