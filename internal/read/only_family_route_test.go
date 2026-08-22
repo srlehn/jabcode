@@ -2,6 +2,7 @@ package read
 
 import (
 	"bytes"
+	"image"
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/encode"
@@ -9,7 +10,7 @@ import (
 )
 
 // onlyFamilyNames is the `--only` vocabulary the CLI accepts, in the order it
-// lists it. The test drives the capability masks that flag builds rather than
+// lists it. The tests drive the capability masks that flag builds rather than
 // the flag parser, because the panic this pins was in the shared detector the
 // masks reach, not in the flag's own plumbing.
 var onlyFamilyNames = []struct {
@@ -23,14 +24,20 @@ var onlyFamilyNames = []struct {
 	{"pre-v2-c", wire.PreV2C},
 }
 
-// TestDecodeRestrictedToOneFamily drives the route behind `jabcode decode
-// --only <family>` for every family this build compiled. Restricting to a
-// family the symbol does not use leaves that family's finder list empty, and
-// the detector's adaptive-average retry then averages over an empty slice -
-// which used to panic inside the shared detector. The route must fail safely
-// instead, and a route that does read the symbol must read the right payload:
-// a restriction exists to stop a symbol being reported through a decoder that
-// was excluded, so a wrong payload here would be worse than the crash.
+// TestDecodeRestrictedToOneFamily pins the exact outcome of the route behind
+// `jabcode decode --only <family>` on a known ISO symbol, for every family this
+// build compiled.
+//
+// The outcome is pinned rather than allowed to be "a failure or the right
+// payload", because a restriction exists to stop a symbol being reported
+// through a decoder that was excluded: a family that must reject this symbol
+// and instead returns its payload is the failure this test is for.
+//
+// The two ISO-base variants both read it, and that is correct rather than a
+// leak. ISOHighColor is the ISO physical family extended through the
+// ISO-reserved colour-mode range and nothing else, so an eight-colour symbol is
+// inside both variants' rules. The three variants with their own finder,
+// metadata or palette layout must all reject it.
 func TestDecodeRestrictedToOneFamily(t *testing.T) {
 	payload := []byte("family-restricted decode route")
 	img, err := encode.Run(encode.Config{
@@ -48,34 +55,59 @@ func TestDecodeRestrictedToOneFamily(t *testing.T) {
 			continue
 		}
 		t.Run(family.name, func(t *testing.T) {
-			data, trace, err := DecodeWithTraceCapabilities(img, family.variant.Mask())
-			if err == nil && !bytes.Equal(data, isoPayload(payload)) {
-				t.Fatalf("--only %s returned %q, want %q or a failure",
-					family.name, data, isoPayload(payload))
-			}
-			if family.variant == wire.ISO23634 && err != nil {
-				t.Fatalf("--only iso failed on an ISO symbol: %v", err)
-			}
-			if !usesBSIFinderFamily(family.variant) {
+			data, err := DecodeCapabilities(img, family.variant.Mask())
+			if !family.variant.UsesISO23634Base() {
+				if err == nil {
+					t.Fatalf("--only %s read an ISO symbol and returned %q, want a failure",
+						family.name, data)
+				}
 				return
 			}
-			// The BSI-family restrictions are the ones that reach the empty
-			// finder list on this symbol. Requiring the retry to have run is
-			// what keeps this from passing at an earlier stage, before the
-			// slice the crash was in ever existed.
-			if !traceReachedAverageRetry(trace) {
-				t.Fatalf("--only %s never reached the avg-RGB retry, so it did not "+
-					"exercise the empty finder list", family.name)
+			if err != nil {
+				t.Fatalf("--only %s failed on an ISO symbol: %v", family.name, err)
+			}
+			if !bytes.Equal(data, isoPayload(payload)) {
+				t.Fatalf("--only %s returned %q, want %q", family.name, data, isoPayload(payload))
 			}
 		})
 	}
 }
 
-// usesBSIFinderFamily reports whether restricting to this variant asks the
-// detector for the BSI finder signature alone, which is the restriction that
-// leaves a current-family symbol with no finder pattern to average over.
-func usesBSIFinderFamily(variant wire.Variant) bool {
-	return variant == wire.BSI || variant == wire.PreV2C
+// TestDecodeRestrictedToOneFamilyOnNoFinders drives every compiled family's
+// restriction against an image holding no finder pattern of any signature, so
+// every one of them runs the retry ladder to exhaustion instead of returning at
+// the raw pass.
+//
+// That is what puts each family through the detector's adaptive-average retry,
+// which averages over the finders the raw pass found. The BSI-family
+// restrictions reach it holding no finder at all - the family scan never wrote
+// one - and averaging over that empty slice used to index four slots
+// unconditionally and panic inside the shared detector. Every restriction must
+// come back with a failure and no payload.
+func TestDecodeRestrictedToOneFamilyOnNoFinders(t *testing.T) {
+	blank := image.NewNRGBA(image.Rect(0, 0, 240, 240))
+	for i := range blank.Pix {
+		blank.Pix[i] = 255
+	}
+	compiled := CompiledCapabilities()
+
+	for _, family := range onlyFamilyNames {
+		if !compiled.Has(family.variant) {
+			continue
+		}
+		t.Run(family.name, func(t *testing.T) {
+			data, trace, err := DecodeWithTraceCapabilities(blank, family.variant.Mask())
+			if err == nil {
+				t.Fatalf("--only %s read a blank image and returned %q, want a failure",
+					family.name, data)
+			}
+			// Requiring the retry keeps this from passing at an earlier stage
+			// than the one the crash was in.
+			if !traceReachedAverageRetry(trace) {
+				t.Fatalf("--only %s never reached the avg-RGB retry", family.name)
+			}
+		})
+	}
 }
 
 func traceReachedAverageRetry(trace *DiagnosticTrace) bool {
