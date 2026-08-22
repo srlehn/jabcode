@@ -573,7 +573,7 @@ func gpuMetadataStaticData() []byte {
 // gpuMetadataLDPCPlan builds the correction plan for one metadata part.
 //
 // The metadata codes take HardBlockSplit's short-code branch, which discards the
-// caller's wc: it sets WC to 2 unless the net length exceeds 36, and the host
+// caller's wc: it sets WC to 2 below a net length of 36, and the host
 // decoder builds its parity-check matrix from that rebound value. A plan built
 // from the wc the caller passed solves a different system and returns a
 // plausible wrong answer with no error to distinguish it.

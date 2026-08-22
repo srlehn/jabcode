@@ -260,8 +260,9 @@ func decodeLDPCVariant(enc []float64, length, wc, wr int, dec []byte, variant wi
 	} else {
 		Pg = length
 		Pn = length / 2
+		// Same Annex C step 1 boundary as HardBlockSplit.
 		wc = 2
-		if Pn > 36 {
+		if Pn >= 36 {
 			wc = 3
 		}
 	}

@@ -390,8 +390,14 @@ func HardBlockSplit(length, wc, wr int) HardBlockLayout {
 	} else {
 		layout.Pg = length
 		layout.Pn = length / 2
+		// ISO/IEC 23634 Annex C step 1: wc is 2 for a metadata length shorter
+		// than 36 bits and 3 from 36 up. No metadata part any supported format
+		// produces reaches 36 - ISO Part II is 19 net and the longest, BSI
+		// Part III, is 30 - so the boundary itself is unreachable; it is
+		// written the way the annex writes it so it cannot be read as the
+		// other rule.
 		layout.WC = 2
-		if layout.Pn > 36 {
+		if layout.Pn >= 36 {
 			layout.WC = 3
 		}
 	}
