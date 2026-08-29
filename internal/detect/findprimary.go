@@ -60,11 +60,6 @@ type primaryFamilyScan struct {
 	total     int
 	typeCount [4]int
 	done      bool
-	// quad is the selection a device fold performed in place of this state's
-	// own accumulation. When it is set, fps and weak were never filled: the
-	// candidates stayed where the chain left them and only the four patterns
-	// they select came back.
-	quad *finderDirQuad
 }
 
 func newPrimaryFamilyScan() primaryFamilyScan {
@@ -136,7 +131,7 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 	d.rowHits = nil
 	hitsCurrent := wantCurrent && hits.scanned(1)
 	hitsBSI := wantBSI && hits.scanned(0)
-	if hitsCurrent && !d.foldCurrentFamilyHits(hits, minModuleSize, &current) {
+	if hitsCurrent {
 		hitsCurrent = d.consumeCurrentFamilyHits(hits, minModuleSize, &current)
 	}
 	if hitsBSI {
@@ -184,10 +179,7 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 	}
 
 	if wantCurrent {
-		// A device selection is never amended here: the fold declines the pass
-		// when a column walk could still add to it, so reaching this with a quad
-		// would mean selecting from candidates and then changing them.
-		if current.quad == nil && needsVerticalScan(current.typeCount) && d.ensureChannels() {
+		if needsVerticalScan(current.typeCount) && d.ensureChannels() {
 			d.scanPatternVertical(minModuleSize, current.fps, current.typeCount[:], &current.total)
 		}
 		d.familyResults[FinderFamilyCurrent] = d.finishCurrentFamilyScan(&current, 0)
@@ -336,13 +328,6 @@ func (d *PrimaryDetector) retryScanDirections(
 	if d.AxisAlignedScan {
 		return d.publishPicks(picks, wantCurrent, wantBSI)
 	}
-	// Every direction's sweep is independent, so the device runs them all in one
-	// submission before the loop consumes them in order. Measured on the
-	// rotated display capture: of 25 retries, 22 consume all five directions and
-	// 3 stop at three, so the speculation wastes about a twentieth of the sweeps
-	// and removes four submissions from each retry that would otherwise stall
-	// between directions.
-	d.batchDirectionalSweeps(step)
 	for _, deg := range scanDirections[1:] {
 		if d.Quitting() {
 			return 0
@@ -355,7 +340,6 @@ func (d *PrimaryDetector) retryScanDirections(
 				onSummary: d.applyDirectionalSummary,
 				onHit:     d.processDirectionalFamilyHit,
 				onHits:    d.processDirectionalFamilyHits,
-				onQuad:    d.takeDirectionalFamilyQuad,
 				walk:      d.scanDirectionalFamily,
 			})
 			if d.Quitting() {
@@ -473,61 +457,6 @@ func (d *PrimaryDetector) scanCurrentFamilyRow(rows [3][]byte, y int, state *pri
 			return
 		}
 	}
-}
-
-// foldCurrentFamilyHits takes the row pass's selection from the device, where
-// its compacted candidates already lie, and reports whether it answered. The
-// candidates cross only when it did not.
-//
-// A vertical rescan adds candidates the selection has not seen, so a device
-// selection taken before one would be stale. The gate for that reads the type
-// counts the fold itself produces, so the fold runs first and, when the gate
-// fires, runs again over the row pass and a column sweep together. Both folds
-// are spent work on that pass, which is why the second one is not speculative:
-// the gate is narrow, and the corpus rate for it was 4 in 53.
-func (d *PrimaryDetector) foldCurrentFamilyHits(
-	hits *finderPassRowHits,
-	minModuleSize int,
-	state *primaryFamilyScan,
-) bool {
-	summary := hits.summary(1)
-	count := hits.compactedCount(1)
-	residentSummary := hits.summaryOnDevice(1)
-	if d.dirScanner == nil || !hits.chained(1) ||
-		(!residentSummary && (summary == nil || count == 0)) {
-		return false
-	}
-	quad, err := d.dirScanner.foldRow(currentFamilySeekChannel, count, d.printPass)
-	if err != nil {
-		return d.retireDirectionalScanner(err)
-	}
-	if quad != nil && needsVerticalScan(quad.TypeCount) {
-		quad, err = d.dirScanner.foldRowVertical(
-			currentFamilySeekChannel, count, minModuleSize, d.printPass)
-		if err != nil {
-			return d.retireDirectionalScanner(err)
-		}
-	}
-	if quad == nil {
-		return false
-	}
-	if summary != nil {
-		d.applyDirectionalSummary(*summary)
-	}
-	d.takeDirectionalFamilyQuad(newScanDirection(0), quad, state)
-	return true
-}
-
-// retireDirectionalScanner keeps the first device error and stops consulting the
-// device for the rest of this locate, so a failing kernel is reported rather
-// than looking like a machine with no device. It reports false so a caller can
-// return it directly as "the device did not answer".
-func (d *PrimaryDetector) retireDirectionalScanner(err error) bool {
-	if d.dirScanErr == nil {
-		d.dirScanErr = err
-	}
-	d.dirScanner = nil
-	return false
 }
 
 // consumeCurrentFamilyHits replays the device row scan's raw hits in the CPU
@@ -705,85 +634,7 @@ func (d *PrimaryDetector) processCurrentFamilyHit(
 	}
 }
 
-// takeDirectionalFamilyQuad accepts a selection the device made from candidates
-// that never crossed. It records the per-type counters the host arm would have
-// accumulated on the way, so the pass summary describes this direction the same
-// way whichever arm produced it.
-func (d *PrimaryDetector) takeDirectionalFamilyQuad(
-	_ scanDirection,
-	quad *finderDirQuad,
-	state *primaryFamilyScan,
-) {
-	pass := d.pass()
-	for typ := range quad.CrossSurvivors {
-		pass.CrossSurvivors[typ] += quad.CrossSurvivors[typ]
-	}
-	state.typeCount = quad.TypeCount
-	state.quad = quad
-}
-
-// finishCurrentFamilyScanOnDevice builds this direction's result from a device
-// fold. Everything between the candidates and the four selected patterns already
-// ran there, so what is left is the scan record and the consistency check, both
-// of which read only the quad.
-func (d *PrimaryDetector) finishCurrentFamilyScanOnDevice(
-	state *primaryFamilyScan,
-	degrees float64,
-) finderFamilyResult {
-	quad := state.quad
-	copy(state.fps[:4], quad.Patterns[:])
-	scan := FinderFamilyScanStats{
-		Degrees:  degrees,
-		Preprune: quad.Preprune,
-		Missing:  quad.Missing,
-		Corner:   quad.Corner,
-	}
-	copy(scan.Preselect[:], quad.Preselect[:])
-	copy(scan.Selected[:], quad.Preselect[:])
-	for typ := range quad.Patterns {
-		scan.Selected[typ] = quad.Patterns[typ].FoundCount
-	}
-	status := core.Success
-	var alternatives []FinderQuadHypothesis
-	switch {
-	case quad.Missing > 1, quad.Missing == 1 && !quad.CornerOK:
-		status = core.Failure
-	case quad.Missing == 1 && quad.Corner == CornerConstructed:
-		// The device ranks the contextual hypotheses but does not choose among
-		// them; the strict chain downstream remains the admission boundary.
-		alternatives = make([]FinderQuadHypothesis, 0, len(quad.Alternatives))
-		for _, candidate := range quad.Alternatives {
-			hypothesis := FinderQuadHypothesis{Patterns: quad.Patterns, Corner: CornerContextual}
-			hypothesis.Patterns[quad.CornerMiss] = candidate
-			alternatives = append(alternatives, hypothesis)
-		}
-	}
-	scan.Status = status
-	scan.Consistent = status == core.Success && ConsistentFinderQuad(state.fps)
-	stats := &d.pass().FinderFamilyPassStats
-	stats.Scans = append(stats.Scans, scan)
-	var pre [4]FinderPattern
-	copy(pre[:], quad.Pre[:])
-	d.recordScanQuad(FinderFamilyCurrent, len(stats.Scans)-1, state.fps, pre)
-	// The folded list is carried back only for a tracing read, and it is what
-	// the finder overlay draws: without it the diagnostic shows a quad over a
-	// frame with no candidates on it, which reads as a detector that found four
-	// patterns out of nothing.
-	d.pass().Candidates = quad.Candidates
-	// The candidate union stayed on the device. Only the consensus fallbacks and
-	// the diagnostics read it, and both reach it through the materializer rather
-	// than through every direction's result.
-	return finderFamilyResult{
-		fps: state.fps, candidates: quad.Candidates, alternatives: alternatives,
-		channels: d.Ch, status: status, corner: scan.Corner,
-		printDetected: d.printPass, scan: len(stats.Scans) - 1,
-	}
-}
-
 func (d *PrimaryDetector) finishCurrentFamilyScan(state *primaryFamilyScan, degrees float64) finderFamilyResult {
-	if state.quad != nil {
-		return d.finishCurrentFamilyScanOnDevice(state, degrees)
-	}
 	candidates := append([]FinderPattern(nil), state.fps[:state.total]...)
 	d.pass().Candidates = candidates
 	d.accumulateFamilyCandidates(FinderFamilyCurrent, candidates)

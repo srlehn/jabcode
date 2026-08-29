@@ -795,30 +795,45 @@ func decodeBitmapFindingGPUCapabilities(
 	if detail == nil && capabilities&currentFamilyCapabilities != 0 {
 		variants, variantCount := currentObservationVariants(capabilities)
 		if variantCount > 0 {
-			d, attempts, release, batchErr := session.DecodeLevelCurrentBatch(
+			d, attempts, weighed, release, batchErr := session.DecodeLevelCurrentBatch(
 				level, variants[:variantCount], detect.IntensiveDetect, quit,
 			)
-			if batchErr == nil && d != nil {
-				data, stage, evidence, decisive := decodeGPUPrimaryBatch(d, attempts, f, capabilities)
-				release()
-				if decisive {
-					if stage == readDecoded || stage == readAborted ||
-						!wantedFinders.Has(detect.FinderFamilyBSI) {
-						return data, stage, evidence, true, 0
-					}
-					if len(attempts) == 0 && session.CurrentPyramidBatchHasWork() {
-						return nil, stage, evidence, true, 0
-					}
-					priorStage, priorEvidence = stage, evidence
-					wantedFinders, remaining = narrowAfterCurrentBatch(
-						wantedFinders, capabilities, len(attempts),
-					)
+			// A declined batch is a fixed result, not an invitation to relocate
+			// the family on the device: the level's own locate would sweep and
+			// materialize the intermediates the batch exists to keep resident.
+			if batchErr != nil || d == nil {
+				return nil, readNoFinders, false, false, capabilities
+			}
+			data, stage, evidence, decisive := decodeGPUPrimaryBatch(d, attempts, f, capabilities)
+			release()
+			if decisive {
+				if stage == readDecoded || stage == readAborted ||
+					!wantedFinders.Has(detect.FinderFamilyBSI) {
+					return data, stage, evidence, true, 0
 				}
+				if len(attempts) == 0 && session.CurrentPyramidBatchHasWork() {
+					return nil, stage, evidence, true, 0
+				}
+			}
+			// The stage and evidence the batch reached are this level's, decisive
+			// or not: narrowing takes the family away from the level's own
+			// locate, so nothing else will report them.
+			priorStage, priorEvidence = stage, evidence
+			var host bool
+			wantedFinders, remaining, host = levelLocateAfterBatch(
+				wantedFinders, capabilities, weighed,
+			)
+			if host {
+				return nil, priorStage, priorEvidence, false, remaining
 			}
 			if quit != nil && quit() {
 				return nil, readAborted, priorEvidence, true, 0
 			}
 		}
+	}
+	// A locate with no family left would binarize the level for nobody.
+	if wantedFinders == 0 {
+		return nil, priorStage, priorEvidence, true, 0
 	}
 	var trace *detect.DetectorTrace
 	if detail != nil {
@@ -904,6 +919,11 @@ func decodeGPUPrimaryBatch(
 	// as the batch's geometry started working. Only a complete message ends the
 	// level's search.
 	if len(candidates) == 0 {
+		// The batch located and sampled a quad it could not turn into a
+		// message. That geometry is the seeded and region routes' seed, and it
+		// is already in the result batch, so publishing it here costs no
+		// transfer and is the evidence the level's own locate used to leave.
+		publishBatchGeometry(f, attempts)
 		return nil, stage, evidence, false
 	}
 	winner, ambiguous := selectGPUPrimaryMessage(candidates)
@@ -924,6 +944,29 @@ func decodeGPUPrimaryBatch(
 		f.payload = cloneMessage(selected.message)
 	}
 	return selected.message, readDecoded, evidence, true
+}
+
+// publishBatchGeometry records the first located quad of a batch that produced
+// no message, so a level whose family the batch has taken still seeds the
+// routes that read a finding.
+func publishBatchGeometry(f *finding, attempts []detect.PrimaryBatchAttempt) {
+	if f == nil || f.located {
+		return
+	}
+	for _, attempt := range attempts {
+		if attempt.AlignmentRetry || attempt.Side.X <= 0 || attempt.Side.Y <= 0 {
+			continue
+		}
+		for i, pattern := range attempt.Patterns {
+			f.quad[i] = pattern.Center
+			f.sizes[i] = pattern.ModuleSize
+		}
+		f.side = attempt.Side
+		f.family = detect.FinderFamilyCurrent
+		f.deg = attempt.Degrees
+		f.located = true
+		return
+	}
 }
 
 // decodeGPUPrimaryMessageAttempt interprets one batch attempt's device result
@@ -954,7 +997,9 @@ func decodeGPUPrimaryMessageAttempt(
 	normalizeCurrentVariant(&symbol, nil, capabilities, 0)
 	symbols := make([]core.DecodedSymbol, maxSymbolNumber)
 	symbols[0] = symbol
-	if symbol.Meta.DockedPosition != 0 && !d.EnsureBalanced() {
+	// Locating a secondary walks the masks, so the deferred channels have to
+	// be materialized here too, not just the balanced image.
+	if symbol.Meta.DockedPosition != 0 && (!d.EnsureBalanced() || !d.EnsureChannels()) {
 		return gpuPrimaryMessageCandidate{}, false
 	}
 	message, ok := decodeSymbolsTraced(d.Balanced, d.Ch, symbols, 1, nil)
@@ -1102,20 +1147,36 @@ func finderFamiliesForCapabilities(capabilities wire.Capabilities) detect.Finder
 // level's own locate still has to cover once a decisive current-family batch
 // has run, from the number of attempts that batch returned.
 //
-// A batch that produced no attempt located nothing, so it has not weighed the
-// current family at all. Narrowing on that would drop the family from this
-// level's locate entirely and leave the symbol to the region search, which
-// costs an order more. Only a batch that returned attempts has actually
-// considered the family and rejected it.
+// It drops the current family, which the batch has weighed across the whole
+// prepared-pass retry graph, leaving the level's own locate the families the
+// batch does not cover.
 func narrowAfterCurrentBatch(
 	wanted detect.FinderFamilySet,
 	capabilities wire.Capabilities,
-	attempts int,
 ) (detect.FinderFamilySet, wire.Capabilities) {
-	if attempts == 0 {
-		return wanted, capabilities
+	return wanted & detect.FinderFamilyBSI.Mask(),
+		capabilities & (wire.BSI.Mask() | wire.PreV2C.Mask())
+}
+
+// levelLocateAfterBatch decides what a level does once its resident batch has
+// run: which families its own device locate still covers, which capabilities a
+// host route would have to cover instead, and whether it takes that host route.
+//
+// **A batch that did not weigh the whole retry graph sends the level to the
+// host.** Leaving the current family on the device locate would put it back
+// through the directional sweeps, and those materialize now that the fold that
+// read them where they lay is gone - trading the fold's readback for compacted
+// candidates and their tails under neighbouring labels.
+func levelLocateAfterBatch(
+	wanted detect.FinderFamilySet,
+	capabilities wire.Capabilities,
+	weighed bool,
+) (families detect.FinderFamilySet, remaining wire.Capabilities, host bool) {
+	if !weighed {
+		return 0, capabilities, true
 	}
-	return detect.FinderFamilyBSI.Mask(), capabilities & (wire.BSI.Mask() | wire.PreV2C.Mask())
+	families, remaining = narrowAfterCurrentBatch(wanted, capabilities)
+	return families, remaining, false
 }
 
 type currentFinderHypothesisResult struct {

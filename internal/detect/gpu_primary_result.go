@@ -77,6 +77,19 @@ const (
 
 const gpuPrimaryBatchStateWords = gpuFinderDecisionPatterns
 
+// weighedEveryPass reports whether the batch actually covered the prepared-pass
+// retry graph: either every pass was admitted, or an earlier one produced a
+// consistent selection and legitimately suppressed the rest. A batch that
+// covered less has not weighed the family, so a caller must not treat its
+// silence as a verdict.
+func (state gpuPrimaryBatchState) weighedEveryPass() bool {
+	// An unsupported slot is geometry this build cannot interpret, not a
+	// family this build has rejected, so it leaves the level's own locate
+	// with work to do however completely the pass graph ran.
+	return state.Decline == 0 && state.Unsupported == 0 &&
+		(state.Consistent || state.Admitted == uint32(gpuFinderDiagnosticPassSet))
+}
+
 type gpuPrimaryBatchState struct {
 	Have           bool
 	Consistent     bool

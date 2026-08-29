@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"image"
 	"math"
 
 	"github.com/srlehn/vulki"
@@ -1541,56 +1540,6 @@ func (preparer *gpuFinderPassPreparer) scanDirection(
 		return finderDirSweep{}, nil
 	}
 	return preparer.resident.ScanDirection(preparer.width, preparer.height, dir, step, channel)
-}
-
-func (preparer *gpuFinderPassPreparer) scanDirectionBatch(
-	dirs []scanDirection,
-	step, channel int,
-) ([]finderDirSweep, error) {
-	if preparer == nil || preparer.resident == nil {
-		return nil, nil
-	}
-	return preparer.resident.ScanDirectionBatch(preparer.width, preparer.height, dirs, step, channel)
-}
-
-// foldDirection assembles and selects a resident direction where the chain left
-// its outcomes, so the candidates never cross in either direction.
-func (preparer *gpuFinderPassPreparer) foldDirection(
-	sweep finderDirSweep,
-	printPass bool,
-) (*finderDirQuad, error) {
-	if preparer == nil || preparer.resident == nil || !sweep.resident {
-		return nil, nil
-	}
-	return preparer.resident.FoldDirection(
-		image.Pt(preparer.width, preparer.height), sweep, printPass, preparer.trace)
-}
-
-// foldRow assembles and selects the row pass where its chain left the compacted
-// candidates, so they never cross for a pass the device can answer.
-func (preparer *gpuFinderPassPreparer) foldRow(
-	channel, count int,
-	printPass bool,
-) (*finderDirQuad, error) {
-	if preparer == nil || preparer.resident == nil {
-		return nil, nil
-	}
-	return preparer.resident.FoldRow(
-		image.Pt(preparer.width, preparer.height), channel, count, printPass, preparer.trace)
-}
-
-// foldRowVertical sweeps the column direction and folds it with the row region,
-// for the pass the row fold alone cannot answer.
-func (preparer *gpuFinderPassPreparer) foldRowVertical(
-	channel, count, step int,
-	printPass bool,
-) (*finderDirQuad, error) {
-	if preparer == nil || preparer.resident == nil {
-		return nil, nil
-	}
-	return preparer.resident.FoldRowVertical(
-		image.Pt(preparer.width, preparer.height), channel, count, step, printPass,
-		preparer.trace)
 }
 
 func (preparer *gpuFinderPassPreparer) descreen(rx, ry int) error {

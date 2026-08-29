@@ -104,8 +104,8 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	variants []wire.Variant,
 	mode int,
 	quit func() bool,
-) (*PrimaryDetector, []PrimaryBatchAttempt, func(), error) {
-	return nil, nil, nil, errGPUDecodeUnavailable
+) (*PrimaryDetector, []PrimaryBatchAttempt, bool, func(), error) {
+	return nil, nil, false, nil, errGPUDecodeUnavailable
 }
 
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
@@ -165,25 +165,6 @@ func (session *GPUDecodeSession) LocateLevelFamilies(
 // kernel yet, so its directional retries walk on the host exactly as before.
 func (webgpuFinderPassPreparer) scanDirection(scanDirection, int, int) (finderDirSweep, error) {
 	return finderDirSweep{}, nil
-}
-
-func (webgpuFinderPassPreparer) scanDirectionBatch([]scanDirection, int, int) ([]finderDirSweep, error) {
-	return nil, nil
-}
-
-// foldDirection has nothing to fold while the browser route has no directional
-// kernel: it never leaves outcomes anywhere for a fold to read.
-func (webgpuFinderPassPreparer) foldDirection(finderDirSweep, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
-// foldRow has nothing to fold for the same reason.
-func (webgpuFinderPassPreparer) foldRow(int, int, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
-func (webgpuFinderPassPreparer) foldRowVertical(int, int, int, bool) (*finderDirQuad, error) {
-	return nil, nil
 }
 
 func (session *GPUDecodeSession) failLocked(err error) error {

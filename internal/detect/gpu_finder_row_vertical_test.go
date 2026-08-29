@@ -88,6 +88,52 @@ func rowFoldSession(t *testing.T, verify func(t *testing.T, pass rowFoldPass)) {
 	})
 }
 
+// rowSource is the row chain's compacted region, counted from the device
+// summary. The resident batch builds the same region inside its own fold.
+func (pass rowFoldPass) rowSource(t *testing.T) (gpuFinderFoldSource, func()) {
+	t.Helper()
+	bindings, err := pass.resident.newFinderAssemblyCountBindings(
+		pass.resident.binarizer.rowCompacted, pass.resident.binarizer.rowSummary,
+	)
+	if err != nil {
+		t.Fatalf("bind the row assembly: %v", err)
+	}
+	return gpuFinderFoldSource{
+		Bindings:    bindings,
+		Base:        currentFamilySeekChannel * gpuRowCompactCapacity,
+		Count:       gpuRowCompactCapacity,
+		Stride:      gpuRowCompactWords,
+		DeviceCount: true,
+		CountOffset: currentFamilySeekChannel*gpuRowSummaryWords + gpuRowSummaryCompacted,
+		RequiredAt:  currentFamilySeekChannel*gpuRowSummaryWords + gpuRowSummaryOverflow,
+		// A zero ceiling encodes that the overflow word must be zero.
+		RequiredMax: 0,
+	}, func() { _ = bindings.Close() }
+}
+
+// verticalSource is the column sweep's slot, swept here so the union below
+// folds the two regions the resident batch folds together.
+func (pass rowFoldPass) verticalSource(t *testing.T) (gpuFinderFoldSource, func()) {
+	t.Helper()
+	sweeps, err := pass.resident.ScanDirectionBatch(
+		pass.frame.X, pass.frame.Y,
+		[]scanDirection{newScanDirection(90)}, pass.step, currentFamilySeekChannel,
+	)
+	if err != nil {
+		t.Fatalf("sweep 90 degrees: %v", err)
+	}
+	if len(sweeps) != 1 || !sweeps[0].resident {
+		t.Fatal("the column sweep left nothing resident to fold")
+	}
+	bindings, err := pass.resident.newFinderAssemblyCountBindings(
+		pass.resident.binarizer.dirBatchOutcomes, pass.resident.binarizer.dirBatchSummary,
+	)
+	if err != nil {
+		t.Fatalf("bind the column assembly: %v", err)
+	}
+	return gpuDirectionalFoldSource(bindings, sweeps[0].slot), func() { _ = bindings.Close() }
+}
+
 // TestGPUFinderVerticalSweepIsResident holds the fact the vertical rescan rests
 // on: 90 degrees is an ordinary sweep direction. The production set covers
 // [0,90) because of where the four finders sit relative to each other, not
@@ -121,72 +167,68 @@ func TestGPUFinderVerticalSweepIsResident(t *testing.T) {
 
 // TestGPUFinderRowFoldCarriesCandidatesOnlyForATrace pins both halves of what
 // the folded list is for. A tracing read gets it, because the finder overlay
-// draws the population the selection chose from and a quad over an empty frame
-// reads as a detector that found four patterns out of nothing. An ordinary
-// decode does not, because the route reads the four selected patterns and the
-// list is close to a megabyte that would cross for nobody.
+// draws the population the selection chose from. An ordinary decode does not,
+// because the list is close to a megabyte that would cross for nobody.
 func TestGPUFinderRowFoldCarriesCandidatesOnlyForATrace(t *testing.T) {
 	rowFoldSession(t, func(t *testing.T, pass rowFoldPass) {
-		fold := func(trace bool) *finderDirQuad {
+		source, done := pass.rowSource(t)
+		defer done()
+		fold := func(mirror bool) gpuFinderFoldResult {
 			t.Helper()
 			if err := pass.resident.ResetFinderPools(); err != nil {
 				t.Fatalf("reset finder pools: %v", err)
 			}
-			quad, err := pass.resident.FoldRow(
-				pass.frame, currentFamilySeekChannel, pass.count, false, trace)
+			got, err := pass.resident.FoldFinderOutcomes(
+				[]gpuFinderFoldSource{source}, pass.frame, false, [4]bool{}, mirror)
 			if err != nil {
-				t.Fatalf("fold the row pass (trace=%v): %v", trace, err)
+				t.Fatalf("fold the row pass (mirror=%v): %v", mirror, err)
 			}
-			if quad == nil {
-				t.Fatalf("the device declined a pass it chained itself (trace=%v)", trace)
+			if got.InvalidSource || got.Deferred > 0 || got.PoolDropped > 0 {
+				t.Fatalf("the device declined a pass it chained itself (mirror=%v): %+v", mirror, got)
 			}
-			return quad
+			return got
 		}
-		if plain := fold(false); len(plain.Candidates) != 0 {
-			t.Errorf("an ordinary fold carried %d candidates back, want none",
-				len(plain.Candidates))
+		if plain := fold(false); len(plain.Patterns) != 0 {
+			t.Errorf("an ordinary fold carried %d candidates back, want none", len(plain.Patterns))
 		}
-		traced := fold(true)
-		if len(traced.Candidates) == 0 {
+		if traced := fold(true); len(traced.Patterns) == 0 {
 			t.Fatal("a traced fold carried no candidates, so the overlay has nothing to draw")
 		}
-		// Nothing here asserts the list is longer than the selection. On a clean
-		// fixture the fold can produce exactly the four patterns the selection
-		// then keeps, so a length comparison would be a property of the fixture
-		// rather than of the list.
 	})
 }
 
 // TestGPUFinderRowVerticalFoldKeepsEveryType holds the union fold to the one
 // property adding a source cannot break: a type the row pass found must still
 // be found once the column sweep's candidates fold in with it.
-//
-// The counts themselves may move - more candidates merge differently, and the
-// device is not required to reproduce the host's vertical walk - but a type
-// disappearing would mean the rescan removed evidence rather than adding it.
 func TestGPUFinderRowVerticalFoldKeepsEveryType(t *testing.T) {
 	rowFoldSession(t, func(t *testing.T, pass rowFoldPass) {
+		row, doneRow := pass.rowSource(t)
+		defer doneRow()
 		if err := pass.resident.ResetFinderPools(); err != nil {
 			t.Fatalf("reset finder pools: %v", err)
 		}
-		rows, err := pass.resident.FoldRow(
-			pass.frame, currentFamilySeekChannel, pass.count, false, true)
+		rows, err := pass.resident.FoldFinderOutcomes(
+			[]gpuFinderFoldSource{row}, pass.frame, false, [4]bool{}, true)
 		if err != nil {
 			t.Fatalf("fold the row pass: %v", err)
 		}
-		if rows == nil {
-			t.Fatal("the device declined a pass it chained and compacted itself")
+		if rows.InvalidSource || rows.Deferred > 0 || rows.PoolDropped > 0 {
+			t.Fatalf("the device declined a pass it chained and compacted itself: %+v", rows)
 		}
+		vertical, doneVertical := pass.verticalSource(t)
+		defer doneVertical()
 		if err := pass.resident.ResetFinderPools(); err != nil {
 			t.Fatalf("reset finder pools: %v", err)
 		}
-		union, err := pass.resident.FoldRowVertical(
-			pass.frame, currentFamilySeekChannel, pass.count, pass.step, false, true)
+		// The row region comes first: the rescan adds behind the row pass's own
+		// candidates and the fold counts them in the order it receives them.
+		union, err := pass.resident.FoldFinderOutcomes(
+			[]gpuFinderFoldSource{row, vertical}, pass.frame, false, [4]bool{}, true)
 		if err != nil {
 			t.Fatalf("fold the row pass with its column sweep: %v", err)
 		}
-		if union == nil {
-			t.Fatal("the device answered the row pass but declined it with the rescan")
+		if union.InvalidSource || union.Deferred > 0 || union.PoolDropped > 0 {
+			t.Fatalf("the device answered the row pass but declined it with the rescan: %+v", union)
 		}
 		for typ, found := range rows.TypeCount {
 			if found > 0 && union.TypeCount[typ] == 0 {

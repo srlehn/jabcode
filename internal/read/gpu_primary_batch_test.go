@@ -53,30 +53,78 @@ func TestEmptyGPUPrimaryBatchIsDecisiveNoFinders(t *testing.T) {
 	}
 }
 
-// TestEmptyGPUPrimaryBatchKeepsCurrentFamily pins what a decisive batch is
-// allowed to narrow when BSI is compiled beside the current family. A batch
-// that returned no attempt never weighed the current family, so narrowing on it
-// would remove that family from the level's own locate and leave the symbol to
-// the region search; a batch that returned attempts did weigh it.
-func TestEmptyGPUPrimaryBatchKeepsCurrentFamily(t *testing.T) {
-	capabilities := wire.ISO23634.Mask() | wire.BSI.Mask()
-	wanted := finderFamiliesForCapabilities(capabilities)
-	if !wanted.Has(detect.FinderFamilyCurrent) || !wanted.Has(detect.FinderFamilyBSI) {
-		t.Fatalf("case needs both finder families wanted, got %#x", wanted)
+// TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily pins the seam that keeps
+// the finder fold retired. The device locate must never be handed the current
+// family again: its directional sweeps materialize now that the fold which
+// read them where they lay is gone, so keeping the family there would trade
+// the fold readback for compacted candidates and their tails. A batch that did
+// not weigh the whole retry graph has not rejected the family either, so that
+// level takes the host route rather than the device locate.
+func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
+	both := wire.ISO23634.Mask() | wire.BSI.Mask()
+	currentOnly := wire.ISO23634.Mask()
+	cases := []struct {
+		name         string
+		capabilities wire.Capabilities
+		weighed      bool
+		wantHost     bool
+		wantFamilies detect.FinderFamilySet
+	}{
+		{
+			name:         "weighed with BSI beside it leaves BSI on the device",
+			capabilities: both,
+			weighed:      true,
+			wantFamilies: detect.FinderFamilyBSI.Mask(),
+		},
+		{
+			name:         "weighed with nothing beside it leaves no locate",
+			capabilities: currentOnly,
+			weighed:      true,
+			wantFamilies: 0,
+		},
+		{
+			name:         "unweighed falls back to the host",
+			capabilities: both,
+			weighed:      false,
+			wantHost:     true,
+		},
+		{
+			name:         "unweighed falls back to the host with no BSI compiled",
+			capabilities: currentOnly,
+			weighed:      false,
+			wantHost:     true,
+		},
 	}
-	gotWanted, gotRemaining := narrowAfterCurrentBatch(wanted, capabilities, 0)
-	if gotWanted != wanted || gotRemaining != capabilities {
-		t.Fatalf(
-			"empty batch narrowed to (%#x, %#x), want (%#x, %#x) unchanged",
-			gotWanted, gotRemaining, wanted, capabilities,
-		)
-	}
-	gotWanted, gotRemaining = narrowAfterCurrentBatch(wanted, capabilities, 1)
-	if gotWanted.Has(detect.FinderFamilyCurrent) || !gotWanted.Has(detect.FinderFamilyBSI) {
-		t.Fatalf("batch with attempts left families %#x, want BSI alone", gotWanted)
-	}
-	if gotRemaining.Has(wire.ISO23634) {
-		t.Fatalf("batch with attempts left capabilities %#x, want the current wire dropped", gotRemaining)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wanted := finderFamiliesForCapabilities(tc.capabilities)
+			if !wanted.Has(detect.FinderFamilyCurrent) {
+				t.Fatalf("case needs the current family wanted, got %#x", wanted)
+			}
+			families, remaining, host := levelLocateAfterBatch(
+				wanted, tc.capabilities, tc.weighed,
+			)
+			if host != tc.wantHost {
+				t.Fatalf("host fallback = %v, want %v", host, tc.wantHost)
+			}
+			if families.Has(detect.FinderFamilyCurrent) {
+				t.Fatalf("device locate kept the current family: %#x", families)
+			}
+			if host {
+				// The host route has to be handed everything, because it is
+				// covering the family the device locate no longer may.
+				if remaining != tc.capabilities {
+					t.Fatalf("host fallback left %#x, want %#x", remaining, tc.capabilities)
+				}
+				return
+			}
+			if families != tc.wantFamilies {
+				t.Fatalf("device locate families %#x, want %#x", families, tc.wantFamilies)
+			}
+			if remaining.Has(wire.ISO23634) {
+				t.Fatalf("device locate capabilities %#x still carry the current wire", remaining)
+			}
+		})
 	}
 }
 

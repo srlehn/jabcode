@@ -112,47 +112,6 @@ type finderDirSweep struct {
 	outcomes int
 }
 
-// finderDirQuad is a direction's selection as the device assembled it, in place
-// of the candidate list the host would otherwise fold for itself. Everything
-// here is what finishCurrentFamilyScan would have computed between the raw
-// candidates and the four it keeps, so the host arm and this one produce the
-// same scan record from different sides.
-//
-// It is declared here rather than beside the fold because the consumers are in
-// untagged files and the fold is not.
-type finderDirQuad struct {
-	Patterns  [4]FinderPattern
-	Pre       [4]FinderPattern
-	Preprune  [4]int
-	Preselect [4]int
-	Missing   int
-
-	TypeCount      [4]int
-	CrossSurvivors [4]int
-
-	// Corner is where the fourth pattern came from when exactly one type was
-	// absent, CornerMiss which of the four it is, and CornerOK false for an
-	// estimate that landed outside the frame - which the caller must not sample.
-	// Alternatives are the ranked contextual hypotheses for a corner the
-	// construction left standing.
-	Corner       CornerSource
-	CornerMiss   int
-	CornerOK     bool
-	Alternatives []FinderPattern
-
-	// Deferred counts outcomes whose colour verdict the device chain never
-	// stamped. Judging one means reading source RGB, so a direction with any of
-	// them was not fully seen here and belongs to the host arm.
-	Deferred int
-
-	// Candidates is the folded pre-prune list, carried only for a tracing read.
-	// The route reads the four selected patterns and nothing else, so the list
-	// stays on the device for an ordinary decode; the diagnostic overlay draws
-	// the population the selection chose from, and without this it draws a quad
-	// over an empty frame.
-	Candidates []FinderPattern
-}
-
 // currentFamilySeekChannel is the channel the current signature seeks on. The
 // BSI-era one uses red; both are named where their sweeps are, so a device scan
 // and its CPU twin cannot disagree about which mask they read.
@@ -190,57 +149,7 @@ type directionalFamily struct {
 	onSummary func(finderDirSummary)
 	onHit     func(base scanDirection, centre core.PointF, moduleSize float64, state *primaryFamilyScan)
 	onHits    func(base scanDirection, hits []finderDirHit, state *primaryFamilyScan)
-	// onQuad takes a selection the device made for itself, in place of the
-	// candidates that produced it. A family without one has no device fold and
-	// its directions are never left resident.
-	onQuad func(base scanDirection, quad *finderDirQuad, state *primaryFamilyScan)
-	walk   func(base scanDirection, step int, state *primaryFamilyScan)
-}
-
-// batchDirectionalSweeps runs every retry direction's current-family sweep in
-// one device submission, ahead of the loop that consumes them. The sweeps do
-// not depend on each other, so the only thing the per-direction call bought was
-// the option of not running the later ones, and the loop keeps that option: it
-// still stops consuming when a quad settles. What it stops paying is a
-// submission and a stall between every pair of directions.
-func (d *PrimaryDetector) batchDirectionalSweeps(step int) {
-	d.dirBatch = nil
-	if d.dirScanner == nil || d.AxisAlignedScan {
-		return
-	}
-	dirs := make([]scanDirection, 0, len(scanDirections)-1)
-	for _, deg := range scanDirections[1:] {
-		dirs = append(dirs, newScanDirection(deg))
-	}
-	sweeps, err := d.dirScanner.scanDirectionBatch(dirs, step, currentFamilySeekChannel)
-	if err != nil {
-		// A batch failure is not fatal to the retry: the per-direction path is
-		// still there, and it reports the same error through the same field if
-		// the device is gone.
-		return
-	}
-	if len(sweeps) != len(dirs) {
-		return
-	}
-	d.dirBatch = make(map[float64]finderDirSweep, len(dirs))
-	for index, dir := range dirs {
-		d.dirBatch[dir.deg] = sweeps[index]
-	}
-}
-
-// takeBatchedSweep hands out this direction's pre-run sweep exactly once, so a
-// retry that runs the same angle twice still reaches the device rather than
-// replaying a consumed result.
-func (d *PrimaryDetector) takeBatchedSweep(dir scanDirection, channel int) (finderDirSweep, bool) {
-	if d.dirBatch == nil || channel != currentFamilySeekChannel {
-		return finderDirSweep{}, false
-	}
-	sweep, ok := d.dirBatch[dir.deg]
-	if !ok {
-		return finderDirSweep{}, false
-	}
-	delete(d.dirBatch, dir.deg)
-	return sweep, true
+	walk      func(base scanDirection, step int, state *primaryFamilyScan)
 }
 
 func (d *PrimaryDetector) sweepDirectionalFamily(
@@ -252,7 +161,7 @@ func (d *PrimaryDetector) sweepDirectionalFamily(
 	onHit, onHits, walk := family.onHit, family.onHits, family.walk
 	if d.dirScanner != nil {
 		sweepStart := d.timingStart()
-		sweep, err := d.takeOrScanDirection(base, step, family.channel)
+		sweep, err := d.dirScanner.scanDirection(base, step, family.channel)
 		d.addTiming(&d.directionalSweepNanos, sweepStart)
 		hits := sweep.hits
 		switch {
@@ -261,27 +170,6 @@ func (d *PrimaryDetector) sweepDirectionalFamily(
 				d.dirScanErr = err
 			}
 			d.dirScanner = nil
-		case sweep.resident && family.onQuad != nil:
-			// The direction's outcomes never left the device, so the fold that
-			// would have run here runs there instead and only the quad comes
-			// back. A device that declines leaves quad nil, and the walk below
-			// covers it exactly as it covers a device with no chain at all -
-			// there are no hits to fall back to, because none were fetched.
-			quad, err := d.dirScanner.foldDirection(sweep, d.printPass)
-			if err != nil {
-				if d.dirScanErr == nil {
-					d.dirScanErr = err
-				}
-				d.dirScanner = nil
-				break
-			}
-			if quad == nil {
-				break
-			}
-			d.directionalDeviceSweeps++
-			family.onSummary(sweep.summary)
-			family.onQuad(base, quad, state)
-			return
 		case sweep.summarized || len(hits) > 0:
 			d.directionalDeviceSweeps++
 			// A summarized sweep already folded every hit it saw, so the
@@ -325,19 +213,6 @@ func (d *PrimaryDetector) sweepDirectionalFamily(
 		}
 	}
 	walk(base, step, state)
-}
-
-// takeOrScanDirection prefers this direction's batched sweep and falls back to
-// sweeping it on its own, which is what a family outside the batch, a failed
-// batch, or a repeated angle lands on.
-func (d *PrimaryDetector) takeOrScanDirection(
-	base scanDirection,
-	step, channel int,
-) (finderDirSweep, error) {
-	if sweep, ok := d.takeBatchedSweep(base, channel); ok {
-		return sweep, nil
-	}
-	return d.dirScanner.scanDirection(base, step, channel)
 }
 
 // applyDirectionalSummary folds one device-summarized direction into the pass

@@ -600,11 +600,6 @@ type PrimaryDetector struct {
 	channelExpansions   int
 	materializeChanErr  error
 
-	// dirBatch holds the retry directions the device swept ahead of the loop
-	// that consumes them, keyed by angle. Entries are removed as they are
-	// taken, so a repeated angle reaches the device again instead of replaying.
-	dirBatch map[float64]finderDirSweep
-
 	// searchAlignment locates a whole alignment grid on the device that already
 	// holds the masks. It is nil on a CPU detector, and then the host walks the
 	// grid cell by cell against d.Ch instead.
@@ -705,38 +700,6 @@ type finderPassPreparer interface {
 	// measured one: five eager sweeps would be work discarded whenever the
 	// walk settles, however often that is.
 	scanDirection(dir scanDirection, step, channel int) (finderDirSweep, error)
-
-	// scanDirectionBatch sweeps several directions in one submission. The
-	// directions are independent, so batching them costs only the sweeps a
-	// settling quad would have skipped and removes the stall between each pair.
-	// A nil result means the preparer has no batched path and the caller sweeps
-	// one direction at a time.
-	scanDirectionBatch(dirs []scanDirection, step, channel int) ([]finderDirSweep, error)
-
-	// foldDirection assembles, folds and selects one resident direction where
-	// its compacted outcomes already lie, returning the quad instead of the
-	// candidates that produced it. printPass crosses going in because the
-	// outvoted-type prune depends on it; the contextual types the same prune
-	// reads come from the device's own pool, which is where they accumulate.
-	//
-	// A nil quad means this direction is not answerable here and the caller
-	// takes the host arm for it.
-	foldDirection(sweep finderDirSweep, printPass bool) (*finderDirQuad, error)
-
-	// foldRow does the same for the row pass, whose compacted candidates the
-	// chain leaves in the scan channel's own region. count is how many it
-	// compacted there.
-	//
-	// The row pass differs from a direction in one way the caller has to
-	// handle: a vertical rescan can still add candidates the selection has not
-	// seen, and the quad's own type counts are what say whether it will.
-	foldRow(channel, count int, printPass bool) (*finderDirQuad, error)
-
-	// foldRowVertical is that case: it sweeps the column direction at step and
-	// folds it together with the row region, so one selection sees the pass and
-	// its rescan. step is the row stride, which is the spacing the host column
-	// walk uses.
-	foldRowVertical(channel, count, step int, printPass bool) (*finderDirQuad, error)
 }
 
 // finderAveragePassPreparer is the device specialization that can feed its
@@ -800,26 +763,6 @@ func (preparer cpuFinderPassPreparer) estimatePitch() (int, int, error) {
 // but the host, so the caller's own walk is the only implementation.
 func (cpuFinderPassPreparer) scanDirection(scanDirection, int, int) (finderDirSweep, error) {
 	return finderDirSweep{}, nil
-}
-
-func (cpuFinderPassPreparer) scanDirectionBatch([]scanDirection, int, int) ([]finderDirSweep, error) {
-	return nil, nil
-}
-
-// foldDirection has nothing to fold: a CPU preparer never leaves outcomes on a
-// device, so no sweep it returns is resident.
-func (cpuFinderPassPreparer) foldDirection(finderDirSweep, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
-// foldRow has nothing to fold, for the same reason: a CPU preparer's row walk
-// runs on this side and its candidates are already here.
-func (cpuFinderPassPreparer) foldRow(int, int, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
-func (cpuFinderPassPreparer) foldRowVertical(int, int, int, bool) (*finderDirQuad, error) {
-	return nil, nil
 }
 
 func (preparer cpuFinderPassPreparer) prepare(

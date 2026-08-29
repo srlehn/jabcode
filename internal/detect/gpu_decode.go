@@ -1275,6 +1275,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		return fmt.Errorf("jabcode: GPU pyramid primary result buffer is unavailable")
 	}
 	if !workspace.kernels.finderChainsReady() ||
+		!workspace.kernels.pitchLagKernelsReady() ||
 		!workspace.kernels.directionalFinderChainReady() {
 		return fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
 	}
@@ -1316,7 +1317,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			return fmt.Errorf("jabcode: prepare GPU primary level %d: %w", level, err)
 		}
 		if err := ctx.resident.foldLocateBatchResidentInto(
-			variants, nil, nil, workspace.primaryResults,
+			variants, nil, ctx.preparer, workspace.primaryResults,
 			uint64(level*gpuPrimaryResultBatchBytes),
 		); err != nil {
 			return fmt.Errorf("jabcode: record GPU primary level %d: %w", level, err)
@@ -1437,12 +1438,12 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	variants []wire.Variant,
 	mode int,
 	quit func() bool,
-) (detector *PrimaryDetector, attempts []PrimaryBatchAttempt, release func(), err error) {
+) (detector *PrimaryDetector, attempts []PrimaryBatchAttempt, weighed bool, release func(), err error) {
 	phaseprobe.Markf("level.batch.enter", "level=%d", level)
 	workspace, err := session.enter()
 	if err != nil {
 		phaseprobe.Markf("level.batch.return", "level=%d", level)
-		return nil, nil, nil, err
+		return nil, nil, false, nil, err
 	}
 	held := false
 	defer func() {
@@ -1452,22 +1453,22 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		}
 	}()
 	if level < 0 || level >= len(workspace.ladder.levels) {
-		return nil, nil, nil, fmt.Errorf("jabcode: invalid GPU decode level %d", level)
+		return nil, nil, false, nil, fmt.Errorf("jabcode: invalid GPU decode level %d", level)
 	}
 	if quit != nil && quit() {
-		return nil, nil, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled")
+		return nil, nil, false, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled")
 	}
 	if prepared, ok := session.takePreparedPrimaryLevel(level, variants, mode); ok {
 		if prepared.state.Decline != 0 {
 			workspace.contexts.release(prepared.ctx)
-			return nil, nil, nil, fmt.Errorf(
+			return nil, nil, false, nil, fmt.Errorf(
 				"jabcode: resident GPU primary batch declined level %d (%#x)",
 				level, prepared.state.Decline,
 			)
 		}
 		held = true
 		var once sync.Once
-		return prepared.detector, prepared.attempts, func() {
+		return prepared.detector, prepared.attempts, prepared.state.weighedEveryPass(), func() {
 			once.Do(func() {
 				workspace.contexts.release(prepared.ctx)
 				session.leave()
@@ -1476,16 +1477,17 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		}, nil
 	}
 	if !workspace.kernels.finderChainsReady() ||
+		!workspace.kernels.pitchLagKernelsReady() ||
 		!workspace.kernels.directionalFinderChainReady() {
-		return nil, nil, nil, fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
+		return nil, nil, false, nil, fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
 	}
 	if err := workspace.kernels.directionalFinderChainError(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, false, nil, err
 	}
 	retained := workspace.ladder.levels[level]
 	ctx, err := workspace.contexts.acquire(retained.width, retained.height, quit)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, false, nil, err
 	}
 	defer func() {
 		if !held {
@@ -1497,31 +1499,31 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		mode, quit,
 	)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, false, nil, err
 	}
 	if quit != nil && quit() {
-		return nil, nil, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
+		return nil, nil, false, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
 	}
 	out, err := ctx.resident.foldLocateBatchResident(
-		variants, quit, nil, nil, 0,
+		variants, quit, ctx.preparer, nil, 0,
 	)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, false, nil, err
 	}
 	var state gpuPrimaryBatchState
 	attempts, state, err = gpuPrimaryBatchResults(out, variants)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, false, nil, err
 	}
 	if state.Decline != 0 {
-		return nil, nil, nil, fmt.Errorf(
+		return nil, nil, false, nil, fmt.Errorf(
 			"jabcode: resident GPU primary batch declined level %d (%#x)",
 			level, state.Decline,
 		)
 	}
 	held = true
 	var once sync.Once
-	return detector, attempts, func() {
+	return detector, attempts, state.weighedEveryPass(), func() {
 		once.Do(func() {
 			workspace.contexts.release(ctx)
 			session.leave()

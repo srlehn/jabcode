@@ -356,27 +356,6 @@ func (f *fakeDirScanner) scanDirection(scanDirection, int, int) (finderDirSweep,
 	return finderDirSweep{hits: f.hits}, f.err
 }
 
-// scanDirectionBatch reports no batched path, so these tests keep exercising
-// the per-direction seam they were written for.
-func (f *fakeDirScanner) scanDirectionBatch([]scanDirection, int, int) ([]finderDirSweep, error) {
-	return nil, nil
-}
-
-// foldDirection is never reached: this scanner returns hits rather than leaving
-// anything resident, which is the arm these tests cover.
-func (f *fakeDirScanner) foldDirection(finderDirSweep, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
-// foldRow is never reached either, for the same reason.
-func (f *fakeDirScanner) foldRow(int, int, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
-func (f *fakeDirScanner) foldRowVertical(int, int, int, bool) (*finderDirQuad, error) {
-	return nil, nil
-}
-
 // countingDirScanner is a real CPU preparer that counts directional sweeps and
 // answers each one with nothing, so the ladder behaves exactly as it does
 // without a device while the seam stays observable. It also records which pass
