@@ -75,26 +75,32 @@ const INDIRECT_PITCH_SELECT: u32 = 53u;
 @group(0) @binding(6) var<storage, read_write> average: array<u32>;
 @group(0) @binding(7) var<storage, read_write> pass_indirect: array<u32>;
 
-// The other family's parked decision. Preparation is shared, so the demand for
-// the next prepared pass is the union of what each family still wants: one
-// family settling stops its own traversal but must not suppress the other's.
-// A build with no second family binds the live decision here, which makes the
-// union its own answer.
-//
-// **The union governs preparation only.** pass_indirect is each family's own
-// traversal gate, written by that family's decision and parked with the rest of
-// its state, and nothing here writes it: a family forced through a pass it did
-// not ask for would scan, chain and fold for the other family's benefit.
+// The other family's parked decision. The retry control always runs while the
+// leading family is live, so this is the following family's.
 @group(0) @binding(8) var<storage, read> second_decision: array<u32>;
 
-// wants_a_pass is one family's demand: it has no quad yet and has not declined.
-fn wants_a_pass(have: u32, declined: u32) -> bool {
-    return have == 0u && declined == 0u;
-}
-
+// preparation_demanded is the prepared-pass ladder's own boundary, which is not
+// the one that ends a pass's directions. A pass ends its directions when the
+// leading family is consistent; the ladder stops preparing the *next* pass as
+// soon as **either** family has located anything, because a located family is a
+// result the read will take. Confusing the two costs a whole prepared pass
+// either way: demanding on one family alone prepares passes for a symbol
+// already found, and demanding on either family separately prepares passes for
+// a family whose partner has already answered.
+//
+// A family that declined asks for nothing, but its decline does not stop the
+// other from asking.
+//
+// **It governs preparation only.** pass_indirect is each family's own traversal
+// gate, written by that family's decision and parked with the rest of its
+// state, and nothing here writes it: a family forced through a pass it did not
+// ask for would scan, chain and fold for the other family's benefit.
 fn preparation_demanded() -> bool {
-    return wants_a_pass(decision[DECISION_HAVE], decision[DECISION_DECLINED]) ||
-        wants_a_pass(second_decision[DECISION_HAVE], second_decision[DECISION_DECLINED]);
+    if decision[DECISION_HAVE] != 0u || second_decision[DECISION_HAVE] != 0u {
+        return false;
+    }
+    return decision[DECISION_DECLINED] == 0u ||
+        second_decision[DECISION_DECLINED] == 0u;
 }
 
 fn write_dispatch(offset: u32, x: u32, y: u32) {
@@ -114,13 +120,23 @@ fn capture_survivors() {
 
 fn capture_pass_result() {
     let pass = decision[DECISION_PASS_INPUT] & DIAGNOSTIC_PASS_MASK;
-    // Demanded, not run: a pass the schedule declined to prepare is still a
-    // pass this family was offered and weighed on. The gate is this family's
-    // own, so a family the preparation ran for but whose traversal its own
-    // decision had already stopped is not credited with the pass.
-    let admitted = pass == 0u ||
-        (binarizer[BIN_RETRY_DEMANDED] != 0u && pass_indirect[0] != 0u);
-    if !admitted || pass >= PREPARED_PASSES {
+    if pass >= PREPARED_PASSES {
+        return;
+    }
+    // The ladder has stopped, so no later pass will be prepared for anyone.
+    // Every remaining pass is then weighed vacuously: a family that never saw
+    // them is not a family the graph left work for, and reading it as one would
+    // send a level to a host sweep for passes that do not exist.
+    if pass != 0u && binarizer[BIN_RETRY_DEMANDED] == 0u {
+        for (var later = pass; later < PREPARED_PASSES; later += 1u) {
+            decision[DECISION_DIAGNOSTIC] |= 1u << (DIAGNOSTIC_ADMITTED_SHIFT + later);
+        }
+        return;
+    }
+    // A pass the schedule declined to prepare is still one this family was
+    // offered. The gate is this family's own, so a family the preparation ran
+    // for but whose traversal its own decision had stopped is not credited.
+    if pass != 0u && pass_indirect[0] == 0u {
         return;
     }
     decision[DECISION_DIAGNOSTIC] |= 1u << (DIAGNOSTIC_ADMITTED_SHIFT + pass);

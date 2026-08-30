@@ -372,7 +372,7 @@ func (resident *gpuResidentBinarizer) recordFinderFamilyResume(
 }
 
 // parkedSecondFamilyDecision is the decision buffer the second family's state
-// sits in while the current family is live, which is when every shared
+// sits in while the leading family is live, which is when every shared
 // preparation stage runs. A build with no second family answers with the live
 // decision, so a stage reading both sees one family twice rather than a buffer
 // that is never written.

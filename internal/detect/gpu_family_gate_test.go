@@ -90,7 +90,7 @@ func TestRetryControlSeparatesPreparationFromTraversal(t *testing.T) {
 		}
 	}
 	admission := wgslFunctionBody(t, source, "fn capture_pass_result")
-	if !strings.Contains(admission, "pass_indirect[0] != 0u") {
+	if !strings.Contains(admission, "pass_indirect[0] == 0u") {
 		t.Error("admission does not require the family's own traversal gate")
 	}
 	if !strings.Contains(admission, "BIN_RETRY_DEMANDED") {

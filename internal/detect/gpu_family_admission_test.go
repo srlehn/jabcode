@@ -10,64 +10,104 @@ import (
 )
 
 // TestRetryControlAdmitsOnTheActiveFamilysGate runs the retry control on the
-// device over synthetic decisions and gates, because the rule it carries is one
-// no source reading can confirm: that the gate the kernel consults is the live
-// family's own and the demand it prepares on is both families'.
+// device over synthetic decisions and gates, because the two rules it carries
+// are ones no source reading can confirm: which family's state decides that
+// another pass is prepared, and which family's gate decides that a pass counts
+// as weighed.
 //
-// Preparation is shared, so a pass either family still wants has to be prepared
-// for both. Admission is not shared: a family whose own decision had already
+// **The prepared-pass ladder stops as soon as either family has located.** A
+// located family is a result the read will take, so the next pass is prepared
+// for nobody. That boundary is not the one that ends a pass's directions, which
+// is the leading family's consistency alone; confusing the two costs a whole
+// prepared pass in one direction or the other.
+//
+// **Admission is each family's own.** A family whose own decision had already
 // stopped its traversal did not weigh the pass, and crediting it would make its
 // coverage verdict claim a graph it never ran - which is what lets a caller
 // drop that family from the level's own locate.
 func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 	const settledPass = 3
+	located := gpuPrimaryBatchState{Have: true}
+	declined := gpuPrimaryBatchState{Decline: gpuFinderDeclineFoldDropped}
 	cases := []struct {
 		name string
-		// The live family's decision, and the parked other family's.
+		// The live family's decision and the parked other family's.
 		live, other  gpuPrimaryBatchState
 		gate         uint32
 		wantPrepared bool
 		wantAdmitted bool
 	}{
 		{
-			name:         "both families still looking",
+			name:         "neither family has found anything",
 			gate:         1,
 			wantPrepared: true,
 			wantAdmitted: true,
 		},
 		{
-			// The defect this replaces: the live family had settled, and the
-			// shared demand ran it through the pass anyway and credited it.
-			name:         "the live family settled while the other looks on",
-			live:         gpuPrimaryBatchState{Have: true},
+			// The costliest defect the union had: the leading family located on
+			// the first pass and the whole graph was prepared anyway, so the
+			// following family traversed five passes for a symbol already read.
+			//
+			// The pass is credited even though nothing ran, because the ladder
+			// has stopped and no later pass exists for anyone. A family that
+			// never saw them is not a family the graph left work for, and
+			// reading it as one sends the level to a host sweep for passes that
+			// were never going to happen.
+			name:         "the leading family located and the other has not",
+			live:         located,
 			gate:         0,
-			wantPrepared: true,
-			wantAdmitted: false,
+			wantPrepared: false,
+			wantAdmitted: true,
 		},
 		{
-			name:         "the other family settled and this one looks on",
-			other:        gpuPrimaryBatchState{Have: true},
+			name:         "the following family located and the leading has not",
+			other:        located,
+			gate:         1,
+			wantPrepared: false,
+			wantAdmitted: true,
+		},
+		{
+			name:         "both families located",
+			live:         located,
+			other:        located,
+			gate:         0,
+			wantPrepared: false,
+			wantAdmitted: true,
+		},
+		{
+			// A decline asks for nothing but does not answer for the other
+			// family, which is still looking and still gets its pass.
+			name:         "the leading family declined and the other looks on",
+			live:         declined,
 			gate:         1,
 			wantPrepared: true,
 			wantAdmitted: true,
 		},
 		{
-			name:         "both families settled",
-			live:         gpuPrimaryBatchState{Have: true},
-			other:        gpuPrimaryBatchState{Have: true},
-			gate:         0,
-			wantPrepared: false,
-			wantAdmitted: false,
+			name:         "the following family declined and the leading looks on",
+			other:        declined,
+			gate:         1,
+			wantPrepared: true,
+			wantAdmitted: true,
 		},
 		{
-			// Neither family asks, so nothing is prepared and neither is
-			// credited. A decline is not weighed in any case, but the pass has
-			// genuinely not been run for anyone here.
-			name:         "a declined family asks for nothing",
-			live:         gpuPrimaryBatchState{Decline: gpuFinderDeclineFoldDropped},
-			other:        gpuPrimaryBatchState{Have: true},
+			// Nobody asks, so the ladder stops and the remaining passes are
+			// vacuous here too. Neither family is weighed in the end, because a
+			// decline is never weighed whatever its admitted set says.
+			name:         "both families declined",
+			live:         declined,
+			other:        declined,
 			gate:         1,
 			wantPrepared: false,
+			wantAdmitted: true,
+		},
+		{
+			// The other defect: a pass prepared while this family's own gate is
+			// shut is a pass it did not weigh.
+			name:         "a prepared pass this family's gate shut out",
+			other:        declined,
+			gate:         0,
+			wantPrepared: true,
 			wantAdmitted: false,
 		},
 	}
