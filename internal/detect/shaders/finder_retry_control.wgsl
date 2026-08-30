@@ -80,6 +80,11 @@ const INDIRECT_PITCH_SELECT: u32 = 53u;
 // family settling stops its own traversal but must not suppress the other's.
 // A build with no second family binds the live decision here, which makes the
 // union its own answer.
+//
+// **The union governs preparation only.** pass_indirect is each family's own
+// traversal gate, written by that family's decision and parked with the rest of
+// its state, and nothing here writes it: a family forced through a pass it did
+// not ask for would scan, chain and fold for the other family's benefit.
 @group(0) @binding(8) var<storage, read> second_decision: array<u32>;
 
 // wants_a_pass is one family's demand: it has no quad yet and has not declined.
@@ -110,8 +115,11 @@ fn capture_survivors() {
 fn capture_pass_result() {
     let pass = decision[DECISION_PASS_INPUT] & DIAGNOSTIC_PASS_MASK;
     // Demanded, not run: a pass the schedule declined to prepare is still a
-    // pass this family was offered and weighed on.
-    let admitted = pass == 0u || binarizer[BIN_RETRY_DEMANDED] != 0u;
+    // pass this family was offered and weighed on. The gate is this family's
+    // own, so a family the preparation ran for but whose traversal its own
+    // decision had already stopped is not credited with the pass.
+    let admitted = pass == 0u ||
+        (binarizer[BIN_RETRY_DEMANDED] != 0u && pass_indirect[0] != 0u);
     if !admitted || pass >= PREPARED_PASSES {
         return;
     }
@@ -175,9 +183,6 @@ fn select_average() {
     let row_stride = max(binarizer[BIN_ROW_STRIDE], 1u);
     binarizer[BIN_RETRY_ACTIVE] = select(0u, 1u, active);
     binarizer[BIN_RETRY_DEMANDED] = select(0u, 1u, active);
-    pass_indirect[0] = select(0u, 1u, active);
-    pass_indirect[1] = 1u;
-    pass_indirect[2] = 1u;
 
     binarizer[BIN_BLOCK_SIZE] = 1u;
     binarizer[BIN_BLOCKS_X] = 1u;
@@ -228,9 +233,6 @@ fn select_pitch() {
     let max_lag = max(2u, min(width, height) / 8u);
     binarizer[BIN_RETRY_ACTIVE] = select(0u, 1u, active);
     binarizer[BIN_RETRY_DEMANDED] = select(0u, 1u, active);
-    pass_indirect[0] = select(0u, 1u, active);
-    pass_indirect[1] = 1u;
-    pass_indirect[2] = 1u;
     let enabled = select(0u, 1u, active);
     write_dispatch(INDIRECT_PITCH_SAMPLES, enabled * ((samples + 63u) / 64u), 1u);
     write_dispatch(INDIRECT_PITCH_ONE, enabled, 1u);

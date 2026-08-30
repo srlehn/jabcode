@@ -274,11 +274,11 @@ fn select_retry() {
     chain[6] = CHAIN_CROSS_COLOR_BITS;
     chain[7] = CHAIN_COMPACT_CAPACITY;
 
-    let active_word = select(0u, 1u, active);
-    binarizer[BIN_RETRY_ACTIVE] = active_word;
-    pass_indirect[0] = active_word;
-    pass_indirect[1] = 1u;
-    pass_indirect[2] = 1u;
+    // The schedule gates the preparation, never a family's traversal: an
+    // inactive pass leaves the row summary and every direction slot cleared,
+    // so a family that still wants the pass folds nothing rather than folding
+    // the previous pass again.
+    binarizer[BIN_RETRY_ACTIVE] = select(0u, 1u, active);
     if !active {
         write_dispatch(RETRY_INDIRECT_CANVAS, 0u, 1u);
         write_dispatch(RETRY_INDIRECT_BLOCKS, 0u, 1u);

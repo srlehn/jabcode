@@ -667,6 +667,7 @@ func (set *gpuDecodeKernels) finderDirectionalControl() (*vulki.Kernel, error) {
 			{Binding: 4, Access: vulki.BufferReadWrite},
 			{Binding: 5, Access: vulki.BufferReadWrite},
 			{Binding: 6, Access: vulki.BufferReadOnly},
+			{Binding: 7, Access: vulki.BufferReadOnly},
 		},
 	)
 }
