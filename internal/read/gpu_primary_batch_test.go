@@ -57,10 +57,14 @@ func TestEmptyGPUPrimaryBatchIsDecisiveNoFinders(t *testing.T) {
 // the finder fold retired. The device locate must never be handed the current
 // family again: its directional sweeps materialize now that the fold which
 // read them where they lay is gone, so keeping the family there would trade
-// the fold readback for compacted candidates and their tails. The same holds
-// for a resident second family, which the batch weighs beside it. A batch that
-// did not weigh the whole retry graph has rejected neither, so that level takes
-// the host route rather than the device locate.
+// the fold readback for compacted candidates and their tails.
+//
+// **The second family is taken off that locate on its own verdict, not the
+// current family's.** The batch weighs each independently, so a second family
+// it declined or did not cover keeps its fallback: a decline there is an
+// invalid or deferred assembly or a dropped record, which is incomplete
+// evidence, and reading it as "no finder" would suppress a decoder family this
+// build compiles in.
 func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 	both := wire.ISO23634.Mask() | wire.BSI.Mask()
 	currentOnly := wire.ISO23634.Mask()
@@ -68,28 +72,45 @@ func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 		name         string
 		capabilities wire.Capabilities
 		weighed      bool
+		second       detect.PrimaryBatchSecondFamily
 		wantHost     bool
 		wantFamilies detect.FinderFamilySet
 	}{
 		{
-			name: "weighed with BSI beside it leaves the level nothing to sweep",
-			// A resident second family is weighed by the same batch, so the
-			// level's own locate is left nothing; without one, BSI is all it
-			// may still be handed.
+			name:         "both families weighed leaves the level nothing to sweep",
 			capabilities: both,
 			weighed:      true,
-			wantFamilies: secondFamilyAfterBatch(),
+			second:       detect.PrimaryBatchSecondFamily{Weighed: true},
+			wantFamilies: 0,
+		},
+		{
+			name: "a declined second family keeps its fallback",
+			// Not an answer: the assembly deferred or a record was dropped, so
+			// the family still has to be located somewhere.
+			capabilities: both,
+			weighed:      true,
+			second:       detect.PrimaryBatchSecondFamily{Declined: 1},
+			wantFamilies: detect.FinderFamilyBSI.Mask(),
+		},
+		{
+			name:         "a second family the batch did not cover keeps its fallback",
+			capabilities: both,
+			weighed:      true,
+			second:       detect.PrimaryBatchSecondFamily{},
+			wantFamilies: detect.FinderFamilyBSI.Mask(),
 		},
 		{
 			name:         "weighed with nothing beside it leaves no locate",
 			capabilities: currentOnly,
 			weighed:      true,
+			second:       detect.PrimaryBatchSecondFamily{Weighed: true},
 			wantFamilies: 0,
 		},
 		{
 			name:         "unweighed falls back to the host",
 			capabilities: both,
 			weighed:      false,
+			second:       detect.PrimaryBatchSecondFamily{Weighed: true},
 			wantHost:     true,
 		},
 		{
@@ -106,7 +127,8 @@ func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 				t.Fatalf("case needs the current family wanted, got %#x", wanted)
 			}
 			families, remaining, host := levelLocateAfterBatch(
-				wanted, tc.capabilities, tc.weighed,
+				wanted, tc.capabilities,
+				detect.PrimaryBatch{Weighed: tc.weighed, Second: tc.second},
 			)
 			if host != tc.wantHost {
 				t.Fatalf("host fallback = %v, want %v", host, tc.wantHost)
@@ -122,21 +144,15 @@ func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 				}
 				return
 			}
-			if families != tc.wantFamilies {
-				t.Fatalf("device locate families %#x, want %#x", families, tc.wantFamilies)
+			want := tc.wantFamilies & wanted
+			if families != want {
+				t.Fatalf("device locate families %#x, want %#x", families, want)
 			}
 			if remaining.Has(wire.ISO23634) {
 				t.Fatalf("device locate capabilities %#x still carry the current wire", remaining)
 			}
 		})
 	}
-}
-
-func secondFamilyAfterBatch() detect.FinderFamilySet {
-	if detect.ResidentSecondFamily() {
-		return 0
-	}
-	return detect.FinderFamilyBSI.Mask()
 }
 
 func TestDefaultGPUPrimaryFailureRetainsAlignmentFallback(t *testing.T) {

@@ -95,7 +95,15 @@ type PrimaryBatch struct {
 // no BSI wire, so this carries geometry only; the wire read stays on the host,
 // which is why the batch publishes a selection rather than a result.
 type PrimaryBatchSecondFamily struct {
-	Have       bool
+	Have bool
+	// Weighed is this family's own coverage verdict, independent of the current
+	// family's: no decline, and either a consistent selection or every prepared
+	// pass admitted. Where it is false the batch has not judged the family, and
+	// its silence must not stand in for a locate.
+	Weighed bool
+	// Admitted is the set of prepared passes this family actually weighed, one
+	// bit per pass, which is what Weighed is decided from.
+	Admitted   uint32
 	Consistent bool
 	Declined   uint32
 	Missing    int

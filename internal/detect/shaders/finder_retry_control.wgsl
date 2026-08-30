@@ -41,6 +41,7 @@ const BIN_ROW_STRIDE: u32 = 9u;
 const BIN_SCAN_CAPACITY: u32 = 10u;
 const BIN_RETRY_ACTIVE: u32 = 11u;
 const BIN_SCAN_CHANNELS: u32 = 12u;
+const BIN_RETRY_DEMANDED: u32 = 13u;
 
 const CHAIN_CLASSIFY_CURRENT: u32 = 3264u;
 const CHAIN_CLASSIFY_BSI: u32 = 1876u;
@@ -74,6 +75,23 @@ const INDIRECT_PITCH_SELECT: u32 = 53u;
 @group(0) @binding(6) var<storage, read_write> average: array<u32>;
 @group(0) @binding(7) var<storage, read_write> pass_indirect: array<u32>;
 
+// The other family's parked decision. Preparation is shared, so the demand for
+// the next prepared pass is the union of what each family still wants: one
+// family settling stops its own traversal but must not suppress the other's.
+// A build with no second family binds the live decision here, which makes the
+// union its own answer.
+@group(0) @binding(8) var<storage, read> second_decision: array<u32>;
+
+// wants_a_pass is one family's demand: it has no quad yet and has not declined.
+fn wants_a_pass(have: u32, declined: u32) -> bool {
+    return have == 0u && declined == 0u;
+}
+
+fn preparation_demanded() -> bool {
+    return wants_a_pass(decision[DECISION_HAVE], decision[DECISION_DECLINED]) ||
+        wants_a_pass(second_decision[DECISION_HAVE], second_decision[DECISION_DECLINED]);
+}
+
 fn write_dispatch(offset: u32, x: u32, y: u32) {
     average[offset] = x;
     average[offset + 1u] = y;
@@ -91,7 +109,9 @@ fn capture_survivors() {
 
 fn capture_pass_result() {
     let pass = decision[DECISION_PASS_INPUT] & DIAGNOSTIC_PASS_MASK;
-    let admitted = pass == 0u || binarizer[BIN_RETRY_ACTIVE] != 0u;
+    // Demanded, not run: a pass the schedule declined to prepare is still a
+    // pass this family was offered and weighed on.
+    let admitted = pass == 0u || binarizer[BIN_RETRY_DEMANDED] != 0u;
     if !admitted || pass >= PREPARED_PASSES {
         return;
     }
@@ -148,13 +168,13 @@ fn capture_average(pattern_base: u32, from_decision: bool) {
 }
 
 fn select_average() {
-    let active = decision[DECISION_HAVE] == 0u &&
-        decision[DECISION_DECLINED] == 0u;
+    let active = preparation_demanded();
     let width = binarizer[BIN_WIDTH];
     let height = binarizer[BIN_HEIGHT];
     let capacity = binarizer[BIN_SCAN_CAPACITY];
     let row_stride = max(binarizer[BIN_ROW_STRIDE], 1u);
     binarizer[BIN_RETRY_ACTIVE] = select(0u, 1u, active);
+    binarizer[BIN_RETRY_DEMANDED] = select(0u, 1u, active);
     pass_indirect[0] = select(0u, 1u, active);
     pass_indirect[1] = 1u;
     pass_indirect[2] = 1u;
@@ -199,8 +219,7 @@ fn select_average() {
 }
 
 fn select_pitch() {
-    let active = decision[DECISION_HAVE] == 0u &&
-        decision[DECISION_DECLINED] == 0u;
+    let active = preparation_demanded();
     let width = binarizer[BIN_WIDTH];
     let height = binarizer[BIN_HEIGHT];
     let row_count = min(PITCH_SAMPLE_LINES, height);
@@ -208,6 +227,7 @@ fn select_pitch() {
     let samples = row_count * width + column_count * height;
     let max_lag = max(2u, min(width, height) / 8u);
     binarizer[BIN_RETRY_ACTIVE] = select(0u, 1u, active);
+    binarizer[BIN_RETRY_DEMANDED] = select(0u, 1u, active);
     pass_indirect[0] = select(0u, 1u, active);
     pass_indirect[1] = 1u;
     pass_indirect[2] = 1u;

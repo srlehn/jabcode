@@ -107,14 +107,15 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 					t.Error("the detector refused a quad the batch published")
 				}
 			}
-			// Whatever either family reached, a weighed batch leaves the
-			// level's own locate nothing to sweep.
-			if !batch.Weighed {
-				return
+			// A real batch weighs both families here, and each carries its own
+			// verdict, so the level's own locate is left nothing to sweep.
+			if !batch.Weighed || !batch.Second.Weighed {
+				t.Fatalf("batch weighed current=%v second=%+v, want both",
+					batch.Weighed, batch.Second)
 			}
 			both := wire.ISO23634.Mask() | wire.BSI.Mask()
 			families, _, host := levelLocateAfterBatch(
-				finderFamiliesForCapabilities(both), both, true,
+				finderFamiliesForCapabilities(both), both, batch,
 			)
 			if host || families != 0 {
 				t.Errorf("weighed batch left families %#x host %v, want neither",

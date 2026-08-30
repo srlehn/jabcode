@@ -580,6 +580,7 @@ func (preparer *gpuFinderPassPreparer) ensureRetryControl() error {
 		vulki.BindBuffer(5, resident.binarizer.chainParams),
 		vulki.BindBuffer(6, preparer.averageParams),
 		vulki.BindBuffer(7, resident.finderDecisionIndirect),
+		vulki.BindBuffer(8, resident.parkedSecondFamilyDecision()),
 	)
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU retry control: %w", err)

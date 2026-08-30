@@ -315,6 +315,18 @@ func (resident *gpuResidentBinarizer) recordFinderFamilyResume(
 	return resident.recordFinderFamilyMove(recorder, slot, false)
 }
 
+// parkedSecondFamilyDecision is the decision buffer the second family's state
+// sits in while the current family is live, which is when every shared
+// preparation stage runs. A build with no second family answers with the live
+// decision, so a stage reading both sees one family twice rather than a buffer
+// that is never written.
+func (resident *gpuResidentBinarizer) parkedSecondFamilyDecision() *vulki.Buffer {
+	if park := resident.finderFamilyPark[1]; len(park) > 0 && park[0] != nil {
+		return park[0]
+	}
+	return resident.finderDecision
+}
+
 func (resident *gpuResidentBinarizer) recordFinderFamilyMove(
 	recorder *vulki.Recorder, slot int, park bool,
 ) error {
@@ -659,6 +671,17 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if err := resident.ensureFinderGeometryLocked(); err != nil {
 		return nil, err
 	}
+	// The second family's park has to exist before the retry control binds it:
+	// preparation is shared, and it decides what to prepare from both families'
+	// decisions.
+	second := bsiFamilyFinderEnabled
+	if second {
+		for slot := range resident.finderFamilyPark {
+			if err := resident.ensureFinderFamilyParkLocked(slot); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if preparer != nil {
 		if preparer.resident != resident || preparer.width <= 0 || preparer.height <= 0 {
 			return nil, fmt.Errorf("jabcode: resident GPU primary batch has no retry preparer")
@@ -772,13 +795,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	// The second family weighs the same prepared passes on the same masks, so
 	// its traversal follows each of the current family's rather than running
 	// after them all, when only the last pass's masks would still exist.
-	second := bsiFamilyFinderEnabled
 	if second {
-		for slot := range resident.finderFamilyPark {
-			if err := resident.ensureFinderFamilyParkLocked(slot); err != nil {
-				return nil, err
-			}
-		}
 		// The park the second family resumes from on its first pass has to be
 		// the same reset state the current family starts from.
 		if err := resident.recordFinderFamilyPark(recorder, 1); err != nil {
@@ -807,12 +824,15 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		if err := resident.recordFinderFamilyResume(recorder, 1); err != nil {
 			return err
 		}
-		// The retry preparer is the current family's: it selects the next pass
-		// from that family's survivors, so the second family weighs the passes
-		// the first one asked for rather than passes of its own.
+		// Admission is each family's own: the second family records which
+		// prepared passes it actually weighed into its own decision, so its
+		// coverage verdict never rests on the first family's. What stays the
+		// first family's is the retry seed, the survivors the average retry
+		// centres its windows on.
 		if err := resident.recordFinderImageDecision(
 			recorder, gpuFinderBSIResidentFamily,
-			rowBindings, directionalBindings, passIndirect, pass, nil, nil,
+			rowBindings, directionalBindings, passIndirect, pass,
+			nil, capturePassResult,
 		); err != nil {
 			return err
 		}

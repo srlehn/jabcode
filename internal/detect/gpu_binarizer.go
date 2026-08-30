@@ -94,12 +94,17 @@ const (
 	gpuBinarizerWorkgroupWidth       = 8
 	gpuBinarizerWorkgroupHeight      = 8
 	gpuPackWorkgroupSize             = 64
-	gpuBinarizerParamsSize           = 52
+	gpuBinarizerParamsSize           = 56
 	gpuBinarizerFixedThresholdOffset = 6 * 4
 	gpuBinarizerScanCapacityOffset   = 10 * 4
 	gpuBinarizerRetryActiveOffset    = 11 * 4
 	gpuBinarizerScanChannelsOffset   = 12 * 4
-	gpuThresholdCellSize             = 32
+	// Whether any family still wanted this prepared pass, which is not the same
+	// as whether the pass ran: the schedule declines a descreen or print pass
+	// no image evidence calls for. A family offered a pass the graph then chose
+	// not to prepare has still been weighed on it.
+	gpuBinarizerRetryDemandedOffset = 13 * 4
+	gpuThresholdCellSize            = 32
 
 	// gpuFinderScanCapacity is the initial raw-hit record capacity of one
 	// scan pass. Most passes seed hundreds to a few thousand raw hits, but a

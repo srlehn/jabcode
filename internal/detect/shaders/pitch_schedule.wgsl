@@ -12,9 +12,10 @@ const PITCH_STAGE_SELECT: u32 = 5u;
 
 const PITCH_SAMPLE_LINES: u32 = 32u;
 const SEED_BUCKETS: u32 = 1024u;
-// The schedule serves the current family's retries, so it reads and claims that
-// family's block of the histogram and leaves the other family's untouched.
+// The two seek channels' blocks of the shared histogram. The schedule reads one
+// of them, never a merge of both.
 const SEED_BLOCK: u32 = 1024u;
+const SEED_SECOND_BLOCK: u32 = 0u;
 const SEEDS_PER_PIXEL: f32 = 4.0;
 const PRINT_MIN_SEEDS: u32 = 100u;
 const PRINT_BLUR_LEAD_RADIUS: u32 = 3u;
@@ -78,6 +79,10 @@ const CHAIN_COMPACT_CAPACITY: u32 = 33268u;
 
 var<workgroup> prefix: array<u32, 1024>;
 
+// Whether the current family's block holds anything, which is what decides
+// which block the schedule reads and later claims.
+var<workgroup> seed_seen: atomic<u32>;
+
 fn max_lag() -> u32 {
     return max(2u, min(binarizer[BIN_WIDTH], binarizer[BIN_HEIGHT]) / 8u);
 }
@@ -119,9 +124,26 @@ fn write_dispatch(offset: u32, x: u32, y: u32) {
 }
 
 fn reduce_schedule(local_index: u32, print_stage: bool) {
+    // descreenSeedModuleScale takes the current family's distribution and falls
+    // back to the second family's when it is empty. The blur radius is a
+    // property of the image both families are scanning, so a capture only the
+    // second family seeded still has to reach a descreen pass.
+    if local_index == 0u {
+        atomicStore(&seed_seen, 0u);
+    }
+    workgroupBarrier();
+    var seen = 0u;
+    for (var part = 0u; part < 4u; part++) {
+        seen |= atomicLoad(&seed_histogram[SEED_BLOCK + local_index + part * 256u]);
+    }
+    if seen != 0u {
+        atomicStore(&seed_seen, 1u);
+    }
+    workgroupBarrier();
+    let base = select(SEED_SECOND_BLOCK, SEED_BLOCK, atomicLoad(&seed_seen) != 0u);
     for (var part = 0u; part < 4u; part++) {
         let bucket = local_index + part * 256u;
-        prefix[bucket] = atomicLoad(&seed_histogram[SEED_BLOCK + bucket]);
+        prefix[bucket] = atomicLoad(&seed_histogram[base + bucket]);
     }
     workgroupBarrier();
 
@@ -163,7 +185,7 @@ fn reduce_schedule(local_index: u32, print_stage: bool) {
     if print_stage {
         for (var part = 0u; part < 4u; part++) {
             let bucket = local_index + part * 256u;
-            atomicStore(&seed_histogram[SEED_BLOCK + bucket], 0u);
+            atomicStore(&seed_histogram[base + bucket], 0u);
         }
     }
 

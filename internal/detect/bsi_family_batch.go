@@ -6,12 +6,6 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 )
 
-// ResidentSecondFamily reports whether the resident locate batch weighs a
-// second wire family alongside the current one. Where it does, a batch that
-// covered the retry graph has judged both, and the level's own locate has
-// nothing left to sweep.
-func ResidentSecondFamily() bool { return true }
-
 // AdoptSecondFamilyBatch installs the quad the resident batch selected for the
 // BSI-era family as this detector's located result, so the wire read that
 // follows runs on device geometry without the host ever sweeping the family.
@@ -25,9 +19,11 @@ func (d *PrimaryDetector) AdoptSecondFamilyBatch(second PrimaryBatchSecondFamily
 	if !second.Have || second.Declined != 0 || second.Missing > 1 {
 		return false
 	}
-	if !d.ensureChannels() {
-		return false
-	}
+	// The masks are deliberately left where they lie. The locate that would
+	// have read them happened on the device, and everything downstream of it
+	// reads the balanced pixels, so materializing here would download a pass's
+	// masks for nobody - and the prepared retries have moved the device masks
+	// on by then anyway, which is a refusal rather than a wrong answer.
 	fps := make([]FinderPattern, maxFinderPatterns)
 	copy(fps, second.Patterns[:])
 	// The batch route records no pass of its own, so the family's counters have

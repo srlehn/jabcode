@@ -19,6 +19,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -840,7 +841,7 @@ func decodeBitmapFindingGPUCapabilities(
 			release()
 			var host bool
 			wantedFinders, remaining, host = levelLocateAfterBatch(
-				wantedFinders, capabilities, batch.Weighed,
+				wantedFinders, capabilities, batch,
 			)
 			if host {
 				return nil, priorStage, priorEvidence, false, remaining
@@ -1186,30 +1187,32 @@ func narrowAfterCurrentBatch(
 // through the directional sweeps, and those materialize now that the fold that
 // read them where they lay is gone - trading the fold's readback for compacted
 // candidates and their tails under neighbouring labels.
+// **The two families carry separate verdicts.** batch.Weighed covers the
+// current family's graph and says nothing about the second's, so the second is
+// taken off the level's own locate only where the batch weighed that family
+// itself. A decline there is incomplete evidence - an invalid or deferred
+// assembly, a dropped fold or pool record - and treating it as "no finder"
+// would suppress a decoder family this build compiles in.
 func levelLocateAfterBatch(
 	wanted detect.FinderFamilySet,
 	capabilities wire.Capabilities,
-	weighed bool,
+	batch detect.PrimaryBatch,
 ) (families detect.FinderFamilySet, remaining wire.Capabilities, host bool) {
-	if !weighed {
+	if !batch.Weighed {
 		return 0, capabilities, true
 	}
 	families, remaining = narrowAfterCurrentBatch(wanted, capabilities)
-	// A batch that weighed a resident second family has judged that family too,
-	// and its decline is as fixed as the current family's. Leaving it to the
-	// level's own locate would sweep and materialize the per-direction records
-	// the resident traversal exists to keep on the device.
-	if detect.ResidentSecondFamily() {
+	if batch.Second.Weighed {
 		families = 0
 	}
 	return families, remaining, false
 }
 
 // decodeGPUSecondFamilyBatch reads the second family out of the same batch the
-// current one came from. It reports tried false where this build has no second
-// family, the read does not want it, or the batch declined it - a decline being
-// a fixed answer, since sweeping the family on the host is the per-direction
-// readback the resident traversal exists to replace.
+// current one came from, on that family's own verdict. It reports tried false
+// where this build has no second family, the read does not want it, or the
+// batch did not weigh it - the last of which leaves the family to the level's
+// own locate rather than answering for it.
 func decodeGPUSecondFamilyBatch(
 	d *detect.PrimaryDetector,
 	batch detect.PrimaryBatch,
@@ -1217,7 +1220,12 @@ func decodeGPUSecondFamilyBatch(
 	f *finding,
 	capabilities wire.Capabilities,
 ) (data *Message, stage readStage, evidence bool, tried bool) {
-	if !batch.Weighed || !wanted.Has(detect.FinderFamilyBSI) {
+	phaseprobe.Markf("level.second_family",
+		"wanted=%t weighed=%t have=%t consistent=%t admitted=%#x declined=%#x missing=%d",
+		wanted.Has(detect.FinderFamilyBSI), batch.Second.Weighed, batch.Second.Have,
+		batch.Second.Consistent, batch.Second.Admitted, batch.Second.Declined,
+		batch.Second.Missing)
+	if !batch.Second.Weighed || !wanted.Has(detect.FinderFamilyBSI) {
 		return nil, readNoFinders, false, false
 	}
 	_, remaining := narrowAfterCurrentBatch(wanted, capabilities)
@@ -1227,6 +1235,8 @@ func decodeGPUSecondFamilyBatch(
 	data, stage, evidence = decodeGPUDetectorCapabilities(
 		d, detect.FinderFamilyBSI.Mask(), f, nil, remaining,
 	)
+	phaseprobe.Markf("level.second_family.read",
+		"decoded=%t stage=%d evidence=%t", data != nil, stage, evidence)
 	return data, stage, evidence, true
 }
 

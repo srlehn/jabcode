@@ -24,8 +24,11 @@ var gpuFinderBSIResidentFamily = gpuFinderResidentFamily{
 }
 
 // gpuPrimaryBatchSecondFamily reads the second family's section of the fixed
-// result batch. A section the traversal never reached reports Have false, which
-// is a fixed decline rather than an invitation to sweep the family on the host.
+// result batch, including its own coverage verdict. That verdict is the
+// family's alone: the current family's graph says nothing about whether this
+// one was weighed, and a decline here is incomplete evidence rather than an
+// answer, so a caller that skips the host sweep on the strength of it would
+// lose a compiled decoder family outright.
 func gpuPrimaryBatchSecondFamily(out []byte) (PrimaryBatchSecondFamily, error) {
 	var family PrimaryBatchSecondFamily
 	section := out[gpuPrimaryResultBSIStatus*4:]
@@ -37,15 +40,23 @@ func gpuPrimaryBatchSecondFamily(out []byte) (PrimaryBatchSecondFamily, error) {
 	consistent := word(gpuFinderDecisionConsistent)
 	missing := word(gpuFinderDecisionMissing)
 	corner := word(gpuFinderDecisionCornerSource)
+	diagnostic := word(gpuFinderDecisionDiagnostic)
+	declined := word(gpuFinderDecisionDeclined)
 	if have > 1 || consistent > have || missing > 4 ||
-		word(gpuFinderDecisionDeclined)&^uint32(gpuFinderDeclineMask) != 0 {
+		declined&^uint32(gpuFinderDeclineMask) != 0 ||
+		diagnostic&^uint32(gpuFinderDiagnosticMask) != 0 {
 		return family, fmt.Errorf("jabcode: GPU second family selection is invalid")
 	}
+	admitted := (diagnostic & gpuFinderDiagnosticAdmittedMask) >>
+		gpuFinderDiagnosticAdmittedShift
+	family.Admitted = admitted
 	family.Have = have != 0
 	family.Consistent = consistent != 0
-	family.Declined = word(gpuFinderDecisionDeclined)
+	family.Declined = declined
 	family.Missing = int(missing)
 	family.Corner = CornerSource(corner)
+	family.Weighed = declined == 0 &&
+		(family.Consistent || admitted == uint32(gpuFinderDiagnosticPassSet))
 	if !family.Have {
 		return family, nil
 	}

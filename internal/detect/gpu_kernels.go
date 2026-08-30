@@ -812,6 +812,7 @@ func (set *gpuDecodeKernels) finderRetryControl() (*vulki.Kernel, error) {
 		{Binding: 5, Access: vulki.BufferReadWrite},
 		{Binding: 6, Access: vulki.BufferReadWrite},
 		{Binding: 7, Access: vulki.BufferReadWrite},
+		{Binding: 8, Access: vulki.BufferReadOnly},
 	}
 	return set.kernel("finder retry control", finderRetryControlWGSL, layout)
 }
