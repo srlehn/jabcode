@@ -100,6 +100,19 @@ func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 			wantFamilies: detect.FinderFamilyBSI.Mask(),
 		},
 		{
+			// The sequence a located-is-not-decoded confusion would lose. The
+			// current family locates on an early pass, so the prepared-pass
+			// ladder stops and the second family never runs the later passes -
+			// then the located quad fails metadata or payload, and the read
+			// needs the family that was never searched. A quad is not a decode,
+			// so the passes that did not happen must not read as weighed.
+			name:         "a family the ladder stopped short of keeps its fallback",
+			capabilities: both,
+			weighed:      true,
+			second:       detect.PrimaryBatchSecondFamily{Have: false, Weighed: false},
+			wantFamilies: detect.FinderFamilyBSI.Mask(),
+		},
+		{
 			name:         "weighed with nothing beside it leaves no locate",
 			capabilities: currentOnly,
 			weighed:      true,

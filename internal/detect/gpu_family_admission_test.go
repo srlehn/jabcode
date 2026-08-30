@@ -44,26 +44,22 @@ func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 			wantAdmitted: true,
 		},
 		{
-			// The costliest defect the union had: the leading family located on
-			// the first pass and the whole graph was prepared anyway, so the
-			// following family traversed five passes for a symbol already read.
-			//
-			// The pass is credited even though nothing ran, because the ladder
-			// has stopped and no later pass exists for anyone. A family that
-			// never saw them is not a family the graph left work for, and
-			// reading it as one sends the level to a host sweep for passes that
-			// were never going to happen.
+			// The read may still need the other family, because a located quad
+			// is not a decoded symbol, and it asks for that family on its own -
+			// a ladder that would have prepared this pass. So the pass is
+			// prepared, and this family, whose own gate is shut, is not
+			// credited with it.
 			name:         "the leading family located and the other has not",
 			live:         located,
 			gate:         0,
-			wantPrepared: false,
-			wantAdmitted: true,
+			wantPrepared: true,
+			wantAdmitted: false,
 		},
 		{
 			name:         "the following family located and the leading has not",
 			other:        located,
 			gate:         1,
-			wantPrepared: false,
+			wantPrepared: true,
 			wantAdmitted: true,
 		},
 		{
@@ -72,7 +68,7 @@ func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 			other:        located,
 			gate:         0,
 			wantPrepared: false,
-			wantAdmitted: true,
+			wantAdmitted: false,
 		},
 		{
 			// A decline asks for nothing but does not answer for the other
@@ -91,15 +87,12 @@ func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 			wantAdmitted: true,
 		},
 		{
-			// Nobody asks, so the ladder stops and the remaining passes are
-			// vacuous here too. Neither family is weighed in the end, because a
-			// decline is never weighed whatever its admitted set says.
 			name:         "both families declined",
 			live:         declined,
 			other:        declined,
 			gate:         1,
 			wantPrepared: false,
-			wantAdmitted: true,
+			wantAdmitted: false,
 		},
 		{
 			// The other defect: a pass prepared while this family's own gate is

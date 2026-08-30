@@ -107,19 +107,35 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 					t.Error("the detector refused a quad the batch published")
 				}
 			}
-			// A real batch weighs both families here, and each carries its own
-			// verdict, so the level's own locate is left nothing to sweep.
-			if !batch.Weighed || !batch.Second.Weighed {
-				t.Fatalf("batch weighed current=%v second=%+v, want both",
-					batch.Weighed, batch.Second)
-			}
+			// The batch answers for two ladders, so one family locating does not
+			// stop the passes the other's own ladder would have prepared, and
+			// both carry a verdict. Where a family is nonetheless left
+			// unweighed, its fallback has to survive: a located quad is not a
+			// decoded symbol, and if this one's metadata or payload fails the
+			// read still needs the family that was never searched.
 			both := wire.ISO23634.Mask() | wire.BSI.Mask()
-			families, _, host := levelLocateAfterBatch(
+			families, remaining, host := levelLocateAfterBatch(
 				finderFamiliesForCapabilities(both), both, batch,
 			)
-			if host || families != 0 {
-				t.Errorf("weighed batch left families %#x host %v, want neither",
-					families, host)
+			searched := batch.Second.Weighed
+			switch {
+			case !batch.Weighed:
+				if !host {
+					t.Error("a current family the ladder stopped short of lost its fallback")
+				}
+			case !searched:
+				if host || !families.Has(detect.FinderFamilyBSI) {
+					t.Errorf("a second family the ladder stopped short of lost its"+
+						" fallback: families %#x host %v", families, host)
+				}
+				if remaining == 0 {
+					t.Error("the fallback was handed no capability to read with")
+				}
+			default:
+				if host || families != 0 {
+					t.Errorf("both families weighed left families %#x host %v",
+						families, host)
+				}
 			}
 		})
 	}

@@ -79,28 +79,36 @@ const INDIRECT_PITCH_SELECT: u32 = 53u;
 // leading family is live, so this is the following family's.
 @group(0) @binding(8) var<storage, read> second_decision: array<u32>;
 
-// preparation_demanded is the prepared-pass ladder's own boundary, which is not
-// the one that ends a pass's directions. A pass ends its directions when the
-// leading family is consistent; the ladder stops preparing the *next* pass as
-// soon as **either** family has located anything, because a located family is a
-// result the read will take. Confusing the two costs a whole prepared pass
-// either way: demanding on one family alone prepares passes for a symbol
-// already found, and demanding on either family separately prepares passes for
-// a family whose partner has already answered.
+// wants_a_pass is one family's own ladder: it has no quad yet and has not
+// declined.
+fn wants_a_pass(have: u32, declined: u32) -> bool {
+    return have == 0u && declined == 0u;
+}
+
+// preparation_demanded is the prepared-pass ladder's boundary, and the batch
+// has to answer for two ladders at once.
 //
-// A family that declined asks for nothing, but its decline does not stop the
-// other from asking.
+// The host stops preparing after a pass when `found != 0`, but which families
+// that quantifies over depends on what was asked for. The read asks this batch
+// the current family's question and, when that family cannot deliver a message,
+// the second family's question **on its own** - and a second-family-only ladder
+// prepares passes on that family's own state, with no reference to the first.
+// So a pass either family still wants is a pass one of those two ladders would
+// have prepared, and skipping it would answer the fallback with a search that
+// never ran.
+//
+// A family that declined asks for nothing, but its decline does not answer for
+// the other.
 //
 // **It governs preparation only.** pass_indirect is each family's own traversal
 // gate, written by that family's decision and parked with the rest of its
 // state, and nothing here writes it: a family forced through a pass it did not
-// ask for would scan, chain and fold for the other family's benefit.
+// ask for would scan, chain and fold for the other family's benefit. That is
+// what keeps the extra passes to the image preparation they share and the
+// traversal of the family that asked.
 fn preparation_demanded() -> bool {
-    if decision[DECISION_HAVE] != 0u || second_decision[DECISION_HAVE] != 0u {
-        return false;
-    }
-    return decision[DECISION_DECLINED] == 0u ||
-        second_decision[DECISION_DECLINED] == 0u;
+    return wants_a_pass(decision[DECISION_HAVE], decision[DECISION_DECLINED]) ||
+        wants_a_pass(second_decision[DECISION_HAVE], second_decision[DECISION_DECLINED]);
 }
 
 fn write_dispatch(offset: u32, x: u32, y: u32) {
@@ -123,25 +131,30 @@ fn capture_pass_result() {
     if pass >= PREPARED_PASSES {
         return;
     }
-    // The ladder has stopped, so no later pass will be prepared for anyone.
-    // Every remaining pass is then weighed vacuously: a family that never saw
-    // them is not a family the graph left work for, and reading it as one would
-    // send a level to a host sweep for passes that do not exist.
-    if pass != 0u && binarizer[BIN_RETRY_DEMANDED] == 0u {
-        for (var later = pass; later < PREPARED_PASSES; later += 1u) {
-            decision[DECISION_DIAGNOSTIC] |= 1u << (DIAGNOSTIC_ADMITTED_SHIFT + later);
-        }
-        return;
-    }
     // A pass the schedule declined to prepare is still one this family was
-    // offered. The gate is this family's own, so a family the preparation ran
-    // for but whose traversal its own decision had stopped is not credited.
-    if pass != 0u && pass_indirect[0] == 0u {
+    // offered, so demand rather than activity decides. The gate is this
+    // family's own, so a family the preparation ran for but whose traversal its
+    // own decision had stopped is not credited.
+    //
+    // **Nothing is credited that did not happen.** When the ladder prepares a
+    // pass for the other family alone, this one covered nothing and must read
+    // as having covered nothing: a family that did no work is a family whose
+    // fallback the read still needs, and a located quad is not a decoded
+    // symbol.
+    //
+    // The exception is the pass this family took its quad on, which it
+    // certainly traversed. Its own decision shuts its gate the moment that quad
+    // is consistent, so the gate is already closed by the time this runs, and
+    // skipping it would leave the retained pass with no located bit - a record
+    // that says the family settled on a pass it never ran.
+    let retained_pass = decision[DECISION_DIAGNOSTIC] & DIAGNOSTIC_PASS_MASK;
+    let located_here = decision[DECISION_HAVE] != 0u && retained_pass == pass;
+    if pass != 0u && !located_here &&
+        (binarizer[BIN_RETRY_DEMANDED] == 0u || pass_indirect[0] == 0u) {
         return;
     }
     decision[DECISION_DIAGNOSTIC] |= 1u << (DIAGNOSTIC_ADMITTED_SHIFT + pass);
-    let retained_pass = decision[DECISION_DIAGNOSTIC] & DIAGNOSTIC_PASS_MASK;
-    if decision[DECISION_HAVE] != 0u && retained_pass == pass {
+    if located_here {
         decision[DECISION_DIAGNOSTIC] |= 1u << (DIAGNOSTIC_LOCATED_SHIFT + pass);
     }
 }
