@@ -154,7 +154,7 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate resident GPU directional cursor: %w", err)
 	}
-	bind := func(gate, sibling *vulki.Buffer) (*vulki.BindingSet, error) {
+	bind := func(gate *vulki.Buffer) (*vulki.BindingSet, error) {
 		return kernel.NewBindings(
 			vulki.BindBuffer(0, resident.binarizer.params),
 			vulki.BindBuffer(1, gate),
@@ -163,42 +163,24 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 			vulki.BindBuffer(4, resident.binarizer.dirChainParams),
 			vulki.BindBuffer(5, resident.binarizer.dirArgs),
 			vulki.BindBuffer(6, resident.finderFamilySelect),
-			vulki.BindBuffer(7, sibling),
 		)
 	}
-	made := []*vulki.BindingSet{}
-	fail := func(err error, what string) error {
-		for _, set := range made {
-			_ = set.Close()
-		}
+	// Each family's sweeps answer to that family's own gate and to nothing
+	// else, so both binding sets serve both families.
+	rowBindings, err := bind(resident.finderRowIndirect)
+	if err != nil {
 		_ = cursor.Close()
-		return fmt.Errorf("jabcode: bind resident GPU %s control: %w", what, err)
+		return fmt.Errorf("jabcode: bind resident GPU column control: %w", err)
 	}
-	// The row and column work is unconditional for both families, so each asks
-	// its own gate twice; only a following family's retry directions answer to
-	// the leading family's gate as well.
-	rowBindings, err := bind(resident.finderRowIndirect, resident.finderRowIndirect)
+	retryBindings, err := bind(resident.finderDecisionIndirect)
 	if err != nil {
-		return fail(err, "column")
-	}
-	made = append(made, rowBindings)
-	retryBindings, err := bind(
-		resident.finderDecisionIndirect, resident.finderDecisionIndirect,
-	)
-	if err != nil {
-		return fail(err, "retry")
-	}
-	made = append(made, retryBindings)
-	followerBindings, err := bind(
-		resident.finderDecisionIndirect, resident.parkedLeadingFamilyGate(),
-	)
-	if err != nil {
-		return fail(err, "second family retry")
+		_ = rowBindings.Close()
+		_ = cursor.Close()
+		return fmt.Errorf("jabcode: bind resident GPU retry control: %w", err)
 	}
 	resident.finderDirectionalCursor = cursor
 	resident.finderDirectionalRowBindings = rowBindings
 	resident.finderDirectionalRetryBindings = retryBindings
-	resident.finderDirectionalFollowerBindings = followerBindings
 	if resident.binarizer.onRetainedAllocation != nil {
 		resident.binarizer.onRetainedAllocation(4)
 	}
@@ -206,27 +188,15 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 }
 
 // directionalBindingsFor picks the control one family's sweep of one direction
-// slot runs under.
-//
-// **Slot zero is the column pass and belongs to no other family's verdict.**
-// The host completes both families' row processing, each with its own
-// conditional vertical scan, and only then asks whether the leading family has
-// settled - so a quad the second family assembles from row and column evidence
-// together must survive a leading family that located on its rows alone. The
-// leading gate applies from the first retry direction onward, which is where
-// the host's own direction loop breaks.
-func (resident *gpuResidentBinarizer) directionalBindingsFor(
-	family gpuFinderResidentFamily,
-	slot int,
-) *vulki.BindingSet {
-	switch {
-	case slot == 0:
+// slot runs under. Slot zero is the column pass, which the row decision gates;
+// every later slot is a retry direction, which that family's own decision
+// gates. Neither answers to the other family, because the batch weighs each
+// family as the read may have to ask for it: on its own.
+func (resident *gpuResidentBinarizer) directionalBindingsFor(slot int) *vulki.BindingSet {
+	if slot == 0 {
 		return resident.finderDirectionalRowBindings
-	case family.follows:
-		return resident.finderDirectionalFollowerBindings
-	default:
-		return resident.finderDirectionalRetryBindings
 	}
+	return resident.finderDirectionalRetryBindings
 }
 
 // The resident traversal's family words: the seek channel it scans and folds
@@ -287,11 +257,6 @@ func (resident *gpuResidentBinarizer) recordFinderFamilySelect(
 type gpuFinderResidentFamily struct {
 	channel              int
 	noSourceColorVerdict bool
-	// follows marks a family the batch weighs after another one on the same
-	// masks. Its retry directions end when the leading family settles, which is
-	// the host ladder's rule: the frame is walked once per family, so a
-	// direction the leading family has already answered is not walked again.
-	follows bool
 }
 
 var gpuFinderCurrentResidentFamily = gpuFinderResidentFamily{
@@ -303,12 +268,10 @@ var gpuFinderCurrentResidentFamily = gpuFinderResidentFamily{
 // passes, the pools the corner completion searches, and the corner record. Two
 // families share one workspace, so a traversal switch parks one family's state
 // and brings the other's back rather than duplicating every binding.
-// Where the two buffers a parked family is asked about sit in that list: its
-// decision record, and the gate its decision wrote.
-const (
-	gpuFinderFamilyStateDecision = 0
-	gpuFinderFamilyStateGate     = 1
-)
+// Where the one buffer a parked family is asked about sits in that list: its
+// decision record, which the shared preparation reads to learn that family's
+// demand.
+const gpuFinderFamilyStateDecision = 0
 
 func (resident *gpuResidentBinarizer) finderFamilyState() []*vulki.Buffer {
 	return []*vulki.Buffer{
@@ -381,17 +344,6 @@ func (resident *gpuResidentBinarizer) parkedSecondFamilyDecision() *vulki.Buffer
 		return park[gpuFinderFamilyStateDecision]
 	}
 	return resident.finderDecision
-}
-
-// parkedLeadingFamilyGate is the current family's traversal gate while the
-// second family is live, which is the host ladder's stop condition seen from
-// the device: zero once that family has a consistent quad. A build with no
-// second family answers with the live gate, which asks the question of itself.
-func (resident *gpuResidentBinarizer) parkedLeadingFamilyGate() *vulki.Buffer {
-	if park := resident.finderFamilyPark[0]; len(park) > 0 {
-		return park[gpuFinderFamilyStateGate]
-	}
-	return resident.finderDecisionIndirect
 }
 
 func (resident *gpuResidentBinarizer) recordFinderFamilyMove(
@@ -597,7 +549,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 		return err
 	}
 	if err := resident.binarizer.recordResidentDirectionalSweep(
-		recorder, resident.directionalBindingsFor(family, 0),
+		recorder, resident.directionalBindingsFor(0),
 		resident.finderDirectionalCursor, 0, family.channel,
 	); err != nil {
 		return err
@@ -621,7 +573,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	}
 	for slot := 1; slot < gpuFinderDirectionalBatchMax; slot++ {
 		if err := resident.binarizer.recordResidentDirectionalSweep(
-			recorder, resident.directionalBindingsFor(family, slot),
+			recorder, resident.directionalBindingsFor(slot),
 			resident.finderDirectionalCursor, slot, family.channel,
 		); err != nil {
 			return err

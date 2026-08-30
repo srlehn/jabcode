@@ -252,37 +252,33 @@ type gpuResidentBinarizer struct {
 	finderDecisionBindings         *vulki.BindingSet
 	finderDirectionalRowBindings   *vulki.BindingSet
 	finderDirectionalRetryBindings *vulki.BindingSet
-	// finderDirectionalFollowerBindings is the retry-direction control a family
-	// running behind another uses: the same sweep, additionally ended by the
-	// leading family's gate.
-	finderDirectionalFollowerBindings *vulki.BindingSet
-	finderFoldControlBindings         *vulki.BindingSet
-	sampleBindings                    *vulki.BindingSet
-	moduleCountBindings               *vulki.BindingSet
-	moduleCountResidentBindings       *vulki.BindingSet
-	finderGeometryBindings            *vulki.BindingSet
-	binarizerPrimaryBindings          *vulki.BindingSet
-	offsetBindings                    *vulki.BindingSet
-	offsetSelectBindings              *vulki.BindingSet
-	alignBindings                     *vulki.BindingSet
-	alignPrepareBindings              *vulki.BindingSet
-	alignConfirmBindings              *vulki.BindingSet
-	alignRectsBindings                *vulki.BindingSet
-	alignSampleBindings               *vulki.BindingSet
-	ldpcBindings                      *vulki.BindingSet
-	ldpcSoftBindings                  *vulki.BindingSet
-	ldpcSoftGraphBindings             *vulki.BindingSet
-	ldpcSoftPrepareBindings           *vulki.BindingSet
-	ldpcMatrixBindings                *vulki.BindingSet
-	ldpcTailMatrixBindings            *vulki.BindingSet
-	payloadMapBindings                *vulki.BindingSet
-	payloadPermuteBindings            *vulki.BindingSet
-	payloadBitsBindings               *vulki.BindingSet
-	payloadReliabilityBindings        *vulki.BindingSet
-	admissionFixedBindings            *vulki.BindingSet
-	boundsBindings                    *vulki.BindingSet
-	inputBindings                     map[*vulki.Buffer]gpuResidentInputBindings
-	preparedBindings                  map[*vulki.Buffer]gpuResidentPreparedBindings
+	finderFoldControlBindings      *vulki.BindingSet
+	sampleBindings                 *vulki.BindingSet
+	moduleCountBindings            *vulki.BindingSet
+	moduleCountResidentBindings    *vulki.BindingSet
+	finderGeometryBindings         *vulki.BindingSet
+	binarizerPrimaryBindings       *vulki.BindingSet
+	offsetBindings                 *vulki.BindingSet
+	offsetSelectBindings           *vulki.BindingSet
+	alignBindings                  *vulki.BindingSet
+	alignPrepareBindings           *vulki.BindingSet
+	alignConfirmBindings           *vulki.BindingSet
+	alignRectsBindings             *vulki.BindingSet
+	alignSampleBindings            *vulki.BindingSet
+	ldpcBindings                   *vulki.BindingSet
+	ldpcSoftBindings               *vulki.BindingSet
+	ldpcSoftGraphBindings          *vulki.BindingSet
+	ldpcSoftPrepareBindings        *vulki.BindingSet
+	ldpcMatrixBindings             *vulki.BindingSet
+	ldpcTailMatrixBindings         *vulki.BindingSet
+	payloadMapBindings             *vulki.BindingSet
+	payloadPermuteBindings         *vulki.BindingSet
+	payloadBitsBindings            *vulki.BindingSet
+	payloadReliabilityBindings     *vulki.BindingSet
+	admissionFixedBindings         *vulki.BindingSet
+	boundsBindings                 *vulki.BindingSet
+	inputBindings                  map[*vulki.Buffer]gpuResidentInputBindings
+	preparedBindings               map[*vulki.Buffer]gpuResidentPreparedBindings
 }
 
 func newGPUResidentBinarizerWithDevice(
@@ -1271,7 +1267,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.finderDecisionBindings,
 		resident.finderDirectionalRowBindings,
 		resident.finderDirectionalRetryBindings,
-		resident.finderDirectionalFollowerBindings,
 		resident.finderFoldControlBindings,
 		resident.binarizerPrimaryBindings,
 		resident.moduleCountResidentBindings,
@@ -1322,7 +1317,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.finderDecisionBindings = nil
 	resident.finderDirectionalRowBindings = nil
 	resident.finderDirectionalRetryBindings = nil
-	resident.finderDirectionalFollowerBindings = nil
 	resident.finderFoldControlBindings = nil
 	resident.binarizerPrimaryBindings = nil
 	resident.moduleCountResidentBindings = nil

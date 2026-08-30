@@ -9,59 +9,48 @@ import (
 	"github.com/srlehn/vulki"
 )
 
-// TestDirectionalBindingsHoldTheFamilyBoundary pins where one family's verdict
-// may end another's sweep, which is a boundary with a decode on each side of
-// it.
+// TestDirectionalSweepsAnswerOnlyTheirOwnFamily pins the seam where coverage
+// and work have to agree.
 //
-// The host completes both families' row processing, each with its own
-// conditional vertical scan, and only then asks whether the leading family has
-// settled. So the column pass answers to no other family: a quad the second
-// family assembles from row and column evidence together has to survive a
-// leading family that located on its rows alone. From the first retry
-// direction onward the leading gate applies, because that is where the host's
-// direction loop breaks - each family walks the whole frame itself, and a
-// direction the leading family has already answered is not walked again.
-func TestDirectionalBindingsHoldTheFamilyBoundary(t *testing.T) {
+// The batch weighs each family as the read may have to ask for it: on its own,
+// because the read falls back to the second family whenever the first locates a
+// quad that then fails metadata or payload. A family whose directions were cut
+// short by its partner has not been searched - and since admission asks only
+// about that family's own gate, the cut-short passes would still count as
+// covered, the family would read as weighed, and its fallback would be removed
+// without it ever having run. So no sweep answers to another family's gate.
+//
+// The slot split that remains is within one family: slot zero is its column
+// pass, gated by its own row decision, and every later slot is a retry
+// direction, gated by its own retained decision.
+func TestDirectionalSweepsAnswerOnlyTheirOwnFamily(t *testing.T) {
 	row := &vulki.BindingSet{}
 	retry := &vulki.BindingSet{}
-	follower := &vulki.BindingSet{}
 	resident := &gpuResidentBinarizer{
-		finderDirectionalRowBindings:      row,
-		finderDirectionalRetryBindings:    retry,
-		finderDirectionalFollowerBindings: follower,
+		finderDirectionalRowBindings:   row,
+		finderDirectionalRetryBindings: retry,
 	}
-	leading := gpuFinderResidentFamily{channel: currentFamilySeekChannel}
-	following := gpuFinderResidentFamily{channel: bsiFamilySeekChannel, follows: true}
 	cases := []struct {
-		name   string
-		family gpuFinderResidentFamily
-		slot   int
-		want   *vulki.BindingSet
+		name string
+		slot int
+		want *vulki.BindingSet
 	}{
-		{"the leading family's column pass", leading, 0, row},
-		{
-			// The one that would silently cost decodes: a second family that
-			// needs its column evidence to complete a quad.
-			name:   "a following family's column pass is not gated",
-			family: following,
-			slot:   0,
-			want:   row,
-		},
-		{"the leading family's first retry direction", leading, 1, retry},
-		{"a following family's first retry direction", following, 1, follower},
-		{
-			name:   "a following family's last retry direction",
-			family: following,
-			slot:   gpuFinderDirectionalBatchMax - 1,
-			want:   follower,
-		},
+		{"the column pass", 0, row},
+		{"the first retry direction", 1, retry},
+		{"the last retry direction", gpuFinderDirectionalBatchMax - 1, retry},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resident.directionalBindingsFor(tc.family, tc.slot); got != tc.want {
+			if got := resident.directionalBindingsFor(tc.slot); got != tc.want {
 				t.Errorf("slot %d bindings = %p, want %p", tc.slot, got, tc.want)
 			}
 		})
+	}
+	// The control has no binding for another family's gate at all, which is
+	// what makes the rule structural rather than a convention a later change
+	// could quietly drop.
+	if strings.Contains(finderDirectionalControlWGSL, "sibling") {
+		t.Error("the directional control still reads another family's gate")
 	}
 }
 

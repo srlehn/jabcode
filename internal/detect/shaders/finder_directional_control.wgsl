@@ -35,12 +35,14 @@ const CHAIN_SEEK_CHANNEL_SHIFT: u32 = 4u;
 // serves both.
 @group(0) @binding(6) var<storage, read> family: array<u32>;
 
-// sibling is the other family's gate, and it ends this direction the way the
-// host ladder does: each family walks the whole frame itself, so once the
-// leading family has a consistent quad the other must not walk it again for a
-// result nothing will read. A traversal with no family before it binds its own
-// gate here, which asks the question of itself.
-@group(0) @binding(7) var<storage, read> sibling: array<u32>;
+// **No other family's state ends this direction.** The host ladder does end one
+// family's directions on another's consistent quad, but only when both were
+// asked for together. This batch also answers each family's question on its
+// own, because the read falls back to the second family when the first cannot
+// deliver a message - and a family whose directions were cut short by its
+// partner has not been searched, however complete its pass record looks. Either
+// it runs its own directions or its coverage is a fiction, and a fiction is
+// what removes the fallback the read still needs.
 
 fn direction_degrees(slot: u32) -> f32 {
     switch slot {
@@ -127,7 +129,7 @@ fn main() {
     put_direction(20u, direction(degrees + 45.0));
     put_direction(23u, direction(degrees - 45.0));
 
-    let active = select(0u, line_count, gate[0] != 0u && sibling[0] != 0u);
+    let active = select(0u, line_count, gate[0] != 0u);
     scan_args[0] = active;
     scan_args[1] = 3u;
     scan_args[2] = 1u;

@@ -21,7 +21,6 @@ const gpuPrimaryResultBSIWords = gpuFinderDecisionWords
 var gpuFinderBSIResidentFamily = gpuFinderResidentFamily{
 	channel:              bsiFamilySeekChannel,
 	noSourceColorVerdict: true,
-	follows:              true,
 }
 
 // gpuPrimaryBatchSecondFamily reads the second family's section of the fixed
