@@ -189,25 +189,44 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 		return fail(err, "retry")
 	}
 	made = append(made, retryBindings)
-	leading := resident.parkedLeadingFamilyGate()
-	rowFollowerBindings, err := bind(resident.finderRowIndirect, leading)
-	if err != nil {
-		return fail(err, "second family column")
-	}
-	made = append(made, rowFollowerBindings)
-	followerBindings, err := bind(resident.finderDecisionIndirect, leading)
+	followerBindings, err := bind(
+		resident.finderDecisionIndirect, resident.parkedLeadingFamilyGate(),
+	)
 	if err != nil {
 		return fail(err, "second family retry")
 	}
 	resident.finderDirectionalCursor = cursor
 	resident.finderDirectionalRowBindings = rowBindings
 	resident.finderDirectionalRetryBindings = retryBindings
-	resident.finderDirectionalRowFollowerBindings = rowFollowerBindings
 	resident.finderDirectionalFollowerBindings = followerBindings
 	if resident.binarizer.onRetainedAllocation != nil {
 		resident.binarizer.onRetainedAllocation(4)
 	}
 	return nil
+}
+
+// directionalBindingsFor picks the control one family's sweep of one direction
+// slot runs under.
+//
+// **Slot zero is the column pass and belongs to no other family's verdict.**
+// The host completes both families' row processing, each with its own
+// conditional vertical scan, and only then asks whether the leading family has
+// settled - so a quad the second family assembles from row and column evidence
+// together must survive a leading family that located on its rows alone. The
+// leading gate applies from the first retry direction onward, which is where
+// the host's own direction loop breaks.
+func (resident *gpuResidentBinarizer) directionalBindingsFor(
+	family gpuFinderResidentFamily,
+	slot int,
+) *vulki.BindingSet {
+	switch {
+	case slot == 0:
+		return resident.finderDirectionalRowBindings
+	case family.follows:
+		return resident.finderDirectionalFollowerBindings
+	default:
+		return resident.finderDirectionalRetryBindings
+	}
 }
 
 // The resident traversal's family words: the seek channel it scans and folds
@@ -577,12 +596,8 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	); err != nil {
 		return err
 	}
-	rowSweepBindings := resident.finderDirectionalRowBindings
-	if family.follows {
-		rowSweepBindings = resident.finderDirectionalRowFollowerBindings
-	}
 	if err := resident.binarizer.recordResidentDirectionalSweep(
-		recorder, rowSweepBindings,
+		recorder, resident.directionalBindingsFor(family, 0),
 		resident.finderDirectionalCursor, 0, family.channel,
 	); err != nil {
 		return err
@@ -604,16 +619,9 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	if err := resident.setFinderDecisionMode(recorder, gpuFinderDecisionModeRetry); err != nil {
 		return err
 	}
-	// A family running behind another ends its retry directions where the host
-	// ladder does: each family walks the whole frame itself, so once the
-	// leading family has a consistent quad this one must not walk it again.
-	retryBindings := resident.finderDirectionalRetryBindings
-	if family.follows {
-		retryBindings = resident.finderDirectionalFollowerBindings
-	}
 	for slot := 1; slot < gpuFinderDirectionalBatchMax; slot++ {
 		if err := resident.binarizer.recordResidentDirectionalSweep(
-			recorder, retryBindings,
+			recorder, resident.directionalBindingsFor(family, slot),
 			resident.finderDirectionalCursor, slot, family.channel,
 		); err != nil {
 			return err
