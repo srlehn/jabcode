@@ -136,6 +136,8 @@ type gpuResidentBinarizer struct {
 	finderDecisionIndirect  *vulki.Buffer
 	finderRowIndirect       *vulki.Buffer
 	finderDirectionalCursor *vulki.Buffer
+	finderFamilySelect      *vulki.Buffer
+	finderFamilyPark        [2][]*vulki.Buffer
 	finderFoldCursor        *vulki.Buffer
 	finderGeometryIndirect  *vulki.Buffer
 
@@ -540,6 +542,9 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 		{offset: 0, value: uint32(width)},
 		{offset: 4, value: uint32(height)},
 		{offset: gpuBinarizerScanCapacityOffset, value: uint32(scanCapacity)},
+		// Every later pass's row scan is derived from this block by a control
+		// kernel, so the families the batch weighs are named once here.
+		{offset: gpuBinarizerScanChannelsOffset, value: finderBatchScanChannels},
 	}
 	for _, input := range inputs {
 		if err := recorder.Fill(
@@ -573,7 +578,7 @@ func (resident *gpuResidentBinarizer) BinarizePrimaryBatch(
 	width, height int,
 ) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
 	return resident.binarize(
-		input, width, height, nil, false, 1<<currentFamilySeekChannel, true,
+		input, width, height, nil, false, finderBatchScanChannels, true,
 	)
 }
 
@@ -625,17 +630,17 @@ func (resident *gpuResidentBinarizer) binarize(
 		// Clearing at the later fold boundary would erase precisely the initial
 		// evidence the resident retry scheduler needs.
 		if err := recorder.Fill(
-			resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*4, 0,
+			resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*moduleSeedsChannels*4, 0,
 		); err != nil {
 			return empty, nil, nil, fmt.Errorf("jabcode: clear resident GPU seed histogram: %w", err)
 		}
 		if err := recorder.Barrier(resident.binarizer.seedHistogram); err != nil {
 			return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU seed histogram reset: %w", err)
 		}
-		if blkThs != nil || printLevels || scanChannels != 1<<currentFamilySeekChannel ||
+		if blkThs != nil || printLevels || scanChannels != finderBatchScanChannels ||
 			resident.rowStride != 1 {
 			return empty, nil, nil, fmt.Errorf(
-				"jabcode: resident GPU primary control requires the ordinary current-family pass",
+				"jabcode: resident GPU primary control requires the ordinary batch pass",
 			)
 		}
 		if err := resident.recordPrimaryBinarizerControlLocked(
@@ -1201,6 +1206,12 @@ func gpuResidentBinarizerParams(
 	}
 	binary.LittleEndian.PutUint32(params[20:], flags)
 	binary.LittleEndian.PutUint32(params[36:], uint32(max(rowStride, 1)))
+	// The device control kernels derive every later pass's row scan from this
+	// block, so the families the batch weighs have to be named here rather than
+	// baked into each of those shaders.
+	binary.LittleEndian.PutUint32(
+		params[gpuBinarizerScanChannelsOffset:], finderBatchScanChannels,
+	)
 	return params, blocksX, blocksY
 }
 
@@ -1382,12 +1393,20 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.cornerParams, resident.cornerRecord,
 		resident.finderDecision, resident.finderDecisionIndirect,
 		resident.finderRowIndirect, resident.finderDirectionalCursor,
-		resident.finderFoldCursor,
+		resident.finderFoldCursor, resident.finderFamilySelect,
 		resident.finderGeometryIndirect,
 	}, resident.sampleRetain[:]...) {
 		if buffer != nil {
 			closeErrors = append(closeErrors, buffer.Close())
 		}
+	}
+	for slot, park := range resident.finderFamilyPark {
+		for _, buffer := range park {
+			if buffer != nil {
+				closeErrors = append(closeErrors, buffer.Close())
+			}
+		}
+		resident.finderFamilyPark[slot] = nil
 	}
 	clear(resident.sampleRetain[:])
 	clear(resident.sampleRetained[:])
@@ -1454,6 +1473,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.finderRowIndirect = nil
 	resident.finderDirectionalCursor = nil
 	resident.finderFoldCursor = nil
+	resident.finderFamilySelect = nil
 	resident.finderGeometryIndirect = nil
 	resident.sampledGrid = nil
 	resident.permutationCacheDirty = false

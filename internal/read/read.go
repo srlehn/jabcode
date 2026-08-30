@@ -795,7 +795,7 @@ func decodeBitmapFindingGPUCapabilities(
 	if detail == nil && capabilities&currentFamilyCapabilities != 0 {
 		variants, variantCount := currentObservationVariants(capabilities)
 		if variantCount > 0 {
-			d, attempts, weighed, release, batchErr := session.DecodeLevelCurrentBatch(
+			d, batch, release, batchErr := session.DecodeLevelCurrentBatch(
 				level, variants[:variantCount], detect.IntensiveDetect, quit,
 			)
 			// A declined batch is a fixed result, not an invitation to relocate
@@ -804,14 +804,17 @@ func decodeBitmapFindingGPUCapabilities(
 			if batchErr != nil || d == nil {
 				return nil, readNoFinders, false, false, capabilities
 			}
-			data, stage, evidence, decisive := decodeGPUPrimaryBatch(d, attempts, f, capabilities)
-			release()
+			data, stage, evidence, decisive := decodeGPUPrimaryBatch(
+				d, batch.Attempts, f, capabilities,
+			)
 			if decisive {
 				if stage == readDecoded || stage == readAborted ||
 					!wantedFinders.Has(detect.FinderFamilyBSI) {
+					release()
 					return data, stage, evidence, true, 0
 				}
-				if len(attempts) == 0 && session.CurrentPyramidBatchHasWork() {
+				if len(batch.Attempts) == 0 && session.CurrentPyramidBatchHasWork() {
+					release()
 					return nil, stage, evidence, true, 0
 				}
 			}
@@ -819,9 +822,25 @@ func decodeBitmapFindingGPUCapabilities(
 			// or not: narrowing takes the family away from the level's own
 			// locate, so nothing else will report them.
 			priorStage, priorEvidence = stage, evidence
+			// The second family reads from the same batch and is judged on its
+			// own: whatever the current family reached above neither authorizes
+			// nor suppresses it, and its own decline ends only itself.
+			if bsiData, bsiStage, bsiEvidence, tried := decodeGPUSecondFamilyBatch(
+				d, batch, wantedFinders, f, capabilities,
+			); tried {
+				priorEvidence = priorEvidence || bsiEvidence
+				if bsiData != nil {
+					release()
+					return bsiData, bsiStage, priorEvidence, true, 0
+				}
+				if bsiStage != readNoFinders {
+					priorStage = bsiStage
+				}
+			}
+			release()
 			var host bool
 			wantedFinders, remaining, host = levelLocateAfterBatch(
-				wantedFinders, capabilities, weighed,
+				wantedFinders, capabilities, batch.Weighed,
 			)
 			if host {
 				return nil, priorStage, priorEvidence, false, remaining
@@ -1176,7 +1195,39 @@ func levelLocateAfterBatch(
 		return 0, capabilities, true
 	}
 	families, remaining = narrowAfterCurrentBatch(wanted, capabilities)
+	// A batch that weighed a resident second family has judged that family too,
+	// and its decline is as fixed as the current family's. Leaving it to the
+	// level's own locate would sweep and materialize the per-direction records
+	// the resident traversal exists to keep on the device.
+	if detect.ResidentSecondFamily() {
+		families = 0
+	}
 	return families, remaining, false
+}
+
+// decodeGPUSecondFamilyBatch reads the second family out of the same batch the
+// current one came from. It reports tried false where this build has no second
+// family, the read does not want it, or the batch declined it - a decline being
+// a fixed answer, since sweeping the family on the host is the per-direction
+// readback the resident traversal exists to replace.
+func decodeGPUSecondFamilyBatch(
+	d *detect.PrimaryDetector,
+	batch detect.PrimaryBatch,
+	wanted detect.FinderFamilySet,
+	f *finding,
+	capabilities wire.Capabilities,
+) (data *Message, stage readStage, evidence bool, tried bool) {
+	if !batch.Weighed || !wanted.Has(detect.FinderFamilyBSI) {
+		return nil, readNoFinders, false, false
+	}
+	_, remaining := narrowAfterCurrentBatch(wanted, capabilities)
+	if remaining == 0 || !d.AdoptSecondFamilyBatch(batch.Second) {
+		return nil, readNoFinders, false, false
+	}
+	data, stage, evidence = decodeGPUDetectorCapabilities(
+		d, detect.FinderFamilyBSI.Mask(), f, nil, remaining,
+	)
+	return data, stage, evidence, true
 }
 
 type currentFinderHypothesisResult struct {

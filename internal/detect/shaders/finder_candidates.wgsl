@@ -61,6 +61,10 @@ const PARAM_COUNT_OFFSET: u32 = 5u;
 const PARAM_REQUIRED_OFFSET: u32 = 6u;
 const PARAM_REQUIRED_LIMIT: u32 = 7u;
 
+// Set for a signature whose chain stamps no source-RGB verdict. It lifts only
+// the deferral: a stamped verdict that failed still rejects.
+const PARAM_NO_SOURCE_COLOR_VERDICT: u32 = 8u;
+
 const FOLD_PARAM_COUNT: u32 = 0u;
 const FOLD_PARAM_PADDED: u32 = 1u;
 
@@ -91,9 +95,10 @@ fn verdict(at: u32) -> u32 {
     let typ = outcomes[at + RECORD_TYP];
     if typ == FP1 || typ == FP2 {
         if (flags & FLAG_COLOR_EVALUATED) == 0u {
-            return VERDICT_DEFER;
-        }
-        if (flags & FLAG_COLOR_OK) == 0u {
+            if params[PARAM_NO_SOURCE_COLOR_VERDICT] == 0u {
+                return VERDICT_DEFER;
+            }
+        } else if (flags & FLAG_COLOR_OK) == 0u {
             return VERDICT_REJECT;
         }
     }

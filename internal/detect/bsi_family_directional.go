@@ -15,9 +15,6 @@ import (
 // than about ten degrees. Giving this family the same directional scan is what
 // lets the rotation ladder go without BSI losing arbitrary-angle decoding.
 
-// bsiFamilySeekChannel is the channel the BSI-era signature seeks on.
-const bsiFamilySeekChannel = 0
-
 // sweepDirectionalBSIFamily is sweepDirectionalFamily for the BSI-era
 // signature: the same device seam over the same masks, seeking in red.
 func (d *PrimaryDetector) sweepDirectionalBSIFamily(base scanDirection, step int, state *primaryFamilyScan) {

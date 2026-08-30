@@ -7,7 +7,6 @@ const BIN_WIDTH: u32 = 0u;
 const BIN_HEIGHT: u32 = 1u;
 const BIN_FLAGS: u32 = 5u;
 
-const ROW_CHANNEL: u32 = 1u;
 const ROW_CAPACITY: u32 = 33268u;
 const ROW_STRIDE: u32 = 13u;
 const ROW_SUMMARY_WORDS: u32 = 7u;
@@ -35,6 +34,10 @@ const MIN_CONTEXTUAL_FOUND: u32 = 3u;
 @group(0) @binding(6) var<storage, read_write> contextual_params: array<u32>;
 @group(0) @binding(7) var<storage, read_write> corner_params: array<u32>;
 
+// family[0] is the seek channel whose row outcomes this traversal folds, and
+// family[1] is set for a family whose chain stamps no source-RGB verdict.
+@group(0) @binding(8) var<storage, read> family: array<u32>;
+
 fn write_assembly(
     base: u32,
     capacity: u32,
@@ -52,6 +55,7 @@ fn write_assembly(
     assembly_params[5] = count_offset;
     assembly_params[6] = required_offset;
     assembly_params[7] = required_limit;
+    assembly_params[8] = family[1];
 }
 
 @compute @workgroup_size(1)
@@ -72,9 +76,9 @@ fn main() {
     fold_params[7] = 0u;
 
     if stage <= 1u {
-        let summary = ROW_CHANNEL * ROW_SUMMARY_WORDS;
+        let summary = family[0] * ROW_SUMMARY_WORDS;
         write_assembly(
-            ROW_CHANNEL * ROW_CAPACITY,
+            family[0] * ROW_CAPACITY,
             ROW_CAPACITY,
             ROW_STRIDE,
             0u,

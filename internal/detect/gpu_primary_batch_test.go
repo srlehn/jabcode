@@ -166,8 +166,13 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 	}
 	if gpuPrimaryResultBatchStatus != gpuPrimaryResultBatchSlots*gpuPrimaryResultWords ||
 		gpuPrimaryBatchStateWords != gpuFinderDecisionPatterns ||
-		gpuPrimaryResultBatchWords != gpuPrimaryResultBatchStatus+gpuPrimaryBatchStateWords {
+		gpuPrimaryResultBSIStatus != gpuPrimaryResultBatchStatus+gpuPrimaryBatchStateWords ||
+		gpuPrimaryResultBatchWords != gpuPrimaryResultBSIStatus+gpuPrimaryResultBSIWords {
 		t.Fatalf("primary batch status is outside the fixed result download")
+	}
+	// A build with no second family must not pay for one in every batch.
+	if gpuPrimaryResultBSIWords != 0 && !bsiFamilyFinderEnabled {
+		t.Fatal("the fixed result batch reserves a family this build cannot decode")
 	}
 	if gpuPrimaryResultControlPatterns+4*gpuFinderFoldPatternWords !=
 		gpuPrimaryResultControlPrint ||

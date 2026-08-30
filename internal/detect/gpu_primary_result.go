@@ -32,7 +32,8 @@ const (
 	gpuPrimaryResultDirectSlots  = 18
 	gpuPrimaryResultBatchSlots   = 2 * gpuPrimaryResultDirectSlots
 	gpuPrimaryResultBatchStatus  = gpuPrimaryResultBatchSlots * gpuPrimaryResultWords
-	gpuPrimaryResultBatchWords   = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
+	gpuPrimaryResultBSIStatus    = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
+	gpuPrimaryResultBatchWords   = gpuPrimaryResultBSIStatus + gpuPrimaryResultBSIWords
 	gpuPrimaryResultBatchBytes   = gpuPrimaryResultBatchWords * 4
 
 	gpuPrimaryResultMetaStatus            = 2

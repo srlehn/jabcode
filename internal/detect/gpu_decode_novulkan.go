@@ -104,8 +104,8 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	variants []wire.Variant,
 	mode int,
 	quit func() bool,
-) (*PrimaryDetector, []PrimaryBatchAttempt, bool, func(), error) {
-	return nil, nil, false, nil, errGPUDecodeUnavailable
+) (*PrimaryDetector, PrimaryBatch, func(), error) {
+	return nil, PrimaryBatch{}, nil, errGPUDecodeUnavailable
 }
 
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(

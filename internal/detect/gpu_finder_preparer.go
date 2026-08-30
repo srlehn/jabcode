@@ -666,7 +666,7 @@ func (preparer *gpuFinderPassPreparer) recordAverageBatchRetry(
 	_, err = resident.recordPreparedBinarizationIndirectLocked(
 		recorder,
 		bindings,
-		1<<currentFamilySeekChannel,
+		finderBatchScanChannels,
 		false,
 		preparer.averageParams,
 		gpuFinderRetryDispatchOffsets,
@@ -1487,7 +1487,7 @@ func (preparer *gpuFinderPassPreparer) recordScheduledBatchRetry(
 	_, err = resident.recordPreparedBinarizationIndirectLocked(
 		recorder,
 		bindings,
-		1<<currentFamilySeekChannel,
+		finderBatchScanChannels,
 		retry >= finderRetryPrintFirst,
 		preparer.pitchSchedule,
 		gpuPitchRetryDispatchOffsets,

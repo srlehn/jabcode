@@ -1221,3 +1221,153 @@ func TestGPUFinderAssemblyDefersUnjudgedColour(t *testing.T) {
 		}
 	}
 }
+
+// TestGPUFinderAssemblySourceColorVerdictBypass holds NoSourceColorVerdict to
+// exactly what it is for. A family whose chain stamps no source-RGB verdict
+// must not have its FP1 and FP2 survivors deferred, and nothing else about
+// admission may move with it: the survivor requirement, the type carried into
+// the fold, the capacity guard, the merge and the selection all stay put, and a
+// verdict that was stamped and failed still rejects.
+func TestGPUFinderAssemblySourceColorVerdictBypass(t *testing.T) {
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	resident, err := newGPUResidentBinarizerWithDevice(device, 64, 64)
+	if err != nil {
+		_ = device.Close()
+		t.Fatalf("new resident GPU binarizer: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := resident.Close(); err != nil {
+			t.Errorf("close resident GPU binarizer: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close Vulkan device: %v", err)
+		}
+	})
+
+	// Two FP1 crossings of one site, an unjudged FP2 elsewhere, a stamped FP2
+	// that failed, an FP0 that needs no verdict, and an FP3 the chain never
+	// admitted as a survivor.
+	outcomes := []finderChainOutcome{
+		{flags: chainFlagSurvivor | chainFlagColorEvaluated, typ: fp0, centerX: 10, centerY: 10, moduleSize: 4},
+		{flags: chainFlagSurvivor, typ: fp1, centerX: 200, centerY: 10, moduleSize: 4},
+		{flags: chainFlagSurvivor, typ: fp1, centerX: 201, centerY: 11, moduleSize: 4},
+		{flags: chainFlagSurvivor, typ: fp2, centerX: 400, centerY: 10, moduleSize: 4},
+		{flags: chainFlagSurvivor | chainFlagColorEvaluated, typ: fp2, centerX: 800, centerY: 10, moduleSize: 4},
+		{flags: chainFlagBranchBlue, typ: fp3, centerX: 600, centerY: 10, moduleSize: 4},
+	}
+	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
+	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	if err != nil {
+		t.Fatalf("bind assembly: %v", err)
+	}
+	defer func() {
+		if err := bindings.Close(); err != nil {
+			t.Errorf("close assembly bindings: %v", err)
+		}
+	}()
+	fold := func(t *testing.T, bypass bool) gpuFinderFoldResult {
+		t.Helper()
+		if err := resident.ResetFinderPools(); err != nil {
+			t.Fatalf("reset finder pools: %v", err)
+		}
+		sources := oneFoldSource(bindings, 0, len(outcomes))
+		sources[0].NoSourceColorVerdict = bypass
+		got, err := resident.FoldFinderOutcomes(sources, image.Pt(2000, 2000), false, [4]bool{}, true)
+		if err != nil {
+			t.Fatalf("device assembly: %v", err)
+		}
+		return got
+	}
+
+	t.Run("without the flag the unjudged survivors defer", func(t *testing.T) {
+		got := fold(t, false)
+		if got.Deferred != 3 {
+			t.Errorf("deferred %d outcomes, want the three unjudged FP1/FP2 survivors", got.Deferred)
+		}
+		if len(got.Patterns) != 1 || got.Patterns[0].Typ != fp0 {
+			t.Errorf("folded %v, want the FP0 alone", got.Patterns)
+		}
+	})
+
+	t.Run("with the flag they are judged", func(t *testing.T) {
+		got := fold(t, true)
+		if got.Deferred != 0 {
+			t.Errorf("deferred %d outcomes, want none left undecided", got.Deferred)
+		}
+		// The two FP1 crossings merge, so the survivor count and the fold count
+		// differ: a bypass that skipped the merge would show three of each. Only
+		// one FP2 survives either count, which is the stamped verdict that
+		// failed still rejecting.
+		if want := [4]int{1, 2, 1, 0}; got.CrossSurvivors != want {
+			t.Errorf("cross survivors %v, want %v", got.CrossSurvivors, want)
+		}
+		if want := [4]int{1, 1, 1, 0}; got.TypeCount != want {
+			t.Errorf("fold counts %v, want %v", got.TypeCount, want)
+		}
+		if len(got.Patterns) != 3 {
+			t.Fatalf("folded %d patterns, want the FP0, the merged FP1 and the FP2",
+				len(got.Patterns))
+		}
+		for i, typ := range []int{fp0, fp1, fp2} {
+			if got.Patterns[i].Typ != typ {
+				t.Errorf("pattern %d is type %d, want %d", i, got.Patterns[i].Typ, typ)
+			}
+		}
+		if got.Patterns[1].FoundCount != 2 {
+			t.Errorf("the FP1 merged %d crossings, want 2", got.Patterns[1].FoundCount)
+		}
+	})
+
+	// The flag must move admission and nothing after it, so the same records
+	// with the verdict actually stamped have to fold and select identically.
+	t.Run("the flag changes admission only", func(t *testing.T) {
+		stamped := slices.Clone(outcomes)
+		for i := range stamped {
+			if stamped[i].flags == chainFlagSurvivor {
+				stamped[i].flags |= chainFlagColorEvaluated | chainFlagColorOK
+			}
+		}
+		other := uploadOutcomes(t, device, 0, packFinderOutcomes(stamped))
+		otherBindings, err := resident.newFinderAssemblyBindings(other)
+		if err != nil {
+			t.Fatalf("bind the stamped assembly: %v", err)
+		}
+		defer func() {
+			if err := otherBindings.Close(); err != nil {
+				t.Errorf("close the stamped assembly bindings: %v", err)
+			}
+		}()
+		if err := resident.ResetFinderPools(); err != nil {
+			t.Fatalf("reset finder pools: %v", err)
+		}
+		want, err := resident.FoldFinderOutcomes(
+			oneFoldSource(otherBindings, 0, len(stamped)),
+			image.Pt(2000, 2000), false, [4]bool{}, true,
+		)
+		if err != nil {
+			t.Fatalf("fold the stamped outcomes: %v", err)
+		}
+		got := fold(t, true)
+		if got.TypeCount != want.TypeCount || got.CrossSurvivors != want.CrossSurvivors {
+			t.Errorf("bypassed fold counts %v/%v, stamped %v/%v",
+				got.TypeCount, got.CrossSurvivors, want.TypeCount, want.CrossSurvivors)
+		}
+		if got.Selection != want.Selection {
+			t.Errorf("bypassed selection %+v, stamped %+v", got.Selection, want.Selection)
+		}
+		if !slices.Equal(got.Patterns, want.Patterns) {
+			t.Errorf("bypassed patterns %v, stamped %v", got.Patterns, want.Patterns)
+		}
+	})
+
+	t.Run("the flag does not lift the capacity guard", func(t *testing.T) {
+		sources := oneFoldSource(bindings, 0, gpuFinderFoldSlots+1)
+		sources[0].NoSourceColorVerdict = true
+		if err := validateGPUFinderFoldSources(sources); err == nil {
+			t.Error("an oversized source passed validation under the bypass")
+		}
+	})
+}

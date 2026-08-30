@@ -79,6 +79,30 @@ type FinderQuadHypothesis struct {
 	Corner   CornerSource
 }
 
+// PrimaryBatch is one level's resident locate: every wire interpretation the
+// current family reached, whether the batch actually covered the retry graph,
+// and the second family's selection. The families are independent - neither
+// one's silence, decline or success says anything about the other - which is
+// what lets one command graph weigh both without narrowing the read.
+type PrimaryBatch struct {
+	Attempts []PrimaryBatchAttempt
+	Weighed  bool
+	Second   PrimaryBatchSecondFamily
+}
+
+// PrimaryBatchSecondFamily is the BSI-era family's locate as the resident batch
+// weighed it: the selected quad and how it was reached. The device interprets
+// no BSI wire, so this carries geometry only; the wire read stays on the host,
+// which is why the batch publishes a selection rather than a result.
+type PrimaryBatchSecondFamily struct {
+	Have       bool
+	Consistent bool
+	Declined   uint32
+	Missing    int
+	Corner     CornerSource
+	Patterns   [4]FinderPattern
+}
+
 // PrimaryBatchAttempt is one evidence-bearing primary interpretation from the
 // resident row-first route. An alignment retry is paired with the direct slot
 // whose complete message parse must fail before the retry is considered. The
@@ -806,20 +830,27 @@ func (d *PrimaryDetector) SelectFinderFamily(family FinderFamily) bool {
 }
 
 // mergeDeviceSeedModules folds the device's seed module-size histogram into the
-// host accumulator. Both arms contribute to the same distribution - the device
+// host accumulators. Both arms contribute to the same distribution - the device
 // chains from their scans, the host walks from theirs - so this adds rather
 // than replaces, and it is idempotent per locate because the fetch is what
 // clears the device side's claim on those counts.
+//
+// The device keeps one block per seek channel, matching the per-signature
+// accumulators here: the two families' module distributions drive different
+// retry decisions and were never one distribution.
 func (d *PrimaryDetector) mergeDeviceSeedModules() {
 	if d.seedHistogram == nil {
 		return
 	}
 	buckets, ok := d.seedHistogram()
-	if !ok {
+	if !ok || len(buckets) < moduleSeedsBuckets*moduleSeedsChannels {
 		return
 	}
-	for bucket, count := range buckets {
+	for bucket, count := range buckets[currentFamilySeekChannel*moduleSeedsBuckets:][:moduleSeedsBuckets] {
 		d.seedModules.addBucket(bucket, int(count))
+	}
+	for bucket, count := range buckets[bsiFamilySeekChannel*moduleSeedsBuckets:][:moduleSeedsBuckets] {
+		d.bsiFamilySeedModules.addBucket(bucket, int(count))
 	}
 }
 

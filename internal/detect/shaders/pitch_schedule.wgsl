@@ -12,6 +12,9 @@ const PITCH_STAGE_SELECT: u32 = 5u;
 
 const PITCH_SAMPLE_LINES: u32 = 32u;
 const SEED_BUCKETS: u32 = 1024u;
+// The schedule serves the current family's retries, so it reads and claims that
+// family's block of the histogram and leaves the other family's untouched.
+const SEED_BLOCK: u32 = 1024u;
 const SEEDS_PER_PIXEL: f32 = 4.0;
 const PRINT_MIN_SEEDS: u32 = 100u;
 const PRINT_BLUR_LEAD_RADIUS: u32 = 3u;
@@ -46,6 +49,7 @@ const BIN_FLAGS: u32 = 5u;
 const BIN_ROW_STRIDE: u32 = 9u;
 const BIN_SCAN_CAPACITY: u32 = 10u;
 const BIN_RETRY_ACTIVE: u32 = 11u;
+const BIN_SCAN_CHANNELS: u32 = 12u;
 
 const RETRY_MAX_SURVIVORS: u32 = 19u;
 const PRINT_MAX_SURVIVORS: u32 = 2u;
@@ -54,7 +58,6 @@ const BLOCK_DIVISOR: u32 = 24u;
 const BLOCK_MIN: u32 = 64u;
 const BLOCK_MAX: u32 = 512u;
 
-const SCAN_CHANNELS: u32 = 2u;
 const CHAIN_CLASSIFY_CURRENT: u32 = 3264u;
 const CHAIN_CLASSIFY_BSI: u32 = 1876u;
 const CHAIN_CROSS_COLOR_BITS: u32 = 0u;
@@ -118,7 +121,7 @@ fn write_dispatch(offset: u32, x: u32, y: u32) {
 fn reduce_schedule(local_index: u32, print_stage: bool) {
     for (var part = 0u; part < 4u; part++) {
         let bucket = local_index + part * 256u;
-        prefix[bucket] = atomicLoad(&seed_histogram[bucket]);
+        prefix[bucket] = atomicLoad(&seed_histogram[SEED_BLOCK + bucket]);
     }
     workgroupBarrier();
 
@@ -160,7 +163,7 @@ fn reduce_schedule(local_index: u32, print_stage: bool) {
     if print_stage {
         for (var part = 0u; part < 4u; part++) {
             let bucket = local_index + part * 256u;
-            atomicStore(&seed_histogram[bucket], 0u);
+            atomicStore(&seed_histogram[SEED_BLOCK + bucket], 0u);
         }
     }
 
@@ -237,7 +240,7 @@ fn select_retry() {
 
     scan[0] = width;
     scan[1] = height;
-    scan[2] = SCAN_CHANNELS;
+    scan[2] = binarizer[BIN_SCAN_CHANNELS];
     scan[3] = capacity;
 
     chain[0] = width;

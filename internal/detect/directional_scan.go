@@ -112,10 +112,14 @@ type finderDirSweep struct {
 	outcomes int
 }
 
-// currentFamilySeekChannel is the channel the current signature seeks on. The
-// BSI-era one uses red; both are named where their sweeps are, so a device scan
-// and its CPU twin cannot disagree about which mask they read.
-const currentFamilySeekChannel = 1
+// The channels each signature seeks on, named together so a device scan and its
+// CPU twin cannot disagree about which mask they read. They are declared here
+// rather than beside their sweeps because the shared scan, chain and histogram
+// machinery addresses both whether or not this build decodes the BSI family.
+const (
+	bsiFamilySeekChannel     = 0
+	currentFamilySeekChannel = 1
+)
 
 // sweepDirectionalFamily is the seam the device directional scan enters
 // through. It asks the pass preparer for this direction's raw signatures and,

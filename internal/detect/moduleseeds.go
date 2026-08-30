@@ -15,6 +15,9 @@ const (
 	// moduleSeedsBuckets covers module sizes up to 256 px, past which a capture
 	// has one module per frame and no retry tier applies.
 	moduleSeedsBuckets = 1024
+	// moduleSeedsChannels is how many seek channels the device histogram keeps
+	// separate distributions for, matching the per-signature host accumulators.
+	moduleSeedsChannels = 2
 )
 
 // moduleSeeds is the per-signature module-size distribution of one detection's

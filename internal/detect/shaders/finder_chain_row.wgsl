@@ -60,7 +60,9 @@ fn summarize_row(channel: u32, y: u32, seq: u32, record: u32, outc: Outcome, mod
     if module > 0.0 {
         var bucket = u32(module * ROW_SUMMARY_MODULE_SCALE);
         if bucket >= ROW_SUMMARY_BUCKETS { bucket = ROW_SUMMARY_BUCKETS - 1u; }
-        atomicAdd(&seed_histogram[bucket], 1u);
+        // Each seek channel keeps its own distribution: the retry schedule is
+        // derived from it, so one family's seeds must not move the other's.
+        atomicAdd(&seed_histogram[channel * ROW_SUMMARY_BUCKETS + bucket], 1u);
     }
     if (outc.flags & 1u) != 0u { atomicAdd(&summary[block + ROW_SUMMARY_BRANCH_BLUE], 1u); }
     if (outc.flags & 2u) != 0u { atomicAdd(&summary[block + ROW_SUMMARY_BRANCH_RED], 1u); }

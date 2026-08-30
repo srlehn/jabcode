@@ -46,7 +46,7 @@ func TestGPUPrimaryBinarizerControlConstants(t *testing.T) {
 		"BLOCK_DIVISOR":          binThresholdDivisor,
 		"BLOCK_MIN":              binMinBlock,
 		"BLOCK_MAX":              binMaxBlock,
-		"SCAN_CHANNELS":          1 << currentFamilySeekChannel,
+		"BIN_SCAN_CHANNELS":      gpuBinarizerScanChannelsOffset / 4,
 		"CHAIN_CLASSIFY_CURRENT": binary.LittleEndian.Uint32(chain[16:]),
 		"CHAIN_CLASSIFY_BSI":     binary.LittleEndian.Uint32(chain[20:]),
 		"CHAIN_CROSS_COLOR_BITS": binary.LittleEndian.Uint32(chain[24:]),
@@ -62,7 +62,6 @@ func TestGPUPrimaryBinarizerControlConstants(t *testing.T) {
 
 func TestGPUFinderFoldControlConstants(t *testing.T) {
 	wants := map[string]uint32{
-		"ROW_CHANNEL":                 currentFamilySeekChannel,
 		"ROW_CAPACITY":                gpuRowCompactCapacity,
 		"ROW_STRIDE":                  gpuRowCompactWords,
 		"ROW_SUMMARY_WORDS":           gpuRowSummaryWords,

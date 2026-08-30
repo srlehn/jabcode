@@ -57,9 +57,10 @@ func TestEmptyGPUPrimaryBatchIsDecisiveNoFinders(t *testing.T) {
 // the finder fold retired. The device locate must never be handed the current
 // family again: its directional sweeps materialize now that the fold which
 // read them where they lay is gone, so keeping the family there would trade
-// the fold readback for compacted candidates and their tails. A batch that did
-// not weigh the whole retry graph has not rejected the family either, so that
-// level takes the host route rather than the device locate.
+// the fold readback for compacted candidates and their tails. The same holds
+// for a resident second family, which the batch weighs beside it. A batch that
+// did not weigh the whole retry graph has rejected neither, so that level takes
+// the host route rather than the device locate.
 func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 	both := wire.ISO23634.Mask() | wire.BSI.Mask()
 	currentOnly := wire.ISO23634.Mask()
@@ -71,10 +72,13 @@ func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 		wantFamilies detect.FinderFamilySet
 	}{
 		{
-			name:         "weighed with BSI beside it leaves BSI on the device",
+			name: "weighed with BSI beside it leaves the level nothing to sweep",
+			// A resident second family is weighed by the same batch, so the
+			// level's own locate is left nothing; without one, BSI is all it
+			// may still be handed.
 			capabilities: both,
 			weighed:      true,
-			wantFamilies: detect.FinderFamilyBSI.Mask(),
+			wantFamilies: secondFamilyAfterBatch(),
 		},
 		{
 			name:         "weighed with nothing beside it leaves no locate",
@@ -126,6 +130,13 @@ func TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily(t *testing.T) {
 			}
 		})
 	}
+}
+
+func secondFamilyAfterBatch() detect.FinderFamilySet {
+	if detect.ResidentSecondFamily() {
+		return 0
+	}
+	return detect.FinderFamilyBSI.Mask()
 }
 
 func TestDefaultGPUPrimaryFailureRetainsAlignmentFallback(t *testing.T) {

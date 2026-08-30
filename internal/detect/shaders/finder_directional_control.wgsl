@@ -17,6 +17,7 @@ const CHAIN_CLASSIFY_CURRENT: u32 = 3264u;
 const CHAIN_CLASSIFY_BSI: u32 = 1876u;
 const CHAIN_CROSS_COLOR_BITS: u32 = 0u;
 const CHAIN_COLOR_SOURCE: u32 = 2u;
+const CHAIN_SEEK_CHANNEL_SHIFT: u32 = 4u;
 
 @group(0) @binding(0) var<storage, read> binarizer: array<u32>;
 
@@ -28,6 +29,11 @@ const CHAIN_COLOR_SOURCE: u32 = 2u;
 @group(0) @binding(3) var<storage, read_write> scan_params: array<u32>;
 @group(0) @binding(4) var<storage, read_write> chain_params: array<u32>;
 @group(0) @binding(5) var<storage, read_write> scan_args: array<u32>;
+
+// family[0] is the seek channel this traversal scans on. The two wire families
+// differ in nothing else the sweep does, so one recorded command sequence
+// serves both.
+@group(0) @binding(6) var<storage, read> family: array<u32>;
 
 fn direction_degrees(slot: u32) -> f32 {
     switch slot {
@@ -81,7 +87,7 @@ fn main() {
 
     scan_params[0] = width;
     scan_params[1] = height;
-    scan_params[2] = 2u;
+    scan_params[2] = 1u << family[0];
     scan_params[3] = width + height;
     scan_params[4] = bitcast<u32>(base.x);
     scan_params[5] = bitcast<u32>(base.y);
@@ -97,7 +103,8 @@ fn main() {
     chain_params[0] = width;
     chain_params[1] = height;
     chain_params[2] = SCAN_CAPACITY;
-    chain_params[3] = ((binarizer[BIN_FLAGS] & 2u) >> 1u) | CHAIN_COLOR_SOURCE;
+    chain_params[3] = ((binarizer[BIN_FLAGS] & 2u) >> 1u) | CHAIN_COLOR_SOURCE |
+        (family[0] << CHAIN_SEEK_CHANNEL_SHIFT);
     chain_params[4] = CHAIN_CLASSIFY_CURRENT;
     chain_params[5] = CHAIN_CLASSIFY_BSI;
     chain_params[6] = CHAIN_CROSS_COLOR_BITS;

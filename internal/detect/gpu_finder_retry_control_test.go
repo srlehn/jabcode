@@ -31,7 +31,7 @@ func TestGPUFinderRetryControlLayoutMatchesHost(t *testing.T) {
 		"INDIRECT_PITCH_ACF":             gpuFinderRetryIndirectPitchACF / 4,
 		"INDIRECT_PITCH_SELECT":          gpuFinderRetryIndirectPitchSelect / 4,
 		"BIN_SCAN_CAPACITY":              gpuBinarizerScanCapacityOffset / 4,
-		"SCAN_CHANNELS":                  1 << currentFamilySeekChannel,
+		"BIN_SCAN_CHANNELS":              gpuBinarizerScanChannelsOffset / 4,
 		"CHAIN_COMPACT_CAPACITY":         gpuRowCompactCapacity,
 		"DECISION_DIAGNOSTIC":            gpuFinderDecisionDiagnostic,
 		"DECISION_PASS_INPUT":            gpuFinderDecisionPassInput,

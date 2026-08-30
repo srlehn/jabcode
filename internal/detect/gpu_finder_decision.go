@@ -147,6 +147,9 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 	if err != nil {
 		return err
 	}
+	if err := resident.ensureFinderFamilySelectLocked(); err != nil {
+		return err
+	}
 	cursor, err := resident.device.NewBuffer(4)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate resident GPU directional cursor: %w", err)
@@ -159,6 +162,7 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 			vulki.BindBuffer(3, resident.binarizer.dirParams),
 			vulki.BindBuffer(4, resident.binarizer.dirChainParams),
 			vulki.BindBuffer(5, resident.binarizer.dirArgs),
+			vulki.BindBuffer(6, resident.finderFamilySelect),
 		)
 	}
 	rowBindings, err := bind(resident.finderRowIndirect)
@@ -181,12 +185,162 @@ func (resident *gpuResidentBinarizer) ensureFinderDirectionalControlLocked() err
 	return nil
 }
 
+// The resident traversal's family words: the seek channel it scans and folds
+// on, and whether that family's chain stamps a source-RGB verdict.
+const (
+	gpuFinderFamilySelectChannel = 0
+	gpuFinderFamilySelectNoColor = 1
+	gpuFinderFamilySelectWords   = 2
+)
+
+// ensureFinderFamilySelectLocked allocates the one block both control kernels
+// read to learn which family the recorded traversal is for. It is written once
+// per traversal, so the same command sequence serves either family.
+func (resident *gpuResidentBinarizer) ensureFinderFamilySelectLocked() error {
+	if resident.finderFamilySelect != nil {
+		return nil
+	}
+	buffer, err := resident.device.NewBuffer(gpuFinderFamilySelectWords * 4)
+	if err != nil {
+		return fmt.Errorf("jabcode: allocate resident GPU finder family select: %w", err)
+	}
+	resident.finderFamilySelect = buffer
+	if resident.binarizer.onRetainedAllocation != nil {
+		resident.binarizer.onRetainedAllocation(gpuFinderFamilySelectWords * 4)
+	}
+	return nil
+}
+
+// recordFinderFamilySelect points the next recorded traversal at one family.
+func (resident *gpuResidentBinarizer) recordFinderFamilySelect(
+	recorder *vulki.Recorder,
+	family gpuFinderResidentFamily,
+) error {
+	if err := recorder.Fill(
+		resident.finderFamilySelect, gpuFinderFamilySelectChannel*4, 4,
+		uint32(family.channel),
+	); err != nil {
+		return fmt.Errorf("jabcode: select resident GPU finder family channel: %w", err)
+	}
+	var noColor uint32
+	if family.noSourceColorVerdict {
+		noColor = 1
+	}
+	if err := recorder.Fill(
+		resident.finderFamilySelect, gpuFinderFamilySelectNoColor*4, 4, noColor,
+	); err != nil {
+		return fmt.Errorf("jabcode: select resident GPU finder family verdict rule: %w", err)
+	}
+	if err := recorder.Barrier(resident.finderFamilySelect); err != nil {
+		return fmt.Errorf("jabcode: synchronize resident GPU finder family select: %w", err)
+	}
+	return nil
+}
+
+// gpuFinderResidentFamily is one wire family's resident traversal identity: the
+// mask channel its signature seeks on, and whether its chain leaves FP1 and FP2
+// candidates without a source-RGB verdict for the assembly to judge.
+type gpuFinderResidentFamily struct {
+	channel              int
+	noSourceColorVerdict bool
+}
+
+var gpuFinderCurrentResidentFamily = gpuFinderResidentFamily{
+	channel: currentFamilySeekChannel,
+}
+
+// finderFamilyState is the accumulation one family's traversal owns across the
+// prepared passes: its decision and the two indirect gates that suppress later
+// passes, the pools the corner completion searches, and the corner record. Two
+// families share one workspace, so a traversal switch parks one family's state
+// and brings the other's back rather than duplicating every binding.
+func (resident *gpuResidentBinarizer) finderFamilyState() []*vulki.Buffer {
+	return []*vulki.Buffer{
+		resident.finderDecision,
+		resident.finderDecisionIndirect,
+		resident.finderRowIndirect,
+		resident.familyPool,
+		resident.familyPoolRecord,
+		resident.contextualGroups,
+		resident.contextualGroupsRecord,
+		resident.contextualPool,
+		resident.contextualPoolRecord,
+		resident.cornerRecord,
+	}
+}
+
+// ensureFinderFamilyParkLocked allocates one family's park area. It is
+// allocated only for a locate that actually weighs two families.
+func (resident *gpuResidentBinarizer) ensureFinderFamilyParkLocked(slot int) error {
+	if resident.finderFamilyPark[slot] != nil {
+		return nil
+	}
+	live := resident.finderFamilyState()
+	park := make([]*vulki.Buffer, 0, len(live))
+	for _, buffer := range live {
+		if buffer == nil {
+			return fmt.Errorf("jabcode: resident GPU finder family state is incomplete")
+		}
+		parked, err := resident.device.NewBuffer(buffer.Size())
+		if err != nil {
+			for _, made := range park {
+				_ = made.Close()
+			}
+			return fmt.Errorf("jabcode: allocate resident GPU finder family park: %w", err)
+		}
+		park = append(park, parked)
+		if resident.binarizer.onRetainedAllocation != nil {
+			resident.binarizer.onRetainedAllocation(buffer.Size())
+		}
+	}
+	resident.finderFamilyPark[slot] = park
+	return nil
+}
+
+// recordFinderFamilyPark moves the live traversal state into one family's park
+// area, and recordFinderFamilyResume brings it back. Two families share one
+// workspace, so a switch parks one accumulation and resumes the other rather
+// than duplicating every buffer and binding. Neither family can then read or
+// suppress the other's decision, which is what lets one command graph weigh
+// both.
+func (resident *gpuResidentBinarizer) recordFinderFamilyPark(
+	recorder *vulki.Recorder, slot int,
+) error {
+	return resident.recordFinderFamilyMove(recorder, slot, true)
+}
+
+func (resident *gpuResidentBinarizer) recordFinderFamilyResume(
+	recorder *vulki.Recorder, slot int,
+) error {
+	return resident.recordFinderFamilyMove(recorder, slot, false)
+}
+
+func (resident *gpuResidentBinarizer) recordFinderFamilyMove(
+	recorder *vulki.Recorder, slot int, park bool,
+) error {
+	live := resident.finderFamilyState()
+	for index, buffer := range live {
+		parked := resident.finderFamilyPark[slot][index]
+		from, to := parked, buffer
+		if park {
+			from, to = buffer, parked
+		}
+		if err := recorder.Copy(to, 0, from, 0, from.Size()); err != nil {
+			return fmt.Errorf("jabcode: move resident GPU finder family state: %w", err)
+		}
+	}
+	return recorder.Barrier(live...)
+}
+
 func (resident *gpuResidentBinarizer) ensureFinderFoldControlLocked() error {
 	if resident.finderFoldControlBindings != nil {
 		return nil
 	}
 	kernel, err := resident.kernels.finderFoldControl()
 	if err != nil {
+		return err
+	}
+	if err := resident.ensureFinderFamilySelectLocked(); err != nil {
 		return err
 	}
 	cursor, err := resident.device.NewBuffer(4)
@@ -202,6 +356,7 @@ func (resident *gpuResidentBinarizer) ensureFinderFoldControlLocked() error {
 		vulki.BindBuffer(5, resident.groupParams),
 		vulki.BindBuffer(6, resident.contextualParams),
 		vulki.BindBuffer(7, resident.cornerParams),
+		vulki.BindBuffer(8, resident.finderFamilySelect),
 	)
 	if err != nil {
 		_ = cursor.Close()
@@ -308,6 +463,7 @@ func gpuDirectionalFoldSource(
 
 func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	recorder *vulki.Recorder,
+	family gpuFinderResidentFamily,
 	rowBindings *vulki.BindingSet,
 	directionalBindings *vulki.BindingSet,
 	passIndirect *vulki.Buffer,
@@ -315,6 +471,9 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	afterRow func(*vulki.Recorder) error,
 	afterPass func(*vulki.Recorder) error,
 ) error {
+	if err := resident.recordFinderFamilySelect(recorder, family); err != nil {
+		return err
+	}
 	if err := recorder.Fill(resident.finderDirectionalCursor, 0, 4, 0); err != nil {
 		return fmt.Errorf("jabcode: reset resident GPU directional cursor: %w", err)
 	}
@@ -360,7 +519,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	}
 	if err := resident.binarizer.recordResidentDirectionalSweep(
 		recorder, resident.finderDirectionalRowBindings,
-		resident.finderDirectionalCursor, 0,
+		resident.finderDirectionalCursor, 0, family.channel,
 	); err != nil {
 		return err
 	}
@@ -384,7 +543,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecision(
 	for slot := 1; slot < gpuFinderDirectionalBatchMax; slot++ {
 		if err := resident.binarizer.recordResidentDirectionalSweep(
 			recorder, resident.finderDirectionalRetryBindings,
-			resident.finderDirectionalCursor, slot,
+			resident.finderDirectionalCursor, slot, family.channel,
 		); err != nil {
 			return err
 		}
@@ -576,6 +735,16 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if err := resident.resetFinderDecision(recorder); err != nil {
 		return nil, err
 	}
+	// The batch is cleared before the passes rather than after them: a second
+	// family publishes its decision into the batch as each pass weighs it.
+	if err := recorder.Fill(
+		resident.primaryResult, 0, gpuPrimaryResultBatchWords*4, 0,
+	); err != nil {
+		return nil, fmt.Errorf("jabcode: clear resident GPU primary result batch: %w", err)
+	}
+	if err := recorder.Barrier(resident.primaryResult); err != nil {
+		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary result batch: %w", err)
+	}
 	resident.finderPoolShares += shares
 	var captureAverageRow func(*vulki.Recorder) error
 	var captureAverageDecision func(*vulki.Recorder) error
@@ -600,10 +769,68 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return capturePassResult(recorder)
 		}
 	}
-	if err := resident.recordFinderImageDecision(
-		recorder, rowBindings, directionalBindings, nil, 0,
-		captureAverageRow, captureAverageDecision,
-	); err != nil {
+	// The second family weighs the same prepared passes on the same masks, so
+	// its traversal follows each of the current family's rather than running
+	// after them all, when only the last pass's masks would still exist.
+	second := bsiFamilyFinderEnabled
+	if second {
+		for slot := range resident.finderFamilyPark {
+			if err := resident.ensureFinderFamilyParkLocked(slot); err != nil {
+				return nil, err
+			}
+		}
+		// The park the second family resumes from on its first pass has to be
+		// the same reset state the current family starts from.
+		if err := resident.recordFinderFamilyPark(recorder, 1); err != nil {
+			return nil, err
+		}
+	}
+	runPass := func(
+		passIndirect *vulki.Buffer,
+		pass uint32,
+		afterRow func(*vulki.Recorder) error,
+		afterPass func(*vulki.Recorder) error,
+	) error {
+		if err := resident.recordFinderImageDecision(
+			recorder, gpuFinderCurrentResidentFamily,
+			rowBindings, directionalBindings, passIndirect, pass,
+			afterRow, afterPass,
+		); err != nil {
+			return err
+		}
+		if !second {
+			return nil
+		}
+		if err := resident.recordFinderFamilyPark(recorder, 0); err != nil {
+			return err
+		}
+		if err := resident.recordFinderFamilyResume(recorder, 1); err != nil {
+			return err
+		}
+		// The retry preparer is the current family's: it selects the next pass
+		// from that family's survivors, so the second family weighs the passes
+		// the first one asked for rather than passes of its own.
+		if err := resident.recordFinderImageDecision(
+			recorder, gpuFinderBSIResidentFamily,
+			rowBindings, directionalBindings, passIndirect, pass, nil, nil,
+		); err != nil {
+			return err
+		}
+		if err := recorder.Copy(
+			resident.primaryResult, uint64(gpuPrimaryResultBSIStatus*4),
+			resident.finderDecision, 0, gpuPrimaryResultBSIWords*4,
+		); err != nil {
+			return fmt.Errorf("jabcode: publish resident GPU second family decision: %w", err)
+		}
+		if err := recorder.Barrier(resident.primaryResult); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU second family decision: %w", err)
+		}
+		if err := resident.recordFinderFamilyPark(recorder, 1); err != nil {
+			return err
+		}
+		return resident.recordFinderFamilyResume(recorder, 0)
+	}
+	if err := runPass(nil, 0, captureAverageRow, captureAverageDecision); err != nil {
 		return nil, err
 	}
 	if preparer != nil {
@@ -615,10 +842,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		if err := preparer.recordAverageBatchRetry(recorder); err != nil {
 			return nil, err
 		}
-		if err := resident.recordFinderImageDecision(
-			recorder,
-			rowBindings,
-			directionalBindings,
+		if err := runPass(
 			resident.finderDecisionIndirect,
 			1,
 			func(recorder *vulki.Recorder) error {
@@ -650,10 +874,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			if err := preparer.recordScheduledBatchRetry(recorder, retry); err != nil {
 				return nil, err
 			}
-			if err := resident.recordFinderImageDecision(
-				recorder,
-				rowBindings,
-				directionalBindings,
+			if err := runPass(
 				resident.finderDecisionIndirect,
 				uint32(retry+2),
 				func(recorder *vulki.Recorder) error {
@@ -676,14 +897,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	}
 	resident.sampledGrid = nil
 	resident.payloadControlReady = false
-	if err := recorder.Fill(
-		resident.primaryResult, 0, gpuPrimaryResultBatchWords*4, 0,
-	); err != nil {
-		return nil, fmt.Errorf("jabcode: clear resident GPU primary result batch: %w", err)
-	}
-	if err := recorder.Barrier(resident.primaryResult); err != nil {
-		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary result batch: %w", err)
-	}
 	if err := resident.recordMetadataRows(recorder); err != nil {
 		return nil, err
 	}

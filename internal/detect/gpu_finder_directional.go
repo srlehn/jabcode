@@ -246,7 +246,7 @@ func (b *gpuBinarizer) chainDirectionalSweep(
 	}
 	chainParams := directionalChainParams(
 		width, height, gpuFinderDirectionalCapacity,
-		b.directionalPrintLevels, b.colorSource != nil, geom, dir,
+		b.directionalPrintLevels, b.colorSource != nil, geom, dir, channel,
 	)
 	if err := recordGPUUpdate(
 		recorder, "upload.directional_chain_params", b.dirChainParams, 0, chainParams[:],
@@ -421,7 +421,7 @@ func (b *gpuBinarizer) recordDirectionalSweep(
 	}
 	chainParams := directionalChainParams(
 		width, height, gpuFinderDirectionalCapacity,
-		b.directionalPrintLevels, b.colorSource != nil, geom, dir,
+		b.directionalPrintLevels, b.colorSource != nil, geom, dir, channel,
 	)
 	if err := recordGPUUpdate(
 		recorder, "upload.directional_chain_params", b.dirChainParams, 0, chainParams[:],
@@ -475,7 +475,7 @@ func (b *gpuBinarizer) recordResidentDirectionalSweep(
 	recorder *vulki.Recorder,
 	setup *vulki.BindingSet,
 	cursor *vulki.Buffer,
-	slot int,
+	slot, channel int,
 ) error {
 	if setup == nil || cursor == nil || slot < 0 || slot >= gpuFinderDirectionalBatchMax {
 		return fmt.Errorf("jabcode: invalid resident GPU directional sweep slot %d", slot)
@@ -525,9 +525,9 @@ func (b *gpuBinarizer) recordResidentDirectionalSweep(
 	if err := recorder.Barrier(b.dirArgs, b.dirSummary, b.dirChainParams); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU directional chain arguments: %w", err)
 	}
-	chainKernel, chainBindings := b.directionalChainFor(currentFamilySeekChannel)
+	chainKernel, chainBindings := b.directionalChainFor(channel)
 	if chainBindings == nil {
-		return fmt.Errorf("jabcode: no resident GPU directional chain")
+		return fmt.Errorf("jabcode: no resident GPU directional chain for seek channel %d", channel)
 	}
 	if err := recorder.DispatchIndirect(chainKernel, chainBindings, b.dirArgs, 0); err != nil {
 		return fmt.Errorf("jabcode: dispatch resident GPU directional chain: %w", err)
@@ -870,14 +870,17 @@ func directionalChainParams(
 	colorSource bool,
 	geom finderRunsGeometry,
 	base scanDirection,
+	channel int,
 ) [gpuFinderDirectionalChainParamsBytes]byte {
 	var params [gpuFinderDirectionalChainParamsBytes]byte
 	common := gpuFinderChainParams(width, height, count, printLevels)
 	copy(params[:], common[:])
+	flags := binary.LittleEndian.Uint32(params[12:]) |
+		uint32(channel)<<gpuChainFlagSeekChannelShift
 	if colorSource {
-		flags := binary.LittleEndian.Uint32(params[12:]) | gpuFinderChainFlagColorSource
-		binary.LittleEndian.PutUint32(params[12:], flags)
+		flags |= gpuFinderChainFlagColorSource
 	}
+	binary.LittleEndian.PutUint32(params[12:], flags)
 	// The common block's last word is the compaction bound in this layout.
 	binary.LittleEndian.PutUint32(params[28:], gpuFinderDirectionalCompactCapacity)
 	put := func(offset int, value float64) {

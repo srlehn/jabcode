@@ -136,7 +136,7 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 	}
 	counts := phaseprobe.SnapshotCounts()
 	phaseprobe.Disable()
-	d, attempts, _, release, err := session.DecodeLevelCurrentBatch(
+	d, batch, release, err := session.DecodeLevelCurrentBatch(
 		0, variants, detect.IntensiveDetect, nil,
 	)
 	if err != nil {
@@ -145,7 +145,7 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 	defer release()
 
 	decoded := false
-	for _, attempt := range attempts {
+	for _, attempt := range batch.Attempts {
 		if !attempt.AlignmentRetry || !attempt.Result.Metadata.Defaulted {
 			continue
 		}

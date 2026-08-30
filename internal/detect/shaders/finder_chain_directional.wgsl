@@ -277,6 +277,11 @@ const SUMMARY_RED_CLASSIFIED: u32 = 5u;
 // accumulator it merges into.
 const SUMMARY_HISTOGRAM_BUCKETS: u32 = 1024u;
 const SUMMARY_MODULE_SCALE: f32 = 4.0;
+// Which block of the shared seed histogram this chain's hits belong in. The
+// retry schedule is derived from that distribution, so one family's seeds must
+// not move the other's descreen and print pitch.
+const CHAIN_SEEK_CHANNEL_SHIFT: u32 = 4u;
+const CHAIN_SEEK_CHANNEL_MASK: u32 = 3u;
 
 // summarize folds one hit into the shared counters and, when the hit survived,
 // appends it to the compacted candidate list. Hundreds of thousands of hits
@@ -287,7 +292,9 @@ fn summarize(outc: Outcome, module: f32) {
     if module > 0.0 {
         var bucket = u32(module * SUMMARY_MODULE_SCALE);
         if bucket >= SUMMARY_HISTOGRAM_BUCKETS { bucket = SUMMARY_HISTOGRAM_BUCKETS - 1u; }
-        atomicAdd(&seed_histogram[bucket], 1u);
+        let block = (chain_params.flags >> CHAIN_SEEK_CHANNEL_SHIFT) &
+            CHAIN_SEEK_CHANNEL_MASK;
+        atomicAdd(&seed_histogram[block * SUMMARY_HISTOGRAM_BUCKETS + bucket], 1u);
     }
     if (outc.flags & 1u) != 0u { atomicAdd(&summary[SUMMARY_BRANCH_BLUE], 1u); }
     if (outc.flags & 2u) != 0u { atomicAdd(&summary[SUMMARY_BRANCH_RED], 1u); }

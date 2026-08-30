@@ -1,0 +1,125 @@
+//go:build jabcode_bsi && jabcode_non_iso_encode
+
+package read
+
+import (
+	"image"
+	"testing"
+
+	"github.com/srlehn/vulki"
+
+	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/wire"
+)
+
+// TestResidentBatchWeighsBothFamiliesIndependently holds the two family slots
+// of one resident batch apart. The batch weighs both families in a single
+// command graph over one shared workspace, so the failure it has to exclude is
+// the two accumulations reaching each other: a BSI symbol must fill the second
+// slot without producing a current-family interpretation, and a current-family
+// symbol must fill the attempt slots without the second slot claiming a quad.
+//
+// The family mask is the other half of the same contract. Once the batch has
+// weighed both, the level's own locate must be handed neither, because a family
+// left to it would sweep and read back per direction, which is what publishing
+// the second family into this batch exists to replace.
+func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
+	cases := []struct {
+		name        string
+		format      wire.Encoding
+		wantSecond  bool
+		wantAttempt bool
+	}{
+		{
+			name:        "a BSI symbol reaches the second slot alone",
+			format:      wire.EncodeBSI,
+			wantSecond:  true,
+			wantAttempt: false,
+		},
+		{
+			name:        "a current-family symbol reaches the attempts alone",
+			format:      wire.EncodeISO23634,
+			wantSecond:  false,
+			wantAttempt: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			img, err := encode.Run(encode.Config{
+				Colors:         8,
+				ModuleSize:     12,
+				Format:         tc.format,
+				SymbolNumber:   1,
+				SymbolVersions: []image.Point{{X: 8, Y: 8}},
+			}, []byte("resident second family"))
+			if err != nil {
+				t.Fatalf("encode the batch symbol: %v", err)
+			}
+			device, err := vulki.Open()
+			if err != nil {
+				t.Skipf("Vulkan unavailable: %v", err)
+			}
+			session, err := detect.NewGPUDecodeSessionWithDevice(
+				device, core.BitmapFromImage(img), 1,
+			)
+			if err != nil {
+				_ = device.Close()
+				t.Fatalf("new GPU second-family session: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := session.Close(); err != nil {
+					t.Errorf("close GPU second-family session: %v", err)
+				}
+				if err := device.Close(); err != nil {
+					t.Errorf("close GPU second-family device: %v", err)
+				}
+			})
+			if err := session.WaitReplayKernels(); err != nil {
+				t.Fatalf("compile GPU second-family kernels: %v", err)
+			}
+			variants := []wire.Variant{wire.ISO23634}
+			d, batch, release, err := session.DecodeLevelCurrentBatch(
+				0, variants, detect.IntensiveDetect, nil,
+			)
+			if err != nil {
+				t.Fatalf("run the resident batch: %v", err)
+			}
+			defer release()
+
+			if got := batch.Second.Have; got != tc.wantSecond {
+				t.Errorf("second family have = %v, want %v (declined %#x, missing %d)",
+					got, tc.wantSecond, batch.Second.Declined, batch.Second.Missing)
+			}
+			if got := len(batch.Attempts) > 0; got != tc.wantAttempt {
+				t.Errorf("current family attempts = %d, want any = %v",
+					len(batch.Attempts), tc.wantAttempt)
+			}
+			if batch.Second.Have {
+				for typ, pattern := range batch.Second.Patterns {
+					if pattern.Typ != typ || pattern.FoundCount == 0 ||
+						pattern.ModuleSize <= 0 {
+						t.Fatalf("second family finder %d is unusable: %+v", typ, pattern)
+					}
+				}
+				if !d.AdoptSecondFamilyBatch(batch.Second) {
+					t.Error("the detector refused a quad the batch published")
+				}
+			}
+			// Whatever either family reached, a weighed batch leaves the
+			// level's own locate nothing to sweep.
+			if !batch.Weighed {
+				return
+			}
+			both := wire.ISO23634.Mask() | wire.BSI.Mask()
+			families, _, host := levelLocateAfterBatch(
+				finderFamiliesForCapabilities(both), both, true,
+			)
+			if host || families != 0 {
+				t.Errorf("weighed batch left families %#x host %v, want neither",
+					families, host)
+			}
+		})
+	}
+}

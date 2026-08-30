@@ -9,12 +9,12 @@ const BIN_BLOCKS_X: u32 = 3u;
 const BIN_BLOCKS_Y: u32 = 4u;
 const BIN_FLAGS: u32 = 5u;
 const BIN_SCAN_CAPACITY: u32 = 10u;
+const BIN_SCAN_CHANNELS: u32 = 12u;
 
 const BLOCK_DIVISOR: u32 = 24u;
 const BLOCK_MIN: u32 = 64u;
 const BLOCK_MAX: u32 = 512u;
 
-const SCAN_CHANNELS: u32 = 2u;
 const CHAIN_CLASSIFY_CURRENT: u32 = 3264u;
 const CHAIN_CLASSIFY_BSI: u32 = 1876u;
 const CHAIN_CROSS_COLOR_BITS: u32 = 0u;
@@ -40,7 +40,7 @@ fn main() {
 
     scan[0] = width;
     scan[1] = height;
-    scan[2] = SCAN_CHANNELS;
+    scan[2] = binarizer[BIN_SCAN_CHANNELS];
     scan[3] = capacity;
 
     chain[0] = width;

@@ -27,7 +27,7 @@ func TestGPUPitchScheduleLayoutMatchesHost(t *testing.T) {
 		"BLOCK_DIVISOR":          binThresholdDivisor,
 		"BLOCK_MIN":              binMinBlock,
 		"BLOCK_MAX":              binMaxBlock,
-		"SCAN_CHANNELS":          1 << currentFamilySeekChannel,
+		"BIN_SCAN_CHANNELS":      gpuBinarizerScanChannelsOffset / 4,
 		"BIN_SCAN_CAPACITY":      gpuBinarizerScanCapacityOffset / 4,
 		"CHAIN_CLASSIFY_CURRENT": binary.LittleEndian.Uint32(chainParams[16:]),
 		"CHAIN_CLASSIFY_BSI":     binary.LittleEndian.Uint32(chainParams[20:]),
@@ -127,7 +127,7 @@ func TestGPUPitchScheduleReductionMatchesHost(t *testing.T) {
 		return buffer
 	}
 	acf := newBuffer("autocorrelation", 2*(maxLag+1)*4)
-	histogram := newBuffer("seed histogram", moduleSeedsBuckets*4)
+	histogram := newBuffer("seed histogram", moduleSeedsBuckets*moduleSeedsChannels*4)
 	binarizer := newBuffer("binarizer parameters", gpuBinarizerParamsSize)
 	control := newBuffer("pitch control", gpuPitchScheduleControlWords*4)
 	schedule := newBuffer("retry schedule", gpuPitchScheduleWords*4)
@@ -176,8 +176,11 @@ func TestGPUPitchScheduleReductionMatchesHost(t *testing.T) {
 	for index, value := range acfValues {
 		binary.LittleEndian.PutUint32(acfBytes[index*4:], math.Float32bits(value))
 	}
-	histogramBytes := make([]byte, moduleSeedsBuckets*4)
-	binary.LittleEndian.PutUint32(histogramBytes[27*4:], 101)
+	histogramBytes := make([]byte, moduleSeedsBuckets*moduleSeedsChannels*4)
+	// The schedule reads only the current family's block, so the seeds go there
+	// and the other block stays empty to prove it is left alone.
+	current := currentFamilySeekChannel * moduleSeedsBuckets
+	binary.LittleEndian.PutUint32(histogramBytes[(current+27)*4:], 101)
 	params := make([]byte, gpuBinarizerParamsSize)
 	binary.LittleEndian.PutUint32(params[0:], width)
 	binary.LittleEndian.PutUint32(params[4:], height)
@@ -244,7 +247,9 @@ func TestGPUPitchScheduleReductionMatchesHost(t *testing.T) {
 	if err := recorder.Download(schedule, 0, out); err != nil {
 		t.Fatalf("download retry schedule: %v", err)
 	}
-	if err := recorder.Download(histogram, 0, clearedHistogram); err != nil {
+	if err := recorder.Download(
+		histogram, uint64(current*4), clearedHistogram,
+	); err != nil {
 		t.Fatalf("download cleared seed histogram: %v", err)
 	}
 	if err := recorder.SubmitAndWait(); err != nil {

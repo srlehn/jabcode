@@ -72,7 +72,7 @@ const (
 
 // Assembly record layout, matching finder_candidates.wgsl.
 const (
-	gpuFinderAssemblyParamWords  = 8
+	gpuFinderAssemblyParamWords  = 12
 	gpuFinderAssemblyRecordWords = 4
 	gpuFinderAssemblyCount       = 0
 	gpuFinderAssemblyDeferred    = 1
@@ -525,6 +525,11 @@ type gpuFinderFoldSource struct {
 	CountOffset int
 	RequiredAt  int
 	RequiredMax int
+	// NoSourceColorVerdict marks a source whose chain stamps no source-RGB
+	// verdict. Without it the assembly defers every FP1 and FP2 survivor such
+	// a source produced and declines a direction it judged completely. It
+	// lifts only the deferral; a stamped verdict that failed still rejects.
+	NoSourceColorVerdict bool
 }
 
 func validateGPUFinderFoldSources(sources []gpuFinderFoldSource) error {
@@ -588,6 +593,9 @@ func (resident *gpuResidentBinarizer) recordFinderOutcomes(
 			binary.LittleEndian.PutUint32(assembly[20:], uint32(source.CountOffset))
 			binary.LittleEndian.PutUint32(assembly[24:], uint32(source.RequiredAt))
 			binary.LittleEndian.PutUint32(assembly[28:], uint32(source.RequiredMax))
+		}
+		if source.NoSourceColorVerdict {
+			binary.LittleEndian.PutUint32(assembly[32:], 1)
 		}
 		if err := recordGPUUpdate(
 			recorder, "upload.finder_assembly_params", resident.assemblyParams, 0, assembly[:],
@@ -845,11 +853,11 @@ func (resident *gpuResidentBinarizer) MaterializeSeedHistogram() ([]uint32, bool
 	if resident.closed || resident.binarizer == nil || resident.binarizer.seedHistogram == nil {
 		return nil, false
 	}
-	raw := make([]byte, moduleSeedsBuckets*4)
+	raw := make([]byte, moduleSeedsBuckets*moduleSeedsChannels*4)
 	if !resident.downloadLocked("download.seed_histogram", resident.binarizer.seedHistogram, raw) {
 		return nil, false
 	}
-	buckets := make([]uint32, moduleSeedsBuckets)
+	buckets := make([]uint32, moduleSeedsBuckets*moduleSeedsChannels)
 	for bucket := range buckets {
 		buckets[bucket] = binary.LittleEndian.Uint32(raw[bucket*4:])
 	}
@@ -870,7 +878,9 @@ func (resident *gpuResidentBinarizer) clearSeedHistogramLocked() bool {
 		return false
 	}
 	defer recorder.Abort()
-	if err := recorder.Fill(resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*4, 0); err != nil {
+	if err := recorder.Fill(
+		resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*moduleSeedsChannels*4, 0,
+	); err != nil {
 		return false
 	}
 	return recorder.SubmitAndWait() == nil

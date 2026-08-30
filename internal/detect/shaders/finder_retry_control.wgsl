@@ -40,8 +40,8 @@ const BIN_FLAGS: u32 = 5u;
 const BIN_ROW_STRIDE: u32 = 9u;
 const BIN_SCAN_CAPACITY: u32 = 10u;
 const BIN_RETRY_ACTIVE: u32 = 11u;
+const BIN_SCAN_CHANNELS: u32 = 12u;
 
-const SCAN_CHANNELS: u32 = 2u;
 const CHAIN_CLASSIFY_CURRENT: u32 = 3264u;
 const CHAIN_CLASSIFY_BSI: u32 = 1876u;
 const CHAIN_CROSS_COLOR_BITS: u32 = 0u;
@@ -166,7 +166,7 @@ fn select_average() {
 
     scan[0] = width;
     scan[1] = height;
-    scan[2] = SCAN_CHANNELS;
+    scan[2] = binarizer[BIN_SCAN_CHANNELS];
     scan[3] = capacity;
 
     chain[0] = width;

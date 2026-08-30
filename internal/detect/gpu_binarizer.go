@@ -94,10 +94,11 @@ const (
 	gpuBinarizerWorkgroupWidth       = 8
 	gpuBinarizerWorkgroupHeight      = 8
 	gpuPackWorkgroupSize             = 64
-	gpuBinarizerParamsSize           = 48
+	gpuBinarizerParamsSize           = 52
 	gpuBinarizerFixedThresholdOffset = 6 * 4
 	gpuBinarizerScanCapacityOffset   = 10 * 4
 	gpuBinarizerRetryActiveOffset    = 11 * 4
+	gpuBinarizerScanChannelsOffset   = 12 * 4
 	gpuThresholdCellSize             = 32
 
 	// gpuFinderScanCapacity is the initial raw-hit record capacity of one
@@ -118,6 +119,11 @@ const (
 
 	// Bits 8 and up of the chain flags carry the consumer's row stride.
 	gpuChainFlagStrideShift = 8
+	// Bits 4 and 5 name the seek channel a directional chain scans, which is
+	// the block of the shared seed histogram its hits belong in. The row chain
+	// takes that channel per record instead, because one dispatch pair covers
+	// every channel the scan produced.
+	gpuChainFlagSeekChannelShift = 4
 )
 
 // gpuFinderScanBufferSize returns the record buffer bytes for a capacity.
@@ -240,6 +246,11 @@ type gpuBinarizer struct {
 	// directional chain add into, across every scan of one locate. Its only
 	// consumer reads it once, so it accumulates here rather than riding back in
 	// each summary.
+	//
+	// It holds one block per seek channel. The families share a workspace but
+	// not a distribution: the retry schedule is derived from it, so one family's
+	// seeds shifting the other's descreen and print pitch would let a locate
+	// this build only compiles in decide the other's passes.
 	seedHistogram    *vulki.Buffer
 	hostRowSummary   []byte
 	hostRowCompacted []byte
@@ -434,7 +445,7 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 		return fmt.Errorf("jabcode: allocate GPU finder chain summary: %w", err)
 	}
 	b.hostRowSummary = make([]byte, gpuRowSummaryBytes)
-	b.seedHistogram, err = b.device.NewBuffer(moduleSeedsBuckets * 4)
+	b.seedHistogram, err = b.device.NewBuffer(moduleSeedsBuckets * moduleSeedsChannels * 4)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU seed histogram: %w", err)
 	}
