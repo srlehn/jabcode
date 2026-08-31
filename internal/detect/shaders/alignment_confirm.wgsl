@@ -7,11 +7,14 @@
 const PARAM_NAPX: u32 = 2u;
 const PARAM_NAPY: u32 = 3u;
 const PARAM_MODE: u32 = 4u;
+const PARAM_CORE_R: u32 = 5u;
+const PARAM_CORE_G: u32 = 6u;
+const PARAM_CORE_B: u32 = 7u;
 const PARAM_QUAD: u32 = 11u;
 const PARAM_CORNER_MODULE: u32 = 46u;
 const PARAM_EXPLICIT: u32 = 50u;
 const PARAM_POSITION: u32 = 51u;
-const POSITION_WORDS: u32 = 8u;
+const POSITION_WORDS: u32 = 11u;
 
 const MODE_PREDICT: u32 = 0u;
 const TILES: u32 = 32u;
@@ -147,6 +150,9 @@ fn write_candidate(
     params[base + 5u] = bitcast<u32>(v.x / v_modules);
     params[base + 6u] = bitcast<u32>(v.y / v_modules);
     params[base + 7u] = bitcast<u32>(2.0 * module);
+    params[base + 8u] = params[PARAM_CORE_R];
+    params[base + 9u] = params[PARAM_CORE_G];
+    params[base + 10u] = params[PARAM_CORE_B];
     return finite(centre.x) && finite(centre.y);
 }
 

@@ -1,0 +1,467 @@
+//go:build jabcode_bsi && !js
+
+package detect
+
+import (
+	_ "embed"
+	"fmt"
+
+	"github.com/srlehn/vulki"
+)
+
+const (
+	gpuSecondaryIndirectWords = 15
+	gpuSecondaryControlStage  = 44
+	gpuSecondaryRetainedBytes = gpuSecondaryIndirectWords * 4
+)
+
+//go:embed shaders/secondary_bsi_prepare.wgsl
+var secondaryBSIPrepareWGSL string
+
+//go:embed shaders/secondary_bsi_cross.wgsl
+var secondaryBSICrossWGSL string
+
+//go:embed shaders/secondary_bsi_metadata.wgsl
+var secondaryBSIMetadataWGSL string
+
+//go:embed shaders/secondary_bsi_far.wgsl
+var secondaryBSIFarWGSL string
+
+//go:embed shaders/secondary_bsi_finish.wgsl
+var secondaryBSIFinishWGSL string
+
+//go:embed shaders/secondary_bsi_payload.wgsl
+var secondaryBSIPayloadWGSL string
+
+//go:embed shaders/secondary_bsi_finalize.wgsl
+var secondaryBSIFinalizeWGSL string
+
+func gpuSecondaryBSIShaderSource(body string) string {
+	return fmt.Sprintf(
+		"const RESULT_WORDS: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\n",
+		gpuPrimaryResultWords,
+		gpuPrimaryResultSecondaryBase,
+		gpuSecondaryResultSlots,
+		gpuSecondaryControlBase,
+	) + body
+}
+
+func (set *gpuDecodeKernels) secondaryBSIPrepare() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary queue",
+		gpuSecondaryBSIShaderSource(secondaryBSIPrepareWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+			{Binding: 1, Access: vulki.BufferReadWrite},
+			{Binding: 2, Access: vulki.BufferReadWrite},
+			{Binding: 3, Access: vulki.BufferReadOnly},
+			{Binding: 4, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (set *gpuDecodeKernels) secondaryBSICross() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary metadata sample",
+		gpuSecondaryBSIShaderSource(secondaryBSICrossWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+			{Binding: 1, Access: vulki.BufferReadWrite},
+			{Binding: 2, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
+			{Binding: 4, Access: vulki.BufferReadWrite},
+			{Binding: 5, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (set *gpuDecodeKernels) secondaryBSIMetadata() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary metadata",
+		gpuSecondaryBSIShaderSource(secondaryBSIMetadataWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadOnly},
+			{Binding: 1, Access: vulki.BufferReadOnly},
+			{Binding: 2, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
+			{Binding: 4, Access: vulki.BufferReadOnly},
+			{Binding: 5, Access: vulki.BufferReadWrite},
+			{Binding: 6, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (set *gpuDecodeKernels) secondaryBSIFar() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary far patterns",
+		gpuSecondaryBSIShaderSource(secondaryBSIFarWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+			{Binding: 1, Access: vulki.BufferReadWrite},
+			{Binding: 2, Access: vulki.BufferReadWrite},
+			{Binding: 3, Access: vulki.BufferReadOnly},
+			{Binding: 4, Access: vulki.BufferReadOnly},
+			{Binding: 5, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (set *gpuDecodeKernels) secondaryBSIFinish() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary full sample",
+		gpuSecondaryBSIShaderSource(secondaryBSIFinishWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+			{Binding: 1, Access: vulki.BufferReadWrite},
+			{Binding: 2, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
+			{Binding: 4, Access: vulki.BufferReadWrite},
+			{Binding: 5, Access: vulki.BufferReadOnly},
+			{Binding: 6, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (set *gpuDecodeKernels) secondaryBSIPayload() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary payload control",
+		gpuSecondaryBSIShaderSource(secondaryBSIPayloadWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+			{Binding: 1, Access: vulki.BufferReadWrite},
+			{Binding: 2, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
+			{Binding: 4, Access: vulki.BufferReadWrite},
+			{Binding: 5, Access: vulki.BufferReadWrite},
+			{Binding: 6, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (set *gpuDecodeKernels) secondaryBSIFinalize() (*vulki.Kernel, error) {
+	return set.kernel(
+		"BSI secondary commit",
+		gpuSecondaryBSIShaderSource(secondaryBSIFinalizeWGSL),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+			{Binding: 1, Access: vulki.BufferReadWrite},
+		},
+	)
+}
+
+func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
+	var err error
+	resident.secondaryIndirect, err = resident.device.NewBuffer(gpuSecondaryIndirectWords * 4)
+	if err != nil {
+		return fmt.Errorf("jabcode: allocate resident GPU BSI secondary dispatches: %w", err)
+	}
+	resident.secondaryBSIPrepareKernel, err = resident.kernels.secondaryBSIPrepare()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSIPrepareBindings, err = resident.secondaryBSIPrepareKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+		vulki.BindBuffer(2, resident.alignParams),
+		vulki.BindBuffer(3, resident.sampleParams),
+		vulki.BindBuffer(4, resident.secondaryIndirect),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary queue: %w", err)
+	}
+	resident.secondaryBSICrossKernel, err = resident.kernels.secondaryBSICross()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSICrossBindings, err = resident.secondaryBSICrossKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+		vulki.BindBuffer(2, resident.alignCells),
+		vulki.BindBuffer(3, resident.sampleParams),
+		vulki.BindBuffer(4, resident.sampleResult),
+		vulki.BindBuffer(5, resident.secondaryIndirect),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary cross sample: %w", err)
+	}
+	resident.secondaryBSIMetadataKernel, err = resident.kernels.secondaryBSIMetadata()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSIMetadataBindings, err = resident.secondaryBSIMetadataKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+		vulki.BindBuffer(2, resident.sampleResult),
+		vulki.BindBuffer(3, resident.ldpcBits),
+		vulki.BindBuffer(4, resident.ldpcNet),
+		vulki.BindBuffer(5, resident.metadataRecord),
+		vulki.BindBuffer(6, resident.sampleParams),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary metadata: %w", err)
+	}
+	resident.secondaryBSIFarKernel, err = resident.kernels.secondaryBSIFar()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSIFarBindings, err = resident.secondaryBSIFarKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+		vulki.BindBuffer(2, resident.alignParams),
+		vulki.BindBuffer(3, resident.sampleParams),
+		vulki.BindBuffer(4, resident.metadataRecord),
+		vulki.BindBuffer(5, resident.secondaryIndirect),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary far patterns: %w", err)
+	}
+	resident.secondaryBSIFinishKernel, err = resident.kernels.secondaryBSIFinish()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSIFinishBindings, err = resident.secondaryBSIFinishKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+		vulki.BindBuffer(2, resident.alignCells),
+		vulki.BindBuffer(3, resident.sampleParams),
+		vulki.BindBuffer(4, resident.sampleResult),
+		vulki.BindBuffer(5, resident.metadataRecord),
+		vulki.BindBuffer(6, resident.secondaryIndirect),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary full sample: %w", err)
+	}
+	resident.secondaryBSIPayloadKernel, err = resident.kernels.secondaryBSIPayload()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSIPayloadBindings, err = resident.secondaryBSIPayloadKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+		vulki.BindBuffer(2, resident.sampleResult),
+		vulki.BindBuffer(3, resident.metadataRecord),
+		vulki.BindBuffer(4, resident.payloadParams),
+		vulki.BindBuffer(5, resident.ldpcParams),
+		vulki.BindBuffer(6, resident.ldpcBits),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary payload control: %w", err)
+	}
+	resident.secondaryBSIFinalizeKernel, err = resident.kernels.secondaryBSIFinalize()
+	if err != nil {
+		return err
+	}
+	resident.secondaryBSIFinalizeBindings, err = resident.secondaryBSIFinalizeKernel.NewBindings(
+		vulki.BindBuffer(0, resident.primaryResult),
+		vulki.BindBuffer(1, resident.primaryResultControl),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU BSI secondary commit: %w", err)
+	}
+	return nil
+}
+
+func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
+	recorder *vulki.Recorder,
+	rootSlot int,
+) error {
+	if rootSlot < 0 || rootSlot >= gpuPrimaryResultBatchSlots {
+		return fmt.Errorf("jabcode: GPU BSI secondary root slot %d is out of range", rootSlot)
+	}
+	base := gpuSecondaryControlBase
+	if err := recorder.Fill(
+		resident.primaryResultControl, uint64((base+1)*4),
+		(gpuSecondaryControlWords-1)*4, 0,
+	); err != nil {
+		return fmt.Errorf("jabcode: clear resident GPU BSI secondary root: %w", err)
+	}
+	if err := recorder.Fill(
+		resident.primaryResultControl, uint64((base+1)*4), 4, uint32(rootSlot),
+	); err != nil {
+		return fmt.Errorf("jabcode: select resident GPU BSI secondary root: %w", err)
+	}
+	if err := recorder.Barrier(resident.primaryResultControl, resident.primaryResult); err != nil {
+		return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary root: %w", err)
+	}
+
+	alignPass := func(mode uint32, offset uint64, name string) error {
+		if err := recorder.Fill(resident.alignParams, uint64(gpuAlignParamMode*4), 4, mode); err != nil {
+			return fmt.Errorf("jabcode: select resident GPU BSI secondary %s: %w", name, err)
+		}
+		if err := recorder.Barrier(resident.alignParams); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary %s: %w", name, err)
+		}
+		if err := recorder.DispatchIndirect(
+			resident.alignKernel, resident.alignBindings, resident.secondaryIndirect, offset,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary %s: %w", name, err)
+		}
+		if err := recorder.Barrier(resident.alignCells, resident.alignTiles); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary %s result: %w", name, err)
+		}
+		return nil
+	}
+	metadataStage := func(stage uint32, name string) error {
+		if err := recorder.Fill(resident.ldpcBits, 0, 60*4, 0); err != nil {
+			return fmt.Errorf("jabcode: clear resident GPU BSI secondary %s bits: %w", name, err)
+		}
+		if err := recorder.Fill(
+			resident.primaryResultControl,
+			uint64((base+gpuSecondaryControlStage)*4), 4, stage,
+		); err != nil {
+			return fmt.Errorf("jabcode: select resident GPU BSI secondary %s: %w", name, err)
+		}
+		if err := recorder.Barrier(resident.ldpcBits, resident.primaryResultControl); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary %s inputs: %w", name, err)
+		}
+		if err := recordGPUOneWorkgroup(
+			recorder, resident.secondaryBSIMetadataKernel,
+			resident.secondaryBSIMetadataBindings, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary %s: %w", name, err)
+		}
+		if err := recorder.Barrier(
+			resident.metadataRecord, resident.ldpcBits, resident.sampleParams,
+		); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary %s: %w", name, err)
+		}
+		return nil
+	}
+
+	for range gpuSecondaryResultSlots {
+		if err := recorder.Dispatch(
+			resident.secondaryBSIPrepareKernel,
+			resident.secondaryBSIPrepareBindings,
+			vulki.Workgroups{X: 1, Y: 1, Z: 1},
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary queue: %w", err)
+		}
+		if err := recorder.Barrier(
+			resident.primaryResult, resident.primaryResultControl,
+			resident.alignParams, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary queue: %w", err)
+		}
+		if err := alignPass(gpuAlignModePredict, 0, "near search"); err != nil {
+			return err
+		}
+		if err := alignPass(gpuAlignModeReduce, 3*4, "near fold"); err != nil {
+			return err
+		}
+		if err := recorder.DispatchIndirect(
+			resident.secondaryBSICrossKernel, resident.secondaryBSICrossBindings,
+			resident.secondaryIndirect, 6*4,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary cross sample: %w", err)
+		}
+		if err := recorder.Barrier(
+			resident.primaryResult, resident.primaryResultControl,
+			resident.sampleParams, resident.sampleResult, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary cross sample: %w", err)
+		}
+		if err := recorder.DispatchIndirect(
+			resident.sampleKernel, resident.sampleBindings,
+			resident.secondaryIndirect, 9*4,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary metadata sampler: %w", err)
+		}
+		if err := recorder.Barrier(resident.sampleResult); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary metadata sample: %w", err)
+		}
+
+		if err := metadataStage(0, "metadata Part I"); err != nil {
+			return err
+		}
+		if err := resident.recordMetadataCorrection(
+			recorder, gpuMetadataCorrectionPartI, resident.secondaryIndirect,
+		); err != nil {
+			return err
+		}
+		if err := metadataStage(1, "metadata Part II"); err != nil {
+			return err
+		}
+		if err := resident.recordMetadataCorrection(
+			recorder, gpuMetadataCorrectionPartII, resident.secondaryIndirect,
+		); err != nil {
+			return err
+		}
+		if err := metadataStage(2, "metadata Part III"); err != nil {
+			return err
+		}
+		if err := resident.recordMetadataCorrection(
+			recorder, gpuMetadataCorrectionPartIII, resident.secondaryIndirect,
+		); err != nil {
+			return err
+		}
+		if err := metadataStage(3, "metadata fields"); err != nil {
+			return err
+		}
+
+		if err := recordGPUOneWorkgroup(
+			recorder, resident.secondaryBSIFarKernel,
+			resident.secondaryBSIFarBindings, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary far patterns: %w", err)
+		}
+		if err := recorder.Barrier(
+			resident.primaryResult, resident.primaryResultControl,
+			resident.alignParams, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary far patterns: %w", err)
+		}
+		if err := alignPass(gpuAlignModePredict, 0, "far search"); err != nil {
+			return err
+		}
+		if err := alignPass(gpuAlignModeReduce, 3*4, "far fold"); err != nil {
+			return err
+		}
+		if err := recorder.DispatchIndirect(
+			resident.secondaryBSIFinishKernel, resident.secondaryBSIFinishBindings,
+			resident.secondaryIndirect, 6*4,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary full sample: %w", err)
+		}
+		if err := recorder.Barrier(
+			resident.primaryResult, resident.primaryResultControl,
+			resident.sampleParams, resident.sampleResult, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary full sample: %w", err)
+		}
+		if err := recorder.DispatchIndirect(
+			resident.sampleKernel, resident.sampleBindings,
+			resident.secondaryIndirect, 9*4,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary sampler: %w", err)
+		}
+		if err := recorder.Barrier(resident.sampleResult); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary sample: %w", err)
+		}
+		if err := recordGPUOneWorkgroup(
+			recorder, resident.secondaryBSIPayloadKernel,
+			resident.secondaryBSIPayloadBindings, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary payload control: %w", err)
+		}
+		if err := recorder.Barrier(
+			resident.metadataRecord, resident.payloadParams, resident.ldpcParams,
+		); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary payload control: %w", err)
+		}
+		if err := resident.recordPayloadCorrection(
+			recorder, nil, resident.secondaryIndirect, false,
+		); err != nil {
+			return err
+		}
+		if err := recordGPUOneWorkgroup(
+			recorder, resident.secondaryBSIFinalizeKernel,
+			resident.secondaryBSIFinalizeBindings, resident.secondaryIndirect,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary commit: %w", err)
+		}
+		if err := recorder.Barrier(resident.primaryResult, resident.primaryResultControl); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary commit: %w", err)
+		}
+	}
+	return nil
+}

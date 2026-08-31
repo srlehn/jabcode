@@ -4,10 +4,12 @@ package core
 // decode: interpreted metadata and corrected message bits. Locate, sampling,
 // classification and correction workspaces remain device-owned.
 type PrimaryDeviceResult struct {
-	Metadata  PrimaryMetadata
-	Payload   []byte
-	PayloadOK bool
-	Evidence  PrimaryEvidence
+	Metadata            PrimaryMetadata
+	Payload             []byte
+	PayloadOK           bool
+	Evidence            PrimaryEvidence
+	Secondaries         []DecodedSymbol
+	SecondariesComplete bool
 }
 
 // PrimaryDevice decodes one primary symbol from a module grid that already

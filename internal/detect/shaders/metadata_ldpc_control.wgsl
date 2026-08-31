@@ -7,6 +7,7 @@ const PROFILE_BSI: u32 = 3u;
 const PROFILE_PRE_V2_C: u32 = 4u;
 const SAMPLE_METADATA_PROFILE: u32 = 27u;
 const SAMPLE_METADATA_PROFILE_MASK: u32 = 0xffu;
+const SAMPLE_METADATA_SECONDARY_FLAG: u32 = 0x20000u;
 const METADATA_CORRECTION_PART: u32 = 7u;
 const ROW_SET_WORDS: u32 = 512u;
 
@@ -36,23 +37,24 @@ const RECORD_PART3_GROSS: u32 = 1698u;
 
 fn historical_set(length: u32) -> u32 {
     switch length {
-        case 12u: { return 4u; }
-        case 14u: { return 5u; }
-        case 16u: { return 6u; }
-        case 18u: { return 7u; }
-        case 20u: { return 8u; }
-        case 24u: { return 9u; }
-        case 28u: { return 10u; }
-        case 32u: { return 11u; }
-        case 34u: { return 12u; }
-        case 36u: { return 13u; }
-        case 40u: { return 14u; }
-        case 42u: { return 15u; }
-        case 44u: { return 16u; }
-        case 48u: { return 17u; }
-        case 52u: { return 18u; }
-        case 60u: { return 19u; }
-        default: { return 20u; }
+        case 10u: { return 4u; }
+        case 12u: { return 5u; }
+        case 14u: { return 6u; }
+        case 16u: { return 7u; }
+        case 18u: { return 8u; }
+        case 20u: { return 9u; }
+        case 24u: { return 10u; }
+        case 28u: { return 11u; }
+        case 32u: { return 12u; }
+        case 34u: { return 13u; }
+        case 36u: { return 14u; }
+        case 40u: { return 15u; }
+        case 42u: { return 16u; }
+        case 44u: { return 17u; }
+        case 48u: { return 18u; }
+        case 52u: { return 19u; }
+        case 60u: { return 20u; }
+        default: { return 21u; }
     }
 }
 
@@ -62,10 +64,20 @@ fn main() {
         params[word] = 0u;
     }
     let part = metadata[METADATA_CORRECTION_PART];
-    let profile = sample[SAMPLE_METADATA_PROFILE] & SAMPLE_METADATA_PROFILE_MASK;
+    let control = sample[SAMPLE_METADATA_PROFILE];
+    let profile = control & SAMPLE_METADATA_PROFILE_MASK;
+    let secondary = (control & SAMPLE_METADATA_SECONDARY_FLAG) != 0u;
     var length = 0u;
-    var set = 20u;
-    if profile <= PROFILE_CURRENT_C && part <= 1u {
+    var set = 21u;
+    if profile == PROFILE_BSI && secondary && part <= 2u {
+        if part == 0u {
+            length = 6u;
+            set = 2u;
+        } else {
+            length = record[RECORD_PART3_GROSS];
+            set = select(historical_set(length), 2u, length == 6u);
+        }
+    } else if profile <= PROFILE_CURRENT_C && part <= 1u {
         let part_two = part == 1u;
         let current = profile == PROFILE_CURRENT_C;
         set = select(0u, 2u, current) + select(0u, 1u, part_two);
@@ -90,7 +102,7 @@ fn main() {
     params[PARAM_ROW_DEGREE] = select(length / 2u, 4u, length == 6u);
     params[PARAM_TAIL_BLOCK] = 1u;
     params[PARAM_ROW_BASE] = set * ROW_SET_WORDS;
-    if length == 0u || set >= 20u {
+    if length == 0u || set >= 21u {
         params[PARAM_ADMISSION] = 2u;
     }
 }

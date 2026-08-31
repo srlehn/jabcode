@@ -62,7 +62,7 @@ const PARAM_POSITION: u32 = 51u;
 
 // One explicit candidate: predicted centre, seed module size, the two module
 // axes as image vectors, and the run ceiling its caller measured.
-const POSITION_WORDS: u32 = 8u;
+const POSITION_WORDS: u32 = 11u;
 
 // Pass 0 predicts every cell from the quad; pass 1 revisits only what pass 0
 // left unfound.
@@ -264,11 +264,12 @@ fn evaluate(
     v: vec2<f32>,
     module_max: f32,
     limit: i32,
+    core: vec3<u32>,
 ) -> Candidate {
     var out = Candidate(false, 0.0, 0, 0.0, at);
-    let core_r = params[PARAM_CORE_R];
-    let core_g = params[PARAM_CORE_G];
-    let core_b = params[PARAM_CORE_B];
+    let core_r = core.x;
+    let core_g = core.y;
+    let core_b = core.z;
 
     // Red and blue must both carry the signature along both module axes. The
     // host interleaves the channels so each walk refines the centre the next
@@ -446,6 +447,9 @@ fn main(
     var v: vec2<f32>;
     var seed_module = 0.0;
     var module_max = param_f32(PARAM_MODULE_MAX);
+    var core = vec3<u32>(
+        params[PARAM_CORE_R], params[PARAM_CORE_G], params[PARAM_CORE_B],
+    );
     if explicit {
         let base = PARAM_POSITION + index * POSITION_WORDS;
         prediction = vec2<f32>(param_f32(base), param_f32(base + 1u));
@@ -453,6 +457,7 @@ fn main(
         u = step_vector(vec2<f32>(param_f32(base + 3u), param_f32(base + 4u)));
         v = step_vector(vec2<f32>(param_f32(base + 5u), param_f32(base + 6u)));
         module_max = param_f32(base + 7u);
+        core = vec3<u32>(params[base + 8u], params[base + 9u], params[base + 10u]);
     } else {
         let module_x = f32(params[PARAM_AP_POS_X + j]);
         let module_y = f32(params[PARAM_AP_POS_Y + i]);
@@ -506,7 +511,7 @@ fn main(
         let dx = i32(slot % side) - radius;
         let dy = i32(slot / side) - radius;
         let at = prediction + u * f32(dx) + v * f32(dy);
-        let candidate = evaluate(at, prediction, u, v, module_max, limit);
+        let candidate = evaluate(at, prediction, u, v, module_max, limit, core);
         if candidate.ok && (!mine.ok || candidate.distance < mine.distance) {
             mine = candidate;
         }

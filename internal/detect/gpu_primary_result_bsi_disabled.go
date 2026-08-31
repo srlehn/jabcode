@@ -9,6 +9,8 @@ import "github.com/srlehn/jabcode/internal/wire"
 const (
 	gpuPrimaryResultSecondSlots = 0
 	gpuPrimaryResultBSIWords    = 0
+	gpuSecondaryResultSlots     = 0
+	gpuSecondaryControlWords    = 0
 )
 
 var gpuFinderBSIResidentFamily = gpuFinderResidentFamily{channel: -1}

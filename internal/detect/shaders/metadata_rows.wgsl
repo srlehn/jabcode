@@ -98,7 +98,7 @@ fn main(@builtin(global_invocation_id) global: vec3<u32>) {
         );
         return;
     }
-    if lane < 304u {
+    if lane < 309u {
         let historical = lane - 44u;
         var set = 0u;
         while historical >= HIST_OFFSETS[set + 1u] {

@@ -25,17 +25,20 @@ const (
 	gpuPrimaryResultMagic   = 0x4a414252
 	gpuPrimaryResultVersion = 3
 
-	gpuPrimaryResultHeaderWords  = 64
-	gpuPrimaryResultPaletteWords = (gpuMetadataMaxPaletteEntries*3 + 3) / 4
-	gpuPrimaryResultPayload      = gpuPrimaryResultHeaderWords + gpuPrimaryResultPaletteWords
-	gpuPrimaryResultWords        = gpuPrimaryResultPayload + (gpuPayloadMaxBits+31)/32
-	gpuPrimaryResultDirectSlots  = 18
-	gpuPrimaryResultFamilySlots  = 2 * gpuPrimaryResultDirectSlots
-	gpuPrimaryResultBatchSlots   = gpuPrimaryResultFamilySlots + gpuPrimaryResultSecondSlots
-	gpuPrimaryResultBatchStatus  = gpuPrimaryResultBatchSlots * gpuPrimaryResultWords
-	gpuPrimaryResultBSIStatus    = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
-	gpuPrimaryResultBatchWords   = gpuPrimaryResultBSIStatus + gpuPrimaryResultBSIWords
-	gpuPrimaryResultBatchBytes   = gpuPrimaryResultBatchWords * 4
+	gpuPrimaryResultHeaderWords    = 65
+	gpuPrimaryResultPaletteWords   = (gpuMetadataMaxPaletteEntries*3 + 3) / 4
+	gpuPrimaryResultPayload        = gpuPrimaryResultHeaderWords + gpuPrimaryResultPaletteWords
+	gpuPrimaryResultWords          = gpuPrimaryResultPayload + (gpuPayloadMaxBits+31)/32
+	gpuPrimaryResultDirectSlots    = 18
+	gpuPrimaryResultFamilySlots    = 2 * gpuPrimaryResultDirectSlots
+	gpuPrimaryResultBatchSlots     = gpuPrimaryResultFamilySlots + gpuPrimaryResultSecondSlots
+	gpuPrimaryResultBatchStatus    = gpuPrimaryResultBatchSlots * gpuPrimaryResultWords
+	gpuPrimaryResultBSIStatus      = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
+	gpuPrimaryResultBatchCoreWords = gpuPrimaryResultBSIStatus + gpuPrimaryResultBSIWords
+	gpuPrimaryResultSecondaryBase  = gpuPrimaryResultBatchCoreWords
+	gpuPrimaryResultBatchWords     = gpuPrimaryResultSecondaryBase +
+		gpuSecondaryResultSlots*gpuPrimaryResultWords
+	gpuPrimaryResultBatchBytes = gpuPrimaryResultBatchWords * 4
 
 	gpuPrimaryResultMetaStatus            = 2
 	gpuPrimaryResultPayloadStatus         = 3
@@ -76,9 +79,26 @@ const (
 	gpuPrimaryResultPrint                 = 38
 	gpuPrimaryResultDockedPosition        = 39
 	gpuPrimaryResultPatterns              = 40
+	gpuPrimaryResultSecondaryState        = 64
+)
+
+const (
+	gpuSecondaryStateUnavailable = iota
+	gpuSecondaryStateComplete
+	gpuSecondaryStateFailed
 )
 
 const gpuPrimaryBatchStateWords = gpuFinderDecisionPatterns
+
+func gpuPrimaryResultShaderSource() string {
+	return fmt.Sprintf(
+		"const RESULT_BATCH_SLOTS: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_SECONDARY_BASE: u32 = %du;\n",
+		gpuPrimaryResultBatchSlots,
+		gpuPrimaryResultSecondaryBase,
+		gpuSecondaryResultSlots,
+		gpuSecondaryControlBase,
+	) + primaryResultWGSL
+}
 
 // weighedEveryPass reports whether the batch actually covered the prepared-pass
 // retry graph: either every pass was admitted, or an earlier one produced a
@@ -107,9 +127,11 @@ type gpuPrimaryBatchState struct {
 }
 
 const (
-	gpuPrimaryResultControlWords  = 29
-	gpuPrimaryResultRetainedBytes = (gpuPrimaryResultBatchWords +
-		gpuPrimaryResultControlWords) * 4
+	gpuPrimaryResultGeometryControlWords = 29
+	gpuPrimaryResultControlWords         = gpuPrimaryResultGeometryControlWords +
+		gpuSecondaryControlWords
+	gpuPrimaryResultRetainedBytes = (gpuPrimaryResultBatchWords+
+		gpuPrimaryResultControlWords)*4 + gpuSecondaryRetainedBytes
 
 	gpuPrimaryResultControlGeometry = 0
 	gpuPrimaryResultControlCorner   = 1
@@ -117,6 +139,7 @@ const (
 	gpuPrimaryResultControlValid    = 3
 	gpuPrimaryResultControlPatterns = 4
 	gpuPrimaryResultControlPrint    = 28
+	gpuSecondaryControlBase         = gpuPrimaryResultGeometryControlWords
 )
 
 const (

@@ -252,7 +252,7 @@ func (resident *gpuResidentBinarizer) recordFinderGeometrySample(
 		return fmt.Errorf("jabcode: clear resident GPU finder geometry control: %w", err)
 	}
 	if err := recorder.Fill(
-		resident.primaryResultControl, 0, gpuPrimaryResultControlWords*4, 0,
+		resident.primaryResultControl, 0, gpuPrimaryResultGeometryControlWords*4, 0,
 	); err != nil {
 		return fmt.Errorf("jabcode: clear resident GPU primary result control: %w", err)
 	}

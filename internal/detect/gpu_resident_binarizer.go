@@ -96,6 +96,7 @@ type gpuResidentBinarizer struct {
 	payloadPermutationCache *vulki.Buffer
 	primaryResult           *vulki.Buffer
 	primaryResultControl    *vulki.Buffer
+	secondaryIndirect       *vulki.Buffer
 
 	metadataParams  *vulki.Buffer
 	metadataStatic  *vulki.Buffer
@@ -193,84 +194,98 @@ type gpuResidentBinarizer struct {
 	// report.
 	poolsStale bool
 
-	histogramKernel           *vulki.Kernel
-	boundsKernel              *vulki.Kernel
-	balanceKernel             *vulki.Kernel
-	blocksKernel              *vulki.Kernel
-	sampleKernel              *vulki.Kernel
-	moduleCountKernel         *vulki.Kernel
-	moduleCountResidentKernel *vulki.Kernel
-	finderGeometryKernel      *vulki.Kernel
-	offsetKernel              *vulki.Kernel
-	offsetSelectKernel        *vulki.Kernel
-	alignKernel               *vulki.Kernel
-	alignPrepareKernel        *vulki.Kernel
-	alignConfirmKernel        *vulki.Kernel
-	alignRectsKernel          *vulki.Kernel
-	alignSampleKernel         *vulki.Kernel
-	ldpcKernel                *vulki.Kernel
-	ldpcSoftKernel            *vulki.Kernel
-	ldpcSoftGraphKernel       *vulki.Kernel
-	ldpcSoftPrepareKernel     *vulki.Kernel
-	ldpcMatrixKernel          *vulki.Kernel
-	ldpcTailMatrixKernel      *vulki.Kernel
-	payloadMapKernel          *vulki.Kernel
-	payloadPermuteKernel      *vulki.Kernel
-	payloadBitsKernel         *vulki.Kernel
-	payloadReliabilityKernel  *vulki.Kernel
-	admissionFixedKernel      *vulki.Kernel
-	metadataPart1Kernel       *vulki.Kernel
-	metadataParamsKernel      *vulki.Kernel
-	metadataParamsBindings    *vulki.BindingSet
-	metadataPaletteKernel     *vulki.Kernel
-	metadataPart2Kernel       *vulki.Kernel
-	metadataFinishKernel      *vulki.Kernel
-	metadataHistoricalKernel  *vulki.Kernel
-	metadataPayloadKernel     *vulki.Kernel
-	primaryResultKernel       *vulki.Kernel
-	foldKernel                *vulki.Kernel
-	sortKernel                *vulki.Kernel
-	selectKernel              *vulki.Kernel
-	assemblyKernel            *vulki.Kernel
-	poolKernel                *vulki.Kernel
-	cornerKernel              *vulki.Kernel
-	finderDecisionKernel      *vulki.Kernel
-	binarizerPrimaryKernel    *vulki.Kernel
+	histogramKernel            *vulki.Kernel
+	boundsKernel               *vulki.Kernel
+	balanceKernel              *vulki.Kernel
+	blocksKernel               *vulki.Kernel
+	sampleKernel               *vulki.Kernel
+	moduleCountKernel          *vulki.Kernel
+	moduleCountResidentKernel  *vulki.Kernel
+	finderGeometryKernel       *vulki.Kernel
+	offsetKernel               *vulki.Kernel
+	offsetSelectKernel         *vulki.Kernel
+	alignKernel                *vulki.Kernel
+	alignPrepareKernel         *vulki.Kernel
+	alignConfirmKernel         *vulki.Kernel
+	alignRectsKernel           *vulki.Kernel
+	alignSampleKernel          *vulki.Kernel
+	ldpcKernel                 *vulki.Kernel
+	ldpcSoftKernel             *vulki.Kernel
+	ldpcSoftGraphKernel        *vulki.Kernel
+	ldpcSoftPrepareKernel      *vulki.Kernel
+	ldpcMatrixKernel           *vulki.Kernel
+	ldpcTailMatrixKernel       *vulki.Kernel
+	payloadMapKernel           *vulki.Kernel
+	payloadPermuteKernel       *vulki.Kernel
+	payloadBitsKernel          *vulki.Kernel
+	payloadReliabilityKernel   *vulki.Kernel
+	admissionFixedKernel       *vulki.Kernel
+	metadataPart1Kernel        *vulki.Kernel
+	metadataParamsKernel       *vulki.Kernel
+	metadataParamsBindings     *vulki.BindingSet
+	metadataPaletteKernel      *vulki.Kernel
+	metadataPart2Kernel        *vulki.Kernel
+	metadataFinishKernel       *vulki.Kernel
+	metadataHistoricalKernel   *vulki.Kernel
+	metadataPayloadKernel      *vulki.Kernel
+	primaryResultKernel        *vulki.Kernel
+	secondaryBSIPrepareKernel  *vulki.Kernel
+	secondaryBSICrossKernel    *vulki.Kernel
+	secondaryBSIMetadataKernel *vulki.Kernel
+	secondaryBSIFarKernel      *vulki.Kernel
+	secondaryBSIFinishKernel   *vulki.Kernel
+	secondaryBSIPayloadKernel  *vulki.Kernel
+	secondaryBSIFinalizeKernel *vulki.Kernel
+	foldKernel                 *vulki.Kernel
+	sortKernel                 *vulki.Kernel
+	selectKernel               *vulki.Kernel
+	assemblyKernel             *vulki.Kernel
+	poolKernel                 *vulki.Kernel
+	cornerKernel               *vulki.Kernel
+	finderDecisionKernel       *vulki.Kernel
+	binarizerPrimaryKernel     *vulki.Kernel
 
-	metadataPart1Bindings       *vulki.BindingSet
-	metadataPaletteBindings     *vulki.BindingSet
-	metadataPart2Bindings       *vulki.BindingSet
-	metadataFinishBindings      *vulki.BindingSet
-	metadataHistoricalBindings  *vulki.BindingSet
-	metadataLDPCBindings        *vulki.BindingSet
-	metadataPayloadBindings     *vulki.BindingSet
-	primaryResultBindings       *vulki.BindingSet
-	sampleBindings              *vulki.BindingSet
-	moduleCountBindings         *vulki.BindingSet
-	moduleCountResidentBindings *vulki.BindingSet
-	finderGeometryBindings      *vulki.BindingSet
-	binarizerPrimaryBindings    *vulki.BindingSet
-	offsetBindings              *vulki.BindingSet
-	offsetSelectBindings        *vulki.BindingSet
-	alignBindings               *vulki.BindingSet
-	alignPrepareBindings        *vulki.BindingSet
-	alignConfirmBindings        *vulki.BindingSet
-	alignRectsBindings          *vulki.BindingSet
-	alignSampleBindings         *vulki.BindingSet
-	ldpcBindings                *vulki.BindingSet
-	ldpcSoftBindings            *vulki.BindingSet
-	ldpcSoftGraphBindings       *vulki.BindingSet
-	ldpcSoftPrepareBindings     *vulki.BindingSet
-	ldpcMatrixBindings          *vulki.BindingSet
-	ldpcTailMatrixBindings      *vulki.BindingSet
-	payloadMapBindings          *vulki.BindingSet
-	payloadPermuteBindings      *vulki.BindingSet
-	payloadBitsBindings         *vulki.BindingSet
-	payloadReliabilityBindings  *vulki.BindingSet
-	admissionFixedBindings      *vulki.BindingSet
-	boundsBindings              *vulki.BindingSet
-	inputBindings               map[*vulki.Buffer]gpuResidentInputBindings
-	preparedBindings            map[*vulki.Buffer]gpuResidentPreparedBindings
+	metadataPart1Bindings        *vulki.BindingSet
+	metadataPaletteBindings      *vulki.BindingSet
+	metadataPart2Bindings        *vulki.BindingSet
+	metadataFinishBindings       *vulki.BindingSet
+	metadataHistoricalBindings   *vulki.BindingSet
+	metadataLDPCBindings         *vulki.BindingSet
+	metadataPayloadBindings      *vulki.BindingSet
+	primaryResultBindings        *vulki.BindingSet
+	secondaryBSIPrepareBindings  *vulki.BindingSet
+	secondaryBSICrossBindings    *vulki.BindingSet
+	secondaryBSIMetadataBindings *vulki.BindingSet
+	secondaryBSIFarBindings      *vulki.BindingSet
+	secondaryBSIFinishBindings   *vulki.BindingSet
+	secondaryBSIPayloadBindings  *vulki.BindingSet
+	secondaryBSIFinalizeBindings *vulki.BindingSet
+	sampleBindings               *vulki.BindingSet
+	moduleCountBindings          *vulki.BindingSet
+	moduleCountResidentBindings  *vulki.BindingSet
+	finderGeometryBindings       *vulki.BindingSet
+	binarizerPrimaryBindings     *vulki.BindingSet
+	offsetBindings               *vulki.BindingSet
+	offsetSelectBindings         *vulki.BindingSet
+	alignBindings                *vulki.BindingSet
+	alignPrepareBindings         *vulki.BindingSet
+	alignConfirmBindings         *vulki.BindingSet
+	alignRectsBindings           *vulki.BindingSet
+	alignSampleBindings          *vulki.BindingSet
+	ldpcBindings                 *vulki.BindingSet
+	ldpcSoftBindings             *vulki.BindingSet
+	ldpcSoftGraphBindings        *vulki.BindingSet
+	ldpcSoftPrepareBindings      *vulki.BindingSet
+	ldpcMatrixBindings           *vulki.BindingSet
+	ldpcTailMatrixBindings       *vulki.BindingSet
+	payloadMapBindings           *vulki.BindingSet
+	payloadPermuteBindings       *vulki.BindingSet
+	payloadBitsBindings          *vulki.BindingSet
+	payloadReliabilityBindings   *vulki.BindingSet
+	admissionFixedBindings       *vulki.BindingSet
+	boundsBindings               *vulki.BindingSet
+	inputBindings                map[*vulki.Buffer]gpuResidentInputBindings
+	preparedBindings             map[*vulki.Buffer]gpuResidentPreparedBindings
 }
 
 func newGPUResidentBinarizerWithDevice(
@@ -395,6 +410,9 @@ func (resident *gpuResidentBinarizer) initialize() error {
 		return err
 	}
 	if err := resident.initializeResidentAlignmentRetry(); err != nil {
+		return err
+	}
+	if err := resident.initializeSecondaryBSI(); err != nil {
 		return err
 	}
 	return resident.initializeFinderFold()
@@ -1259,6 +1277,13 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.metadataLDPCBindings,
 		resident.metadataPayloadBindings,
 		resident.primaryResultBindings,
+		resident.secondaryBSIPrepareBindings,
+		resident.secondaryBSICrossBindings,
+		resident.secondaryBSIMetadataBindings,
+		resident.secondaryBSIFarBindings,
+		resident.secondaryBSIFinishBindings,
+		resident.secondaryBSIPayloadBindings,
+		resident.secondaryBSIFinalizeBindings,
 		resident.binarizerPrimaryBindings,
 		resident.moduleCountResidentBindings,
 		resident.finderGeometryBindings,
@@ -1299,6 +1324,13 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.metadataLDPCBindings = nil
 	resident.metadataPayloadBindings = nil
 	resident.primaryResultBindings = nil
+	resident.secondaryBSIPrepareBindings = nil
+	resident.secondaryBSICrossBindings = nil
+	resident.secondaryBSIMetadataBindings = nil
+	resident.secondaryBSIFarBindings = nil
+	resident.secondaryBSIFinishBindings = nil
+	resident.secondaryBSIPayloadBindings = nil
+	resident.secondaryBSIFinalizeBindings = nil
 	resident.binarizerPrimaryBindings = nil
 	resident.moduleCountResidentBindings = nil
 	resident.finderGeometryBindings = nil
@@ -1321,6 +1353,13 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.metadataHistoricalKernel = nil
 	resident.metadataPayloadKernel = nil
 	resident.primaryResultKernel = nil
+	resident.secondaryBSIPrepareKernel = nil
+	resident.secondaryBSICrossKernel = nil
+	resident.secondaryBSIMetadataKernel = nil
+	resident.secondaryBSIFarKernel = nil
+	resident.secondaryBSIFinishKernel = nil
+	resident.secondaryBSIPayloadKernel = nil
+	resident.secondaryBSIFinalizeKernel = nil
 	resident.alignKernel = nil
 	resident.alignPrepareKernel = nil
 	resident.alignConfirmKernel = nil
@@ -1362,6 +1401,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.payloadParams, resident.payloadMap, resident.payloadPermutation,
 		resident.payloadPermutationCache,
 		resident.primaryResult, resident.primaryResultControl,
+		resident.secondaryIndirect,
 		resident.metadataParams, resident.metadataStatic,
 		resident.metadataRecord, resident.metadataRows,
 		resident.offsetScores, resident.offsetParams,
@@ -1419,6 +1459,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.payloadPermutationCache = nil
 	resident.primaryResult = nil
 	resident.primaryResultControl = nil
+	resident.secondaryIndirect = nil
 	resident.metadataParams = nil
 	resident.metadataStatic = nil
 	resident.metadataRecord = nil

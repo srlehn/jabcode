@@ -4,7 +4,6 @@ package detect
 
 import (
 	"bytes"
-	"fmt"
 	"os/exec"
 	"testing"
 
@@ -67,9 +66,7 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "metadata_payload", source: metadataPayloadWGSL},
 		{name: "payload_map", source: payloadMapWGSL},
 		{name: "payload_permute", source: payloadPermuteWGSL},
-		{name: "primary_result", source: fmt.Sprintf(
-			"const RESULT_BATCH_SLOTS: u32 = %du;\n", gpuPrimaryResultBatchSlots,
-		) + primaryResultWGSL},
+		{name: "primary_result", source: gpuPrimaryResultShaderSource()},
 		{name: "payload_bits", source: payloadBitsWGSL},
 		{name: "payload_reliability", source: payloadReliabilityWGSL},
 		{name: "admission_fixed", source: admissionFixedWGSL},
@@ -92,6 +89,39 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 			source: finderChainBindingsWGSL + finderChainPreludeWGSL +
 				finderChainRowWGSL + finderChainBSIWGSL,
 		})
+	}
+	if secondaryBSIPrepareWGSL != "" {
+		shaders = append(
+			shaders,
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_prepare", source: gpuSecondaryBSIShaderSource(secondaryBSIPrepareWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_cross", source: gpuSecondaryBSIShaderSource(secondaryBSICrossWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_metadata", source: gpuSecondaryBSIShaderSource(secondaryBSIMetadataWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_far", source: gpuSecondaryBSIShaderSource(secondaryBSIFarWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_finish", source: gpuSecondaryBSIShaderSource(secondaryBSIFinishWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_payload", source: gpuSecondaryBSIShaderSource(secondaryBSIPayloadWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "secondary_bsi_finalize", source: gpuSecondaryBSIShaderSource(secondaryBSIFinalizeWGSL)},
+		)
 	}
 	for _, shaderSource := range shaders {
 		t.Run(shaderSource.name, func(t *testing.T) {

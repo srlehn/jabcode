@@ -7,10 +7,10 @@ const WORKGROUP: u32 = 256u;
 const RESULT_MAGIC: u32 = 0x4A414252u;
 const RESULT_VERSION: u32 = 3u;
 
-const RESULT_HEADER_WORDS: u32 = 64u;
+const RESULT_HEADER_WORDS: u32 = 65u;
 const RESULT_PALETTE_WORDS: u32 = 384u;
 const RESULT_PAYLOAD: u32 = RESULT_HEADER_WORDS + RESULT_PALETTE_WORDS;
-const RESULT_WORDS: u32 = 5705u;
+const RESULT_WORDS: u32 = 5706u;
 const MAX_PALETTE_BYTES: u32 = 1536u;
 const MAX_PAYLOAD_BITS: u32 = 168200u;
 
@@ -53,6 +53,7 @@ const RESULT_DEGREES: u32 = 37u;
 const RESULT_PRINT: u32 = 38u;
 const RESULT_DOCKED_POSITION: u32 = 39u;
 const RESULT_PATTERNS: u32 = 40u;
+const RESULT_SECONDARY_STATE: u32 = 64u;
 
 const SAMPLE_DEST_WIDTH: u32 = 25u;
 const SAMPLE_DEST_HEIGHT: u32 = 26u;
@@ -60,6 +61,7 @@ const SAMPLE_METADATA_CONTROL: u32 = 27u;
 const METADATA_PROFILE_MASK: u32 = 0xffu;
 const METADATA_SLOT_SHIFT: u32 = 8u;
 const METADATA_BATCH_FLAG: u32 = 0x10000u;
+const METADATA_SECONDARY_FLAG: u32 = 0x20000u;
 
 const CONTROL_GEOMETRY: u32 = 0u;
 const CONTROL_CORNER: u32 = 1u;
@@ -68,6 +70,11 @@ const CONTROL_VALID: u32 = 3u;
 const CONTROL_PATTERNS: u32 = 4u;
 const PATTERN_WORDS: u32 = 24u;
 const CONTROL_PRINT: u32 = 28u;
+const SECONDARY_ROOT_SLOT: u32 = 1u;
+const SECONDARY_INDEX: u32 = 2u;
+const SECONDARY_HOST: u32 = 6u;
+const SECONDARY_HOST_POSITION: u32 = 7u;
+const SECONDARY_PATTERNS: u32 = 16u;
 
 const PAYLOAD_OK: u32 = 0u;
 const PAYLOAD_FAILED: u32 = 1u;
@@ -133,11 +140,14 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let lane = local.x;
     let metadata_control = sample[SAMPLE_METADATA_CONTROL];
 	let profile = metadata_control & METADATA_PROFILE_MASK;
-	let slot = min(
-		(metadata_control >> METADATA_SLOT_SHIFT) & 0xffu,
-		RESULT_BATCH_SLOTS - 1u,
-	);
-	let base = slot * RESULT_WORDS;
+	let requested_slot = (metadata_control >> METADATA_SLOT_SHIFT) & 0xffu;
+	let secondary = (metadata_control & METADATA_SECONDARY_FLAG) != 0u;
+	if (secondary && requested_slot >= RESULT_SECONDARY_SLOTS) ||
+		(!secondary && requested_slot >= RESULT_BATCH_SLOTS) {
+		return;
+	}
+	let slot = requested_slot;
+	let base = select(slot * RESULT_WORDS, RESULT_SECONDARY_BASE + slot * RESULT_WORDS, secondary);
 	let batch = (metadata_control & METADATA_BATCH_FLAG) != 0u;
     let colors = metadata[RECORD_COLORS];
     let palette_len = palette_bytes(colors, profile);
@@ -210,19 +220,36 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	result[base + RESULT_PAYLOAD_SOFT_USED] = atomicLoad(&net[EVIDENCE_SOFT_USED]);
 	result[base + RESULT_PAYLOAD_SOFT_RESIDUAL] = atomicLoad(&net[EVIDENCE_SOFT_RESIDUAL]);
 	result[base + RESULT_PAYLOAD_SOFT_ITERATIONS] = atomicLoad(&net[EVIDENCE_SOFT_ITERATIONS]);
-	let batch_valid = batch && control[CONTROL_VALID] != 0u;
+	let batch_valid = batch && (secondary || control[CONTROL_VALID] != 0u);
 	result[base + RESULT_SIDE_X] = select(0u, sample[SAMPLE_DEST_WIDTH], batch_valid);
 	result[base + RESULT_SIDE_Y] = select(0u, sample[SAMPLE_DEST_HEIGHT], batch_valid);
 	result[base + RESULT_PROFILE] = metadata_control & METADATA_PROFILE_MASK;
-	result[base + RESULT_SLOT] = slot;
-	result[base + RESULT_GEOMETRY] = select(0u, control[CONTROL_GEOMETRY], batch_valid);
-	result[base + RESULT_CORNER] = select(0u, control[CONTROL_CORNER], batch_valid);
-	result[base + RESULT_DEGREES] = select(0u, control[CONTROL_DEGREES], batch_valid);
-	result[base + RESULT_PRINT] = select(0u, control[CONTROL_PRINT], batch_valid);
+	result[base + RESULT_SLOT] = select(slot, control[CONTROL_SECONDARY_BASE + SECONDARY_ROOT_SLOT], secondary);
+	result[base + RESULT_GEOMETRY] = select(
+		select(0u, control[CONTROL_GEOMETRY], batch_valid),
+		control[CONTROL_SECONDARY_BASE + SECONDARY_INDEX], secondary,
+	);
+	result[base + RESULT_CORNER] = select(
+		select(0u, control[CONTROL_CORNER], batch_valid),
+		control[CONTROL_SECONDARY_BASE + SECONDARY_HOST], secondary,
+	);
+	result[base + RESULT_DEGREES] = select(
+		select(0u, control[CONTROL_DEGREES], batch_valid),
+		control[CONTROL_SECONDARY_BASE + SECONDARY_HOST_POSITION], secondary,
+	);
+	result[base + RESULT_PRINT] = select(
+		select(0u, control[CONTROL_PRINT], batch_valid), 0u, secondary,
+	);
+	result[base + RESULT_SECONDARY_STATE] = 0u;
 	result[base + RESULT_DOCKED_POSITION] = metadata[RECORD_DOCKED_POSITION];
 	if batch_valid {
 		for (var word = 0u; word < PATTERN_WORDS; word += 1u) {
-			result[base + RESULT_PATTERNS + word] = control[CONTROL_PATTERNS + word];
+			let source = select(
+				CONTROL_PATTERNS + word,
+				CONTROL_SECONDARY_BASE + SECONDARY_PATTERNS + word,
+				secondary,
+			);
+			result[base + RESULT_PATTERNS + word] = control[source];
 		}
 	}
 

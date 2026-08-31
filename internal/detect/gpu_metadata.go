@@ -96,7 +96,7 @@ const (
 // while retaining every length used by the compiled wire families.
 const (
 	gpuMetadataLDPCRowWords = 512
-	gpuMetadataLDPCRowSets  = 20
+	gpuMetadataLDPCRowSets  = 21
 )
 
 // Parameter word indices, matching the metadata shaders.

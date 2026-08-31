@@ -706,7 +706,15 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	); err != nil {
 		return nil, fmt.Errorf("jabcode: clear resident GPU primary result batch: %w", err)
 	}
-	if err := recorder.Barrier(resident.primaryResult); err != nil {
+	if gpuSecondaryControlWords != 0 {
+		if err := recorder.Fill(
+			resident.primaryResultControl, uint64(gpuSecondaryControlBase*4),
+			gpuSecondaryControlWords*4, 0,
+		); err != nil {
+			return nil, fmt.Errorf("jabcode: clear resident GPU secondary control: %w", err)
+		}
+	}
+	if err := recorder.Barrier(resident.primaryResult, resident.primaryResultControl); err != nil {
 		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary result batch: %w", err)
 	}
 	resident.finderPoolShares += shares
@@ -925,6 +933,11 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 					false,
 				); err != nil {
 					return nil, err
+				}
+				if variant == wire.BSI {
+					if err := resident.recordSecondaryBSIRoot(recorder, slot); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}

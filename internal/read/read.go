@@ -1022,6 +1022,20 @@ func decodeGPUPrimaryMessageAttempt(
 		return gpuPrimaryMessageCandidate{}, false
 	}
 	normalizeCurrentVariant(&symbol, nil, capabilities, 0)
+	if attempt.Result.SecondariesComplete {
+		message, ok := decodeResidentSymbols(symbol, attempt.Result.Secondaries)
+		if !ok {
+			return gpuPrimaryMessageCandidate{}, false
+		}
+		return gpuPrimaryMessageCandidate{
+			message:  cloneMessage(message),
+			attempt:  attempt,
+			evidence: attempt.Result.Evidence,
+		}, true
+	}
+	if attempt.Variant == wire.BSI {
+		return gpuPrimaryMessageCandidate{}, false
+	}
 	symbols := make([]core.DecodedSymbol, maxSymbolNumber)
 	symbols[0] = symbol
 	// Locating a secondary walks the masks, so the deferred channels have to
@@ -1038,6 +1052,54 @@ func decodeGPUPrimaryMessageAttempt(
 		attempt:  attempt,
 		evidence: attempt.Result.Evidence,
 	}, true
+}
+
+// decodeResidentSymbols accepts only the breadth-first order the device queue
+// can prove from each host's dock mask. It performs the temporary final message
+// interpretation, but never asks for pixels, masks or a sampled module grid.
+func decodeResidentSymbols(
+	primary core.DecodedSymbol,
+	secondaries []core.DecodedSymbol,
+) (*Message, bool) {
+	if len(secondaries) >= maxSymbolNumber {
+		return nil, false
+	}
+	symbols := make([]core.DecodedSymbol, 1, 1+len(secondaries))
+	symbols[0] = primary
+	next := 1
+	for host := 0; host < len(symbols); host++ {
+		docked := symbols[host].Meta.DockedPosition
+		for position, mask := range [...]int{0x08, 0x04, 0x02, 0x01} {
+			if docked&mask == 0 {
+				continue
+			}
+			if next > len(secondaries) {
+				return nil, false
+			}
+			secondary := secondaries[next-1]
+			if secondary.Index != next || secondary.HostIndex != host ||
+				secondary.HostPosition != position ||
+				secondary.WireVariant != primary.WireVariant ||
+				!spec.ValidSideSize(secondary.SideSize.X) ||
+				!spec.ValidSideSize(secondary.SideSize.Y) || len(secondary.Data) == 0 {
+				return nil, false
+			}
+			symbols = append(symbols, secondary)
+			next++
+		}
+	}
+	if next != len(secondaries)+1 {
+		return nil, false
+	}
+	bits := append([]byte(nil), primary.Data...)
+	for _, secondary := range secondaries {
+		bits = append(bits, secondary.Data...)
+	}
+	message, ok := decode.DecodeMessageVariant(bits, primary.WireVariant)
+	if !ok {
+		return nil, false
+	}
+	return &message, true
 }
 
 // selectGPUPrimaryMessage accepts parse order only when every complete message

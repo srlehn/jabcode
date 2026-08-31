@@ -22,6 +22,7 @@ const NOT_DATA: u32 = 0xffffffffu;
 const PARAM_SIDE_X: u32 = 0u;
 const PARAM_SIDE_Y: u32 = 1u;
 const PARAM_META_MODULES: u32 = 2u;
+const PARAM_COLOR_NUMBER: u32 = 3u;
 const PARAM_BITS_PER_MODULE: u32 = 4u;
 const PARAM_AP_NUM_X: u32 = 6u;
 const PARAM_AP_NUM_Y: u32 = 7u;
@@ -164,6 +165,33 @@ fn reserve_metadata() {
     let width = i32(params[PARAM_SIDE_X]);
     let height = i32(params[PARAM_SIDE_Y]);
     let modules = params[PARAM_META_MODULES];
+    if params[PARAM_SYMBOL_TYPE] != 0u {
+        let host = params[PARAM_AP_NUM_X];
+        var x = 0;
+        var y = 1;
+        for (var taken = 0u; taken < modules; taken += 1u) {
+            var xx = x;
+            var yy = y;
+            switch host {
+                case 3u: { xx = width - 1 - x; yy = height - 1 - y; }
+                case 0u: { xx = width - 1 - y; yy = x; }
+                case 1u: { xx = y; yy = height - 1 - x; }
+                default: {}
+            }
+            reserve(xx, yy);
+            let count = taken + 1u;
+            if count == 38u {
+                x = 2;
+                y = 5;
+            } else if (count & 1u) != 0u {
+                x += 1;
+            } else {
+                x -= 1;
+                y += 1;
+            }
+        }
+        return;
+    }
     var x = 6;
     var y = 1;
     for (var taken = 0u; taken < modules; taken += 1u) {
@@ -190,6 +218,44 @@ fn reserve_metadata() {
             x = y;
             y = swap;
         }
+    }
+}
+
+fn secondary_palette_position(color: u32, available: u32) -> vec2<i32> {
+    var index = color;
+    if available > 8u && color >= available / 2u {
+        index -= available / 2u;
+    }
+    let column = index / 8u;
+    let offset = index % 8u;
+    let base = vec2<i32>(4 + i32(column), select(5 + i32(offset), 12 - i32(offset), (column & 1u) != 0u));
+    let width = i32(params[PARAM_SIDE_X]);
+    let height = i32(params[PARAM_SIDE_Y]);
+    let host = params[PARAM_AP_NUM_X];
+    var out = base;
+    if host == 2u || host == 3u {
+        if available > 8u && color >= available / 2u {
+            if width > height { out = vec2<i32>(base.y, height - 1 - base.x); }
+            else { out = vec2<i32>(width - 1 - base.y, base.x); }
+        }
+    } else if available <= 8u || color < available / 2u {
+        if width > height { out = vec2<i32>(base.y, height - 1 - base.x); }
+        else { out = vec2<i32>(width - 1 - base.y, base.x); }
+    }
+    return out;
+}
+
+fn reserve_secondary_palette() {
+    if params[PARAM_SYMBOL_TYPE] == 0u {
+        return;
+    }
+    let available = min(params[PARAM_COLOR_NUMBER], 64u);
+    let width = i32(params[PARAM_SIDE_X]);
+    let height = i32(params[PARAM_SIDE_Y]);
+    for (var color = 0u; color < available; color += 1u) {
+        let position = secondary_palette_position(color, available);
+        reserve(position.x, position.y);
+        reserve(width - 1 - position.x, height - 1 - position.y);
     }
 }
 
@@ -276,6 +342,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 
     if lane == 0u {
         reserve_metadata();
+        reserve_secondary_palette();
     }
     workgroupBarrier();
 

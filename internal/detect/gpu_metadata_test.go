@@ -164,7 +164,7 @@ func TestGPUMetadataResidentRowMasks(t *testing.T) {
 }
 
 func TestGPUHistoricalMetadataResidentRowMasks(t *testing.T) {
-	lengths := [...]int{12, 14, 16, 18, 20, 24, 28, 32, 34, 36, 40, 42, 44, 48, 52, 60}
+	lengths := [...]int{10, 12, 14, 16, 18, 20, 24, 28, 32, 34, 36, 40, 42, 44, 48, 52, 60}
 	block := regexp.MustCompile(
 		`(?s)const HIST_ROWS = array<vec2<u32>, [0-9]+>\((.*?)\);`,
 	).FindStringSubmatch(metadataRowsHistoricalWGSL)

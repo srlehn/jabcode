@@ -3,9 +3,14 @@
 // host and expanded into the shared row buffer by metadata_rows.wgsl. Keeping
 // them in shader constants avoids a static-table upload before the image.
 
-const HIST_LENGTHS = array<u32, 16>(12u, 14u, 16u, 18u, 20u, 24u, 28u, 32u, 34u, 36u, 40u, 42u, 44u, 48u, 52u, 60u);
-const HIST_OFFSETS = array<u32, 17>(0u, 6u, 13u, 21u, 30u, 40u, 52u, 66u, 82u, 99u, 117u, 137u, 158u, 180u, 204u, 230u, 260u);
-const HIST_ROWS = array<vec2<u32>, 260>(
+const HIST_LENGTHS = array<u32, 17>(10u, 12u, 14u, 16u, 18u, 20u, 24u, 28u, 32u, 34u, 36u, 40u, 42u, 44u, 48u, 52u, 60u);
+const HIST_OFFSETS = array<u32, 18>(0u, 5u, 11u, 18u, 26u, 35u, 45u, 57u, 71u, 87u, 104u, 122u, 142u, 163u, 185u, 209u, 235u, 265u);
+const HIST_ROWS = array<vec2<u32>, 265>(
+    vec2<u32>(0x0000022du, 0x00000000u),
+    vec2<u32>(0x000000bau, 0x00000000u),
+    vec2<u32>(0x0000013cu, 0x00000000u),
+    vec2<u32>(0x000002e4u, 0x00000000u),
+    vec2<u32>(0x0000016cu, 0x00000000u),
     vec2<u32>(0x0000068du, 0x00000000u),
     vec2<u32>(0x000004e6u, 0x00000000u),
     vec2<u32>(0x000004bcu, 0x00000000u),

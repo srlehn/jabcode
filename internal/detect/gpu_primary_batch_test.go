@@ -207,14 +207,17 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 		t.Fatalf("direct slots = %d, want two interpretations of every geometry",
 			gpuPrimaryResultDirectSlots)
 	}
-	if gpuPrimaryResultBatchSlots != 2*gpuPrimaryResultDirectSlots {
-		t.Fatalf("batch slots = %d, want paired direct and alignment results",
+	if gpuPrimaryResultBatchSlots != gpuPrimaryResultFamilySlots+gpuPrimaryResultSecondSlots {
+		t.Fatalf("batch slots = %d, want current and enabled historical results",
 			gpuPrimaryResultBatchSlots)
 	}
 	if gpuPrimaryResultBatchStatus != gpuPrimaryResultBatchSlots*gpuPrimaryResultWords ||
 		gpuPrimaryBatchStateWords != gpuFinderDecisionPatterns ||
 		gpuPrimaryResultBSIStatus != gpuPrimaryResultBatchStatus+gpuPrimaryBatchStateWords ||
-		gpuPrimaryResultBatchWords != gpuPrimaryResultBSIStatus+gpuPrimaryResultBSIWords {
+		gpuPrimaryResultBatchCoreWords != gpuPrimaryResultBSIStatus+gpuPrimaryResultBSIWords ||
+		gpuPrimaryResultSecondaryBase != gpuPrimaryResultBatchCoreWords ||
+		gpuPrimaryResultBatchWords != gpuPrimaryResultSecondaryBase+
+			gpuSecondaryResultSlots*gpuPrimaryResultWords {
 		t.Fatalf("primary batch status is outside the fixed result download")
 	}
 	// A build with no second family must not pay for one in every batch.
@@ -223,17 +226,23 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 	}
 	if gpuPrimaryResultControlPatterns+4*gpuFinderFoldPatternWords !=
 		gpuPrimaryResultControlPrint ||
-		gpuPrimaryResultControlPrint+1 != gpuPrimaryResultControlWords {
+		gpuPrimaryResultControlPrint+1 != gpuPrimaryResultGeometryControlWords ||
+		gpuPrimaryResultControlWords != gpuPrimaryResultGeometryControlWords+
+			gpuSecondaryControlWords {
 		t.Fatalf("primary result control holds an incomplete finder quad")
 	}
+	source := gpuPrimaryResultShaderSource()
 	wants := map[string]uint32{
-		"RESULT_HEADER_WORDS": gpuPrimaryResultHeaderWords,
-		"RESULT_WORDS":        gpuPrimaryResultWords,
-		"RESULT_BATCH_SLOTS":  gpuPrimaryResultBatchSlots,
-		"RESULT_PRINT":        gpuPrimaryResultPrint,
+		"RESULT_HEADER_WORDS":    gpuPrimaryResultHeaderWords,
+		"RESULT_WORDS":           gpuPrimaryResultWords,
+		"RESULT_BATCH_SLOTS":     gpuPrimaryResultBatchSlots,
+		"RESULT_SECONDARY_BASE":  gpuPrimaryResultSecondaryBase,
+		"RESULT_SECONDARY_SLOTS": gpuSecondaryResultSlots,
+		"CONTROL_SECONDARY_BASE": gpuSecondaryControlBase,
+		"RESULT_PRINT":           gpuPrimaryResultPrint,
 	}
 	for name, want := range wants {
-		if got := wgslUintConstant(t, primaryResultWGSL, name); got != want {
+		if got := wgslUintConstant(t, source, name); got != want {
 			t.Errorf("%s = %d, want %d", name, got, want)
 		}
 	}

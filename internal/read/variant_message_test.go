@@ -2,6 +2,7 @@ package read
 
 import (
 	"bytes"
+	"image"
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/core"
@@ -70,5 +71,49 @@ func TestDecodeSymbolsUsesISO15434TransmissionProtocol(t *testing.T) {
 	want := []byte{']', 'j', '1', '[', ')', '>', 30, '0', '2', 'E', 'D', 'I'}
 	if !ok || !bytes.Equal(messageTransmission(got), want) {
 		t.Fatalf("ISO decode = (%q, %v), want (%q, true)", messageTransmission(got), ok, want)
+	}
+}
+
+func TestDecodeResidentSymbolsRequiresCompleteBreadthFirstTree(t *testing.T) {
+	var bits []byte
+	bits = appendMessageBits(bits, 28, 5)
+	bits = appendMessageBits(bits, 1, 5)
+	bits = appendMessageBits(bits, 2, 5)
+	primary := core.DecodedSymbol{
+		WireVariant: wire.ISO23634,
+		SideSize:    image.Pt(21, 21),
+		Meta:        core.Metadata{DockedPosition: 0x08},
+		Data:        append([]byte(nil), bits[:5]...),
+	}
+	secondaries := []core.DecodedSymbol{
+		{
+			WireVariant:  wire.ISO23634,
+			Index:        1,
+			HostIndex:    0,
+			HostPosition: 0,
+			SideSize:     image.Pt(21, 21),
+			Meta:         core.Metadata{DockedPosition: 0x01},
+			Data:         append([]byte(nil), bits[5:10]...),
+		},
+		{
+			WireVariant:  wire.ISO23634,
+			Index:        2,
+			HostIndex:    1,
+			HostPosition: 3,
+			SideSize:     image.Pt(21, 21),
+			Data:         append([]byte(nil), bits[10:]...),
+		},
+	}
+	got, ok := decodeResidentSymbols(primary, secondaries)
+	if !ok || !bytes.Equal(messageTransmission(got), []byte("]j1ab")) {
+		t.Fatalf("resident recursive decode = (%q, %v), want (%q, true)",
+			messageTransmission(got), ok, "]j1ab")
+	}
+
+	broken := append([]core.DecodedSymbol(nil), secondaries...)
+	broken[1].HostIndex = 0
+	if got, ok := decodeResidentSymbols(primary, broken); ok || got != nil {
+		t.Fatalf("malformed resident tree = (%q, %v), want (nil, false)",
+			messageTransmission(got), ok)
 	}
 }

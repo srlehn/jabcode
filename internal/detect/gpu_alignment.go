@@ -61,7 +61,7 @@ const (
 // One explicit candidate's record, matching POSITION_WORDS in
 // alignment_search.wgsl.
 const (
-	gpuAlignPositionWords = 8
+	gpuAlignPositionWords = 11
 
 	// gpuAlignMaxPositions bounds one explicit search. The version walk visits
 	// five candidates, so this leaves room without making the parameter block
@@ -668,6 +668,11 @@ func gpuAlignmentPositionParams(
 		putF(base+5, candidate.V.X)
 		putF(base+6, candidate.V.Y)
 		putF(base+7, candidate.ModuleMax)
+		for channel := range 3 {
+			put(base+8+channel, binary.LittleEndian.Uint32(
+				params[(gpuAlignParamCoreR+channel)*4:],
+			))
+		}
 	}
 	return params
 }

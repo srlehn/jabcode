@@ -1145,9 +1145,7 @@ func (set *gpuDecodeKernels) metadataPayload() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) primaryResult() (*vulki.Kernel, error) {
-	source := fmt.Sprintf("const RESULT_BATCH_SLOTS: u32 = %du;\n", gpuPrimaryResultBatchSlots) +
-		primaryResultWGSL
-	return set.kernel("primary result", source, gpuKernelLayoutPrimaryResult)
+	return set.kernel("primary result", gpuPrimaryResultShaderSource(), gpuKernelLayoutPrimaryResult)
 }
 
 func (set *gpuDecodeKernels) finderFold() (*vulki.Kernel, error) {

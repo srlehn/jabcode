@@ -5,7 +5,7 @@
 
 const RESULT_MAGIC: u32 = 0x4A414252u;
 const RESULT_VERSION: u32 = 3u;
-const RESULT_WORDS: u32 = 5705u;
+const RESULT_WORDS: u32 = 5706u;
 const RESULT_SLOTS: u32 = 36u;
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_VERSION_X: u32 = 7u;
@@ -58,7 +58,7 @@ const PARAM_TRANSFORM: u32 = 37u;
 const PARAM_CORNER_MODULE: u32 = 46u;
 const PARAM_EXPLICIT: u32 = 50u;
 const PARAM_POSITION: u32 = 51u;
-const POSITION_WORDS: u32 = 8u;
+const POSITION_WORDS: u32 = 11u;
 
 const MODE_PREDICT: u32 = 0u;
 const TILES: u32 = 32u;
@@ -273,6 +273,9 @@ fn write_candidate(
     params[base + 5u] = bitcast<u32>(v.x / v_modules);
     params[base + 6u] = bitcast<u32>(v.y / v_modules);
     params[base + 7u] = bitcast<u32>(2.0 * module);
+    params[base + 8u] = params[PARAM_CORE_R];
+    params[base + 9u] = params[PARAM_CORE_G];
+    params[base + 10u] = params[PARAM_CORE_B];
     return finite(centre.x) && finite(centre.y);
 }
 

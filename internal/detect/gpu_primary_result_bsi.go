@@ -4,9 +4,11 @@ package detect
 
 import (
 	"fmt"
+	"image"
 	"math"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -19,6 +21,8 @@ const (
 	// so this family reserves only the 18 direct candidates it can populate.
 	gpuPrimaryResultSecondSlots = gpuPrimaryResultDirectSlots
 	gpuPrimaryResultBSIWords    = gpuFinderDecisionWords
+	gpuSecondaryResultSlots     = 60
+	gpuSecondaryControlWords    = 112
 )
 
 // gpuFinderBSIResidentFamily is the BSI-era signature's resident traversal: it
@@ -78,6 +82,29 @@ func gpuPrimaryBatchSecondFamily(
 		if err != nil {
 			return PrimaryBatchSecondFamily{}, err
 		}
+		for index := range attempts {
+			rootSlot := gpuPrimaryResultFamilySlots + attempts[index].Slot
+			root, ok := gpuPrimaryResultSlotBytes(out, rootSlot)
+			if !ok {
+				return PrimaryBatchSecondFamily{}, fmt.Errorf(
+					"jabcode: GPU historical primary result slot %d is truncated", rootSlot)
+			}
+			state, _ := gpuPrimaryResultWord(root, gpuPrimaryResultSecondaryState)
+			switch state {
+			case gpuSecondaryStateUnavailable:
+			case gpuSecondaryStateComplete:
+				secondaries, err := gpuSecondaryResults(out, rootSlot, attempts[index].Variant)
+				if err != nil {
+					return PrimaryBatchSecondFamily{}, err
+				}
+				attempts[index].Result.Secondaries = secondaries
+				attempts[index].Result.SecondariesComplete = true
+			case gpuSecondaryStateFailed:
+			default:
+				return PrimaryBatchSecondFamily{}, fmt.Errorf(
+					"jabcode: GPU historical secondary state %d is invalid", state)
+			}
+		}
 		family.Attempts = attempts
 	}
 	if !family.Have {
@@ -110,4 +137,122 @@ func gpuPrimaryBatchSecondFamily(
 		}
 	}
 	return family, nil
+}
+
+func gpuSecondaryResultBytes(out []byte, slot int) ([]byte, bool) {
+	start := (gpuPrimaryResultSecondaryBase + slot*gpuPrimaryResultWords) * 4
+	end := start + gpuPrimaryResultWords*4
+	if slot < 0 || slot >= gpuSecondaryResultSlots || start < 0 || end > len(out) {
+		return nil, false
+	}
+	return out[start:end], true
+}
+
+// gpuSecondaryResults reconstructs the breadth-first symbol records packed by
+// one historical root. Every field is already interpreted or corrected on the
+// device; this boundary validates ordering and expands compact palette bytes.
+func gpuSecondaryResults(
+	out []byte,
+	rootSlot int,
+	variant wire.Variant,
+) ([]core.DecodedSymbol, error) {
+	if variant != wire.BSI {
+		return nil, fmt.Errorf("jabcode: GPU historical secondary profile is not implemented")
+	}
+	results := make([]core.DecodedSymbol, gpuSecondaryResultSlots)
+	seen := make([]bool, gpuSecondaryResultSlots)
+	count := 0
+	for poolSlot := 0; poolSlot < gpuSecondaryResultSlots; poolSlot++ {
+		one, ok := gpuSecondaryResultBytes(out, poolSlot)
+		if !ok {
+			return nil, fmt.Errorf("jabcode: GPU secondary result pool is truncated")
+		}
+		sideX, _ := gpuPrimaryResultWord(one, gpuPrimaryResultSideX)
+		sideY, _ := gpuPrimaryResultWord(one, gpuPrimaryResultSideY)
+		if sideX == 0 && sideY == 0 {
+			continue
+		}
+		word := func(index int) uint32 {
+			value, _ := gpuPrimaryResultWord(one, index)
+			return value
+		}
+		if int(word(gpuPrimaryResultSlot)) != rootSlot {
+			continue
+		}
+		index := int(word(gpuPrimaryResultGeometry))
+		host := int(word(gpuPrimaryResultCorner))
+		hostPosition := int(word(gpuPrimaryResultDegrees))
+		if !gpuPrimaryResultHeaderOK(one) || index < 1 || index > gpuSecondaryResultSlots ||
+			seen[index-1] || host < 0 || host >= index || hostPosition < 0 || hostPosition > 3 ||
+			word(gpuPrimaryResultProfile) != gpuMetadataProfile(variant) ||
+			!spec.ValidSideSize(int(sideX)) || !spec.ValidSideSize(int(sideY)) {
+			return nil, fmt.Errorf("jabcode: GPU secondary result slot %d is invalid", poolSlot)
+		}
+		walk, err := gpuPrimaryMetadataResult(one)
+		if err != nil || walk.Unsupported || walk.Rejected {
+			if err == nil {
+				err = fmt.Errorf("jabcode: GPU secondary metadata was not admitted")
+			}
+			return nil, fmt.Errorf("jabcode: parse GPU secondary result slot %d: %w", poolSlot, err)
+		}
+		bits := word(gpuPrimaryResultNetBits)
+		if bits == 0 || bits > gpuPayloadMaxBits {
+			return nil, fmt.Errorf("jabcode: GPU secondary result slot %d payload is invalid", poolSlot)
+		}
+		payload, payloadOK, err := gpuPrimaryPayloadResult(one, int(bits))
+		if err != nil || !payloadOK {
+			if err == nil {
+				err = fmt.Errorf("jabcode: GPU secondary payload correction failed")
+			}
+			return nil, fmt.Errorf("jabcode: parse GPU secondary result slot %d payload: %w", poolSlot, err)
+		}
+		evidence, err := gpuPrimaryEvidenceResult(one, walk)
+		if err != nil || !evidence.Admitted() {
+			if err == nil {
+				err = fmt.Errorf("jabcode: GPU secondary evidence was not admitted")
+			}
+			return nil, fmt.Errorf("jabcode: parse GPU secondary result slot %d evidence: %w", poolSlot, err)
+		}
+		symbol := core.DecodedSymbol{
+			WireVariant:     variant,
+			Index:           index,
+			HostIndex:       host,
+			HostPosition:    hostPosition,
+			SideSize:        image.Pt(int(sideX), int(sideY)),
+			MetadataModules: walk.ModuleCount,
+			Meta: core.Metadata{
+				NC:             walk.NC,
+				MaskType:       walk.MaskType,
+				DockedPosition: walk.DockedPosition,
+				SideVersion:    walk.SideVersion,
+				ECL:            walk.ECL,
+			},
+			Palette: walk.Palette,
+			Data:    payload,
+		}
+		for pattern := range symbol.PatternPositions {
+			base := gpuPrimaryResultPatterns + pattern*gpuFinderFoldPatternWords
+			if word(base) != uint32(pattern) || word(base+5) == 0 {
+				return nil, fmt.Errorf(
+					"jabcode: GPU secondary result slot %d pattern %d is invalid",
+					poolSlot,
+					pattern,
+				)
+			}
+			symbol.PatternPositions[pattern] = core.Pt(
+				float64(math.Float32frombits(word(base+2))),
+				float64(math.Float32frombits(word(base+3))),
+			)
+			symbol.ModuleSize += float64(math.Float32frombits(word(base+4))) / 4
+		}
+		results[index-1] = symbol
+		seen[index-1] = true
+		count = max(count, index)
+	}
+	for index := range count {
+		if !seen[index] {
+			return nil, fmt.Errorf("jabcode: GPU secondary result order is incomplete")
+		}
+	}
+	return results[:count], nil
 }
