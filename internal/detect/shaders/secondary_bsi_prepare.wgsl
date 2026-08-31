@@ -18,10 +18,30 @@ const RESULT_HEADER_WORDS: u32 = 65u;
 const PATTERN_WORDS: u32 = 6u;
 
 const PROFILE_BSI: u32 = 3u;
+const PROFILE_PRE_V2_C: u32 = 4u;
 const PAYLOAD_OK: u32 = 0u;
 const STATUS_OK: u32 = 0u;
+const STATUS_DEFAULT: u32 = 1u;
+
+const RECORD_STATUS: u32 = 0u;
+const RECORD_MODULES: u32 = 1u;
+const RECORD_NC: u32 = 4u;
+const RECORD_COLORS: u32 = 5u;
+const RECORD_VERSION_X: u32 = 6u;
+const RECORD_VERSION_Y: u32 = 7u;
+const RECORD_ECL_X: u32 = 8u;
+const RECORD_ECL_Y: u32 = 9u;
+const RECORD_MASK: u32 = 10u;
+const RECORD_SYNDROME_1: u32 = 12u;
+const RECORD_SYNDROME_2: u32 = 13u;
+const RECORD_PART1_INITIAL: u32 = 14u;
+const RECORD_PART1_CORRECTIONS: u32 = 15u;
+const RECORD_PART2_INITIAL: u32 = 1692u;
+const RECORD_PART2_CORRECTIONS: u32 = 1693u;
+const RECORD_DOCKED_POSITION: u32 = 1697u;
 
 const CONTROL_POOL_COUNT: u32 = 0u;
+const CONTROL_POOL_START: u32 = 109u;
 const CONTROL_ROOT_SLOT: u32 = 1u;
 const CONTROL_INDEX: u32 = 2u;
 const CONTROL_HOST_CURSOR: u32 = 3u;
@@ -52,6 +72,10 @@ const POSITION_WORDS: u32 = 11u;
 
 const SAMPLE_WIDTH: u32 = 0u;
 const SAMPLE_HEIGHT: u32 = 1u;
+const SAMPLE_METADATA_CONTROL: u32 = 27u;
+
+const METADATA_BATCH_FLAG: u32 = 0x10000u;
+const METADATA_SECONDARY_FLAG: u32 = 0x20000u;
 
 const INDIRECT_NEAR_PREDICT: u32 = 0u;
 const INDIRECT_NEAR_REDUCE: u32 = 3u;
@@ -64,8 +88,9 @@ const STATE_FAILED: u32 = 2u;
 @group(0) @binding(0) var<storage, read_write> result: array<u32>;
 @group(0) @binding(1) var<storage, read_write> control: array<u32>;
 @group(0) @binding(2) var<storage, read_write> align: array<u32>;
-@group(0) @binding(3) var<storage, read> sample: array<u32>;
+@group(0) @binding(3) var<storage, read_write> sample: array<u32>;
 @group(0) @binding(4) var<storage, read_write> indirect: array<u32>;
+@group(0) @binding(5) var<storage, read_write> record: array<u32>;
 
 fn control_at(field: u32) -> u32 {
     return CONTROL_BASE + field;
@@ -92,6 +117,7 @@ fn host_base(index: u32) -> u32 {
 
 fn fail(root: u32) {
     result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+    control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
 }
 
@@ -153,13 +179,51 @@ fn write_candidate(
     align[at + 5u] = bitcast<u32>(v.x);
     align[at + 6u] = bitcast<u32>(v.y);
     align[at + 7u] = bitcast<u32>(2.0 * module);
-    let copy = physical_copy(result[base + RESULT_SIDE_X], result[base + RESULT_SIDE_Y], pattern);
-    let colors = result[base + RESULT_COLORS];
-    for (var channel = 0u; channel < 3u; channel += 1u) {
-        align[at + 8u + channel] = select(
-            0u, 1u, palette_byte(base, copy, pattern, colors, channel) > 100u,
-        );
+    if result[base + RESULT_PROFILE] == PROFILE_PRE_V2_C {
+        for (var channel = 0u; channel < 3u; channel += 1u) {
+            align[at + 8u + channel] = 0u;
+        }
+    } else {
+        let copy = physical_copy(result[base + RESULT_SIDE_X], result[base + RESULT_SIDE_Y], pattern);
+        let colors = result[base + RESULT_COLORS];
+        for (var channel = 0u; channel < 3u; channel += 1u) {
+            align[at + 8u + channel] = select(
+                0u, 1u, palette_byte(base, copy, pattern, colors, channel) > 100u,
+            );
+        }
     }
+}
+
+fn prepare_pre_v2_record(base: u32, position: u32) -> bool {
+    let descriptor = base + RESULT_DESCRIPTOR + position * 5u;
+    if result[descriptor] == 0u {
+        return false;
+    }
+    let version_x = result[descriptor + 1u];
+    let version_y = result[descriptor + 2u];
+    let ecl_x = result[descriptor + 3u];
+    let ecl_y = result[descriptor + 4u];
+    if version_x < 1u || version_x > 32u || version_y < 1u || version_y > 32u ||
+        ecl_x < 3u || ecl_x >= ecl_y || ecl_y > 11u {
+        return false;
+    }
+    record[RECORD_STATUS] = STATUS_OK;
+    record[RECORD_MODULES] = 0u;
+    record[RECORD_NC] = result[base + RESULT_NC];
+    record[RECORD_COLORS] = result[base + RESULT_COLORS];
+    record[RECORD_VERSION_X] = version_x;
+    record[RECORD_VERSION_Y] = version_y;
+    record[RECORD_ECL_X] = ecl_x;
+    record[RECORD_ECL_Y] = ecl_y;
+    record[RECORD_MASK] = result[base + 11u];
+    record[RECORD_SYNDROME_1] = 0u;
+    record[RECORD_SYNDROME_2] = 0u;
+    record[RECORD_PART1_INITIAL] = 0u;
+    record[RECORD_PART1_CORRECTIONS] = 0u;
+    record[RECORD_PART2_INITIAL] = 0u;
+    record[RECORD_PART2_CORRECTIONS] = 0u;
+    record[RECORD_DOCKED_POSITION] = 0u;
+    return true;
 }
 
 @compute @workgroup_size(1)
@@ -176,9 +240,15 @@ fn main() {
     if state == STATE_COMPLETE || state == STATE_FAILED {
         return;
     }
+    if control[control_at(CONTROL_INDEX)] == 0u {
+        control[control_at(CONTROL_POOL_START)] = control[control_at(CONTROL_POOL_COUNT)];
+    }
+    let profile = result[root + RESULT_PROFILE];
+    let metadata_status = result[root + RESULT_META_STATUS];
     if result[root] != RESULT_MAGIC || result[root + 1u] != RESULT_VERSION ||
-        result[root + RESULT_PROFILE] != PROFILE_BSI ||
-        result[root + RESULT_META_STATUS] != STATUS_OK ||
+        (profile != PROFILE_BSI && profile != PROFILE_PRE_V2_C) ||
+        (metadata_status != STATUS_OK &&
+            !(profile == PROFILE_PRE_V2_C && metadata_status == STATUS_DEFAULT)) ||
         result[root + RESULT_PAYLOAD_STATUS] != PAYLOAD_OK {
         fail(root);
         return;
@@ -229,6 +299,15 @@ fn main() {
     control[control_at(CONTROL_ACTIVE)] = 1u;
 
     let base = host_base(host);
+    if result[base + RESULT_PROFILE] != profile ||
+        (profile == PROFILE_PRE_V2_C && !prepare_pre_v2_record(base, position)) {
+        fail(root);
+        return;
+    }
+    if profile == PROFILE_PRE_V2_C {
+        sample[SAMPLE_METADATA_CONTROL] = PROFILE_PRE_V2_C | METADATA_BATCH_FLAG |
+            METADATA_SECONDARY_FLAG | (pool << 8u);
+    }
     let p0 = point(base, 0u);
     let p1 = point(base, 1u);
     let p2 = point(base, 2u);

@@ -5,7 +5,7 @@
 
 const RESULT_MAGIC: u32 = 0x4A414252u;
 const RESULT_VERSION: u32 = 3u;
-const RESULT_WORDS: u32 = 5706u;
+const RESULT_WORDS: u32 = 5726u;
 const RESULT_SLOTS: u32 = 36u;
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_VERSION_X: u32 = 7u;

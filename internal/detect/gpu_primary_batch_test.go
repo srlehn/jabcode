@@ -234,6 +234,7 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 	source := gpuPrimaryResultShaderSource()
 	wants := map[string]uint32{
 		"RESULT_HEADER_WORDS":    gpuPrimaryResultHeaderWords,
+		"RESULT_DESCRIPTOR":      gpuPrimaryResultDescriptor,
 		"RESULT_WORDS":           gpuPrimaryResultWords,
 		"RESULT_BATCH_SLOTS":     gpuPrimaryResultBatchSlots,
 		"RESULT_SECONDARY_BASE":  gpuPrimaryResultSecondaryBase,

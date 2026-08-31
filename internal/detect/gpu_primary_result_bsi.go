@@ -156,7 +156,7 @@ func gpuSecondaryResults(
 	rootSlot int,
 	variant wire.Variant,
 ) ([]core.DecodedSymbol, error) {
-	if variant != wire.BSI {
+	if variant != wire.BSI && variant != wire.PreV2C {
 		return nil, fmt.Errorf("jabcode: GPU historical secondary profile is not implemented")
 	}
 	results := make([]core.DecodedSymbol, gpuSecondaryResultSlots)

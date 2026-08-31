@@ -1033,7 +1033,7 @@ func decodeGPUPrimaryMessageAttempt(
 			evidence: attempt.Result.Evidence,
 		}, true
 	}
-	if attempt.Variant == wire.BSI {
+	if attempt.Variant == wire.BSI || attempt.Variant == wire.PreV2C {
 		return gpuPrimaryMessageCandidate{}, false
 	}
 	symbols := make([]core.DecodedSymbol, maxSymbolNumber)

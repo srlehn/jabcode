@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -14,6 +15,30 @@ func appendMessageBits(bits []byte, value, width int) []byte {
 		bits = append(bits, byte(value>>shift&1))
 	}
 	return bits
+}
+
+func TestHistoricalResidentAttemptNeverFallsBackAfterSelection(t *testing.T) {
+	for _, variant := range []wire.Variant{wire.BSI, wire.PreV2C} {
+		attempt := detect.PrimaryBatchAttempt{
+			Variant: variant,
+			Side:    image.Pt(21, 21),
+			Result: core.PrimaryDeviceResult{
+				Metadata: core.PrimaryMetadata{
+					NC: 1, Colors: 4, SideVersion: image.Pt(1, 1), ECL: image.Pt(3, 4),
+					DockedPosition: 8, Palette: make([]byte, 4*4*3),
+				},
+				Payload:   []byte{1},
+				PayloadOK: true,
+				Evidence: core.PrimaryEvidence{
+					Available: true, MetadataExplicit: true,
+				},
+			},
+		}
+		if candidate, ok := decodeGPUPrimaryMessageAttempt(nil, attempt, variant.Mask()); ok || candidate.message != nil {
+			t.Fatalf("variant %d incomplete resident attempt = (%v, %v), want no candidate",
+				variant, candidate.message, ok)
+		}
+	}
 }
 
 func TestDecodeSymbolsUsesWireVariantForMessageInterpretation(t *testing.T) {

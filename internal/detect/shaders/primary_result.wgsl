@@ -10,7 +10,9 @@ const RESULT_VERSION: u32 = 3u;
 const RESULT_HEADER_WORDS: u32 = 65u;
 const RESULT_PALETTE_WORDS: u32 = 384u;
 const RESULT_PAYLOAD: u32 = RESULT_HEADER_WORDS + RESULT_PALETTE_WORDS;
-const RESULT_WORDS: u32 = 5706u;
+const RESULT_DESCRIPTOR: u32 = 5706u;
+const RESULT_DESCRIPTOR_WORDS: u32 = 20u;
+const RESULT_WORDS: u32 = 5726u;
 const MAX_PALETTE_BYTES: u32 = 1536u;
 const MAX_PAYLOAD_BITS: u32 = 168200u;
 
@@ -62,6 +64,8 @@ const METADATA_PROFILE_MASK: u32 = 0xffu;
 const METADATA_SLOT_SHIFT: u32 = 8u;
 const METADATA_BATCH_FLAG: u32 = 0x10000u;
 const METADATA_SECONDARY_FLAG: u32 = 0x20000u;
+const PROFILE_PRE_V2_C: u32 = 4u;
+const STATUS_DEFAULT: u32 = 1u;
 
 const CONTROL_GEOMETRY: u32 = 0u;
 const CONTROL_CORNER: u32 = 1u;
@@ -101,11 +105,14 @@ const RECORD_PART2_CORRECTIONS: u32 = 1693u;
 
 const PAYLOAD_ADMISSION: u32 = 1714u;
 const PAYLOAD_NET_BITS: u32 = 1716u;
+const PAYLOAD_MASK: u32 = 5u;
 const PAYLOAD_PALETTE_SEPARATION: u32 = 1719u;
 const PAYLOAD_PALETTE_DISAGREEMENT: u32 = 1720u;
 const PAYLOAD_FIXED_AGREEMENTS: u32 = 1721u;
 const PAYLOAD_FIXED_CHECKS: u32 = 1722u;
 const PAYLOAD_EVIDENCE_FLAGS: u32 = 1723u;
+const PAYLOAD_WC: u32 = 1717u;
+const PAYLOAD_WR: u32 = 1718u;
 
 const EVIDENCE_BASE: u32 = 180288u;
 const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
@@ -126,6 +133,9 @@ const LDPC_BLOCKS: u32 = 4u;
 @group(0) @binding(6) var<storage, read> control: array<u32>;
 
 var<workgroup> failed: atomic<u32>;
+var<workgroup> stream_valid: atomic<u32>;
+var<workgroup> stream_bits: atomic<u32>;
+var<workgroup> stream_docked: atomic<u32>;
 
 fn palette_bytes(colors: u32, profile: u32) -> u32 {
     let historical = profile >= 3u;
@@ -133,6 +143,124 @@ fn palette_bytes(colors: u32, profile: u32) -> u32 {
         return 0u;
     }
     return colors * select(select(2u, 4u, colors <= 8u), 2u, historical) * 3u;
+}
+
+fn net_bit(blocks: u32, index: i32) -> u32 {
+    return atomicLoad(&net[blocks + u32(index)]) & 1u;
+}
+
+// Pre-v2.0 C stores the child mask and descriptors backwards behind the
+// message. Packing strips that trailer once and leaves fixed descriptors for
+// the resident breadth-first queue, so neither the host nor a child walk has
+// to reinterpret the corrected stream.
+fn parse_pre_v2_stream(
+    base: u32,
+    blocks: u32,
+    net_bits: u32,
+    secondary: bool,
+    host_position: u32,
+) -> vec3<u32> {
+    for (var at = 0u; at < RESULT_DESCRIPTOR_WORDS; at += 1u) {
+        result[base + RESULT_DESCRIPTOR + at] = 0u;
+    }
+    if net_bits == 0u {
+        return vec3<u32>(0u);
+    }
+    var index = i32(net_bits) - 1;
+    while index >= 0 && net_bit(blocks, index) == 0u {
+        index -= 1;
+    }
+    if index < 0 {
+        return vec3<u32>(0u);
+    }
+    index -= 1;
+
+    var docked = 0u;
+    for (var position = 0u; position < 4u; position += 1u) {
+        if secondary && position == host_position {
+            continue;
+        }
+        if index < 0 {
+            return vec3<u32>(0u);
+        }
+        docked |= net_bit(blocks, index) << (3u - position);
+        index -= 1;
+    }
+
+    var host_version_x = metadata[RECORD_VERSION_X];
+    var host_version_y = metadata[RECORD_VERSION_Y];
+    var host_ecl_x = metadata[RECORD_ECL_X];
+    var host_ecl_y = metadata[RECORD_ECL_Y];
+    if metadata[RECORD_STATUS] == STATUS_DEFAULT {
+        let side_x = sample[SAMPLE_DEST_WIDTH];
+        let side_y = sample[SAMPLE_DEST_HEIGHT];
+        if side_x < 21u || side_y < 21u {
+            return vec3<u32>(0u);
+        }
+        host_version_x = (side_x - 17u) / 4u;
+        host_version_y = (side_y - 17u) / 4u;
+        host_ecl_x = payload[PAYLOAD_WC];
+        host_ecl_y = payload[PAYLOAD_WR];
+    }
+
+    for (var position = 0u; position < 4u; position += 1u) {
+        if (docked & (8u >> position)) == 0u {
+            continue;
+        }
+        if index < 1 {
+            return vec3<u32>(0u);
+        }
+        let ss = net_bit(blocks, index);
+        index -= 1;
+        let se = net_bit(blocks, index);
+        index -= 1;
+        var version_x = host_version_x;
+        var version_y = host_version_y;
+        var ecl_x = host_ecl_x;
+        var ecl_y = host_ecl_y;
+        if ss != 0u {
+            if index < 4 {
+                return vec3<u32>(0u);
+            }
+            var version = 0u;
+            for (var bit = 0u; bit < 5u; bit += 1u) {
+                version |= net_bit(blocks, index) << (4u - bit);
+                index -= 1;
+            }
+            version += 1u;
+            if position == 2u || position == 3u {
+                version_x = version;
+            } else {
+                version_y = version;
+            }
+        }
+        if se != 0u {
+            if index < 5 {
+                return vec3<u32>(0u);
+            }
+            ecl_x = 3u;
+            ecl_y = 4u;
+            for (var bit = 0u; bit < 3u; bit += 1u) {
+                ecl_x += net_bit(blocks, index) << (2u - bit);
+                index -= 1;
+            }
+            for (var bit = 0u; bit < 3u; bit += 1u) {
+                ecl_y += net_bit(blocks, index) << (2u - bit);
+                index -= 1;
+            }
+        }
+        if version_x < 1u || version_x > 32u || version_y < 1u || version_y > 32u ||
+            ecl_x < 3u || ecl_x >= ecl_y || ecl_y > 11u {
+            return vec3<u32>(0u);
+        }
+        let descriptor = base + RESULT_DESCRIPTOR + position * 5u;
+        result[descriptor] = 1u;
+        result[descriptor + 1u] = version_x;
+        result[descriptor + 2u] = version_y;
+        result[descriptor + 3u] = ecl_x;
+        result[descriptor + 4u] = ecl_y;
+    }
+    return vec3<u32>(1u, u32(index + 1), docked);
 }
 
 @compute @workgroup_size(256)
@@ -157,11 +285,29 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 
     if lane == 0u {
         atomicStore(&failed, 0u);
+        atomicStore(&stream_valid, 0u);
+        atomicStore(&stream_bits, 0u);
+        atomicStore(&stream_docked, metadata[RECORD_DOCKED_POSITION]);
     }
     workgroupBarrier();
     if lane < blocks && atomicLoad(&net[lane]) != 0u {
         atomicMax(&failed, 1u);
     }
+    workgroupBarrier();
+    if lane == 0u && payload_valid {
+        if profile == PROFILE_PRE_V2_C {
+            let host_position = control[CONTROL_SECONDARY_BASE + SECONDARY_HOST_POSITION];
+            let parsed = parse_pre_v2_stream(base, blocks, net_bits, secondary, host_position);
+            atomicStore(&stream_valid, parsed.x);
+            atomicStore(&stream_bits, parsed.y);
+            atomicStore(&stream_docked, parsed.z);
+        } else {
+            atomicStore(&stream_valid, 1u);
+            atomicStore(&stream_bits, net_bits);
+        }
+    }
+    workgroupBarrier();
+    let packed_bits = atomicLoad(&stream_bits);
 
     for (var word = lane; word < (palette_len + 3u) / 4u; word += WORKGROUP) {
         var packed = 0u;
@@ -173,12 +319,12 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         }
 		result[base + RESULT_HEADER_WORDS + word] = packed;
     }
-    if payload_valid {
-        for (var word = lane; word < (net_bits + 31u) / 32u; word += WORKGROUP) {
+    if atomicLoad(&stream_valid) != 0u {
+        for (var word = lane; word < (packed_bits + 31u) / 32u; word += WORKGROUP) {
             var packed = 0u;
             for (var bit = 0u; bit < 32u; bit += 1u) {
                 let at = word * 32u + bit;
-                if at < net_bits {
+                if at < packed_bits {
                     packed |= (atomicLoad(&net[blocks + at]) & 1u) << bit;
                 }
             }
@@ -196,15 +342,27 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	result[base + RESULT_META_MODULES] = metadata[RECORD_MODULES];
 	result[base + RESULT_NC] = metadata[RECORD_NC];
 	result[base + RESULT_COLORS] = colors;
-	result[base + RESULT_VERSION_X] = metadata[RECORD_VERSION_X];
-	result[base + RESULT_VERSION_Y] = metadata[RECORD_VERSION_Y];
-	result[base + RESULT_ECL_X] = metadata[RECORD_ECL_X];
-	result[base + RESULT_ECL_Y] = metadata[RECORD_ECL_Y];
-	result[base + RESULT_MASK] = metadata[RECORD_MASK];
+	var version_x = metadata[RECORD_VERSION_X];
+	var version_y = metadata[RECORD_VERSION_Y];
+	var ecl_x = metadata[RECORD_ECL_X];
+	var ecl_y = metadata[RECORD_ECL_Y];
+	var mask = metadata[RECORD_MASK];
+	if profile == PROFILE_PRE_V2_C && metadata[RECORD_STATUS] == STATUS_DEFAULT {
+		version_x = (sample[SAMPLE_DEST_WIDTH] - 17u) / 4u;
+		version_y = (sample[SAMPLE_DEST_HEIGHT] - 17u) / 4u;
+		ecl_x = payload[PAYLOAD_WC];
+		ecl_y = payload[PAYLOAD_WR];
+		mask = payload[PAYLOAD_MASK];
+	}
+	result[base + RESULT_VERSION_X] = version_x;
+	result[base + RESULT_VERSION_Y] = version_y;
+	result[base + RESULT_ECL_X] = ecl_x;
+	result[base + RESULT_ECL_Y] = ecl_y;
+	result[base + RESULT_MASK] = mask;
 	result[base + RESULT_SYNDROME_1] = metadata[RECORD_SYNDROME_1];
 	result[base + RESULT_SYNDROME_2] = metadata[RECORD_SYNDROME_2];
 	result[base + RESULT_PALETTE_BYTES] = palette_len;
-	result[base + RESULT_NET_BITS] = select(0u, net_bits, payload_valid);
+	result[base + RESULT_NET_BITS] = select(0u, packed_bits, atomicLoad(&stream_valid) != 0u);
 	result[base + RESULT_META_PART1_INITIAL] = metadata[RECORD_PART1_INITIAL];
 	result[base + RESULT_META_PART1_CORRECTIONS] = metadata[RECORD_PART1_CORRECTIONS];
 	result[base + RESULT_META_PART2_INITIAL] = metadata[RECORD_PART2_INITIAL];
@@ -241,7 +399,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 		select(0u, control[CONTROL_PRINT], batch_valid), 0u, secondary,
 	);
 	result[base + RESULT_SECONDARY_STATE] = 0u;
-	result[base + RESULT_DOCKED_POSITION] = metadata[RECORD_DOCKED_POSITION];
+	result[base + RESULT_DOCKED_POSITION] = atomicLoad(&stream_docked);
 	if batch_valid {
 		for (var word = 0u; word < PATTERN_WORDS; word += 1u) {
 			let source = select(
@@ -254,7 +412,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	}
 
     var status = PAYLOAD_OK;
-    if !payload_valid {
+    if !payload_valid || atomicLoad(&stream_valid) == 0u {
         status = PAYLOAD_INVALID;
     } else if payload[PAYLOAD_ADMISSION] != 0u {
         status = PAYLOAD_REJECTED;

@@ -3,10 +3,14 @@
 
 const RESULT_WORDS_LOCAL: u32 = RESULT_WORDS;
 const RESULT_SECONDARY_STATE: u32 = 64u;
+const RESULT_PROFILE: u32 = 33u;
+const PROFILE_PRE_V2_C: u32 = 4u;
 const STATE_FAILED: u32 = 2u;
 const PATTERN_WORDS: u32 = 6u;
 
 const CONTROL_ROOT_SLOT: u32 = 1u;
+const CONTROL_POOL_COUNT: u32 = 0u;
+const CONTROL_POOL_START: u32 = 109u;
 const CONTROL_ACTIVE: u32 = 15u;
 const CONTROL_NEAR_0: u32 = 9u;
 const CONTROL_NEAR_1: u32 = 10u;
@@ -48,6 +52,7 @@ fn control_at(field: u32) -> u32 { return CONTROL_BASE + field; }
 fn fail() {
     let root = control[control_at(CONTROL_ROOT_SLOT)] * RESULT_WORDS_LOCAL;
     result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+    control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
 }
 
@@ -131,6 +136,12 @@ fn main() {
     let near1 = control[control_at(CONTROL_NEAR_1)];
     write_pattern(near0, 0u);
     write_pattern(near1, 1u);
+    if result[host_result_base() + RESULT_PROFILE] == PROFILE_PRE_V2_C {
+        indirect[INDIRECT_ACTIVE] = 1u;
+        indirect[INDIRECT_ACTIVE + 1u] = 1u;
+        indirect[INDIRECT_ACTIVE + 2u] = 1u;
+        return;
+    }
     let position = control[control_at(CONTROL_DOCKED_POSITION)];
     var host0 = 1u;
     var host1 = 2u;

@@ -1,4 +1,4 @@
-//go:build jabcode_bsi && !js
+//go:build (jabcode_bsi || jabcode_legacy) && !js
 
 package detect
 
@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/srlehn/vulki"
+
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 const (
@@ -38,8 +40,9 @@ var secondaryBSIFinalizeWGSL string
 
 func gpuSecondaryBSIShaderSource(body string) string {
 	return fmt.Sprintf(
-		"const RESULT_WORDS: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\n",
+		"const RESULT_WORDS: u32 = %du;\nconst RESULT_DESCRIPTOR: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\n",
 		gpuPrimaryResultWords,
+		gpuPrimaryResultDescriptor,
 		gpuPrimaryResultSecondaryBase,
 		gpuSecondaryResultSlots,
 		gpuSecondaryControlBase,
@@ -54,8 +57,9 @@ func (set *gpuDecodeKernels) secondaryBSIPrepare() (*vulki.Kernel, error) {
 			{Binding: 0, Access: vulki.BufferReadWrite},
 			{Binding: 1, Access: vulki.BufferReadWrite},
 			{Binding: 2, Access: vulki.BufferReadWrite},
-			{Binding: 3, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
 			{Binding: 4, Access: vulki.BufferReadWrite},
+			{Binding: 5, Access: vulki.BufferReadWrite},
 		},
 	)
 }
@@ -165,6 +169,7 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 		vulki.BindBuffer(2, resident.alignParams),
 		vulki.BindBuffer(3, resident.sampleParams),
 		vulki.BindBuffer(4, resident.secondaryIndirect),
+		vulki.BindBuffer(5, resident.metadataRecord),
 	)
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU BSI secondary queue: %w", err)
@@ -264,10 +269,15 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 	recorder *vulki.Recorder,
 	rootSlot int,
+	variant wire.Variant,
 ) error {
 	if rootSlot < 0 || rootSlot >= gpuPrimaryResultBatchSlots {
 		return fmt.Errorf("jabcode: GPU BSI secondary root slot %d is out of range", rootSlot)
 	}
+	if variant != wire.BSI && variant != wire.PreV2C {
+		return fmt.Errorf("jabcode: GPU historical secondary variant %d is unsupported", variant)
+	}
+	legacy := variant == wire.PreV2C
 	base := gpuSecondaryControlBase
 	if err := recorder.Fill(
 		resident.primaryResultControl, uint64((base+1)*4),
@@ -360,42 +370,44 @@ func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 		); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary cross sample: %w", err)
 		}
-		if err := recorder.DispatchIndirect(
-			resident.sampleKernel, resident.sampleBindings,
-			resident.secondaryIndirect, 9*4,
-		); err != nil {
-			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary metadata sampler: %w", err)
-		}
-		if err := recorder.Barrier(resident.sampleResult); err != nil {
-			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary metadata sample: %w", err)
-		}
+		if !legacy {
+			if err := recorder.DispatchIndirect(
+				resident.sampleKernel, resident.sampleBindings,
+				resident.secondaryIndirect, 9*4,
+			); err != nil {
+				return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary metadata sampler: %w", err)
+			}
+			if err := recorder.Barrier(resident.sampleResult); err != nil {
+				return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary metadata sample: %w", err)
+			}
 
-		if err := metadataStage(0, "metadata Part I"); err != nil {
-			return err
-		}
-		if err := resident.recordMetadataCorrection(
-			recorder, gpuMetadataCorrectionPartI, resident.secondaryIndirect,
-		); err != nil {
-			return err
-		}
-		if err := metadataStage(1, "metadata Part II"); err != nil {
-			return err
-		}
-		if err := resident.recordMetadataCorrection(
-			recorder, gpuMetadataCorrectionPartII, resident.secondaryIndirect,
-		); err != nil {
-			return err
-		}
-		if err := metadataStage(2, "metadata Part III"); err != nil {
-			return err
-		}
-		if err := resident.recordMetadataCorrection(
-			recorder, gpuMetadataCorrectionPartIII, resident.secondaryIndirect,
-		); err != nil {
-			return err
-		}
-		if err := metadataStage(3, "metadata fields"); err != nil {
-			return err
+			if err := metadataStage(0, "metadata Part I"); err != nil {
+				return err
+			}
+			if err := resident.recordMetadataCorrection(
+				recorder, gpuMetadataCorrectionPartI, resident.secondaryIndirect,
+			); err != nil {
+				return err
+			}
+			if err := metadataStage(1, "metadata Part II"); err != nil {
+				return err
+			}
+			if err := resident.recordMetadataCorrection(
+				recorder, gpuMetadataCorrectionPartII, resident.secondaryIndirect,
+			); err != nil {
+				return err
+			}
+			if err := metadataStage(2, "metadata Part III"); err != nil {
+				return err
+			}
+			if err := resident.recordMetadataCorrection(
+				recorder, gpuMetadataCorrectionPartIII, resident.secondaryIndirect,
+			); err != nil {
+				return err
+			}
+			if err := metadataStage(3, "metadata fields"); err != nil {
+				return err
+			}
 		}
 
 		if err := recordGPUOneWorkgroup(

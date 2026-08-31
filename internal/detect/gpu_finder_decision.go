@@ -934,8 +934,8 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				); err != nil {
 					return nil, err
 				}
-				if variant == wire.BSI {
-					if err := resident.recordSecondaryBSIRoot(recorder, slot); err != nil {
+				if variant == wire.BSI || variant == wire.PreV2C {
+					if err := resident.recordSecondaryBSIRoot(recorder, slot, variant); err != nil {
 						return nil, err
 					}
 				}

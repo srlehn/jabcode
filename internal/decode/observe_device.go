@@ -160,7 +160,7 @@ func DecodePrimaryResult(
 	if !result.Evidence.Admitted() || !result.PayloadOK || len(result.Payload) == 0 {
 		return core.Failure, true
 	}
-	if symbol.WireVariant == wire.BSI {
+	if symbol.WireVariant == wire.BSI || symbol.WireVariant == wire.PreV2C {
 		symbol.Data = append(symbol.Data[:0], result.Payload...)
 		return core.Success, true
 	}

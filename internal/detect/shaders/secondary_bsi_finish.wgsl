@@ -9,6 +9,8 @@ const RECORD_VERSION_X: u32 = 6u;
 const RECORD_VERSION_Y: u32 = 7u;
 
 const CONTROL_ROOT_SLOT: u32 = 1u;
+const CONTROL_POOL_COUNT: u32 = 0u;
+const CONTROL_POOL_START: u32 = 109u;
 const CONTROL_FAR_0: u32 = 11u;
 const CONTROL_FAR_1: u32 = 12u;
 const CONTROL_ACTIVE: u32 = 15u;
@@ -51,6 +53,7 @@ fn control_at(field: u32) -> u32 { return CONTROL_BASE + field; }
 fn fail() {
     let root = control[control_at(CONTROL_ROOT_SLOT)] * RESULT_WORDS;
     result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+    control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
     indirect[INDIRECT_ACTIVE] = 0u;
     indirect[INDIRECT_FULL_SAMPLE] = 0u;

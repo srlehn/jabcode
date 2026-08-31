@@ -25,18 +25,20 @@ const (
 	gpuPrimaryResultMagic   = 0x4a414252
 	gpuPrimaryResultVersion = 3
 
-	gpuPrimaryResultHeaderWords    = 65
-	gpuPrimaryResultPaletteWords   = (gpuMetadataMaxPaletteEntries*3 + 3) / 4
-	gpuPrimaryResultPayload        = gpuPrimaryResultHeaderWords + gpuPrimaryResultPaletteWords
-	gpuPrimaryResultWords          = gpuPrimaryResultPayload + (gpuPayloadMaxBits+31)/32
-	gpuPrimaryResultDirectSlots    = 18
-	gpuPrimaryResultFamilySlots    = 2 * gpuPrimaryResultDirectSlots
-	gpuPrimaryResultBatchSlots     = gpuPrimaryResultFamilySlots + gpuPrimaryResultSecondSlots
-	gpuPrimaryResultBatchStatus    = gpuPrimaryResultBatchSlots * gpuPrimaryResultWords
-	gpuPrimaryResultBSIStatus      = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
-	gpuPrimaryResultBatchCoreWords = gpuPrimaryResultBSIStatus + gpuPrimaryResultBSIWords
-	gpuPrimaryResultSecondaryBase  = gpuPrimaryResultBatchCoreWords
-	gpuPrimaryResultBatchWords     = gpuPrimaryResultSecondaryBase +
+	gpuPrimaryResultHeaderWords     = 65
+	gpuPrimaryResultPaletteWords    = (gpuMetadataMaxPaletteEntries*3 + 3) / 4
+	gpuPrimaryResultPayload         = gpuPrimaryResultHeaderWords + gpuPrimaryResultPaletteWords
+	gpuPrimaryResultDescriptor      = gpuPrimaryResultPayload + (gpuPayloadMaxBits+31)/32
+	gpuPrimaryResultDescriptorWords = 4 * 5
+	gpuPrimaryResultWords           = gpuPrimaryResultDescriptor + gpuPrimaryResultDescriptorWords
+	gpuPrimaryResultDirectSlots     = 18
+	gpuPrimaryResultFamilySlots     = 2 * gpuPrimaryResultDirectSlots
+	gpuPrimaryResultBatchSlots      = gpuPrimaryResultFamilySlots + gpuPrimaryResultSecondSlots
+	gpuPrimaryResultBatchStatus     = gpuPrimaryResultBatchSlots * gpuPrimaryResultWords
+	gpuPrimaryResultBSIStatus       = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
+	gpuPrimaryResultBatchCoreWords  = gpuPrimaryResultBSIStatus + gpuPrimaryResultBSIWords
+	gpuPrimaryResultSecondaryBase   = gpuPrimaryResultBatchCoreWords
+	gpuPrimaryResultBatchWords      = gpuPrimaryResultSecondaryBase +
 		gpuSecondaryResultSlots*gpuPrimaryResultWords
 	gpuPrimaryResultBatchBytes = gpuPrimaryResultBatchWords * 4
 

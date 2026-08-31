@@ -2,11 +2,16 @@
 // classifier and LDPC parameters. The sampled symbol remains resident.
 
 const RESULT_SECONDARY_STATE: u32 = 64u;
+const RESULT_PROFILE: u32 = 33u;
 const STATE_FAILED: u32 = 2u;
 const STATUS_OK: u32 = 0u;
+const PROFILE_PRE_V2_C: u32 = 4u;
 
 const CONTROL_ROOT_SLOT: u32 = 1u;
+const CONTROL_POOL_COUNT: u32 = 0u;
+const CONTROL_POOL_START: u32 = 109u;
 const CONTROL_HOST_POSITION: u32 = 7u;
+const CONTROL_HOST_POOL: u32 = 8u;
 const CONTROL_ACTIVE: u32 = 15u;
 
 const GRID_MODULES: u32 = 1u;
@@ -89,9 +94,18 @@ const BSI_MAP_64 = array<u32, 64>(
 
 fn control_at(field: u32) -> u32 { return CONTROL_BASE + field; }
 
+fn host_result_base() -> u32 {
+    let mapped = control[control_at(CONTROL_HOST_POOL)];
+    if mapped == 0u {
+        return control[control_at(CONTROL_ROOT_SLOT)] * RESULT_WORDS;
+    }
+    return RESULT_SECONDARY_BASE + (mapped - 1u) * RESULT_WORDS;
+}
+
 fn fail() {
     let root = control[control_at(CONTROL_ROOT_SLOT)] * RESULT_WORDS;
     result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+    control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
     payload[PAYLOAD_ADMISSION] = ADMISSION_REJECTED;
     ldpc[LDPC_ADMISSION] = ADMISSION_REJECTED;
@@ -133,6 +147,17 @@ fn palette_position(host: u32, width: i32, height: i32, available: u32, color: u
         else { out = vec2<i32>(width - 1 - base.y, base.x); }
     }
     return out;
+}
+
+fn pre_v2_palette_position(width: i32, height: i32, color: u32) -> vec2<i32> {
+    let base = PALETTE_POS[color / 2u];
+    if (color & 1u) == 0u {
+        return base;
+    }
+    if width > height {
+        return vec2<i32>(base.y, height - 1 - base.x);
+    }
+    return vec2<i32>(width - 1 - base.y, base.x);
 }
 
 fn bsi_map(index: u32, available: u32) -> u32 {
@@ -279,8 +304,13 @@ fn main() {
     let height = i32(record[RECORD_VERSION_Y] * 4u + 17u);
     let available = min(colors, 64u);
     let host = control[control_at(CONTROL_HOST_POSITION)];
+    let pre_v2 = result[host_result_base() + RESULT_PROFILE] == PROFILE_PRE_V2_C;
     for (var color = 0u; color < available; color += 1u) {
-        let position = palette_position(host, width, height, available, color);
+        let position = select(
+            palette_position(host, width, height, available, color),
+            pre_v2_palette_position(width, height, color),
+            pre_v2,
+        );
         let opposite = vec2<i32>(width - 1 - position.x, height - 1 - position.y);
         if position.x < 0 || position.y < 0 || position.x >= width || position.y >= height ||
             opposite.x < 0 || opposite.y < 0 || opposite.x >= width || opposite.y >= height {
@@ -290,13 +320,15 @@ fn main() {
         put_palette(0u, color, colors, module_rgb(position.x, position.y, width));
         put_palette(1u, color, colors, module_rgb(opposite.x, opposite.y, width));
     }
-    deinterleave(colors, available);
+    if !pre_v2 {
+        deinterleave(colors, available);
+    }
     interpolate(colors);
     normalize(colors);
 
     payload[PAYLOAD_SIDE_X] = u32(width);
     payload[PAYLOAD_SIDE_Y] = u32(height);
-    payload[PAYLOAD_META_MODULES] = record[RECORD_MODULES];
+    payload[PAYLOAD_META_MODULES] = select(record[RECORD_MODULES], 0u, pre_v2);
     payload[PAYLOAD_COLORS] = colors;
     payload[PAYLOAD_BITS] = record[RECORD_NC] + 1u;
     payload[PAYLOAD_MASK] = record[RECORD_MASK];

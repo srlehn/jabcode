@@ -1,8 +1,12 @@
-//go:build !jabcode_bsi && !js
+//go:build (!jabcode_bsi && !jabcode_legacy) || js
 
 package detect
 
-import "github.com/srlehn/vulki"
+import (
+	"github.com/srlehn/vulki"
+
+	"github.com/srlehn/jabcode/internal/wire"
+)
 
 const gpuSecondaryRetainedBytes = 0
 
@@ -20,6 +24,6 @@ func gpuSecondaryBSIShaderSource(string) string { return "" }
 
 func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error { return nil }
 
-func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(*vulki.Recorder, int) error {
+func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(*vulki.Recorder, int, wire.Variant) error {
 	return nil
 }

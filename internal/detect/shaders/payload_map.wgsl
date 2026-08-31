@@ -245,6 +245,22 @@ fn secondary_palette_position(color: u32, available: u32) -> vec2<i32> {
     return out;
 }
 
+fn pre_v2_secondary_palette_position(color: u32) -> vec2<i32> {
+    let index = color / 2u;
+    let column = index / 8u;
+    let offset = index % 8u;
+    let base = vec2<i32>(4 + i32(column), select(5 + i32(offset), 12 - i32(offset), (column & 1u) != 0u));
+    if (color & 1u) == 0u {
+        return base;
+    }
+    let width = i32(params[PARAM_SIDE_X]);
+    let height = i32(params[PARAM_SIDE_Y]);
+    if width > height {
+        return vec2<i32>(base.y, height - 1 - base.x);
+    }
+    return vec2<i32>(width - 1 - base.y, base.x);
+}
+
 fn reserve_secondary_palette() {
     if params[PARAM_SYMBOL_TYPE] == 0u {
         return;
@@ -252,8 +268,13 @@ fn reserve_secondary_palette() {
     let available = min(params[PARAM_COLOR_NUMBER], 64u);
     let width = i32(params[PARAM_SIDE_X]);
     let height = i32(params[PARAM_SIDE_Y]);
+    let pre_v2 = params[PARAM_META_MODULES] == 0u;
     for (var color = 0u; color < available; color += 1u) {
-        let position = secondary_palette_position(color, available);
+        let position = select(
+            secondary_palette_position(color, available),
+            pre_v2_secondary_palette_position(color),
+            pre_v2,
+        );
         reserve(position.x, position.y);
         reserve(width - 1 - position.x, height - 1 - position.y);
     }

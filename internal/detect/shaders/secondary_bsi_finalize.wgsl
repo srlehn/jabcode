@@ -11,6 +11,8 @@ const RESULT_SECONDARY_STATE: u32 = 64u;
 const STATE_FAILED: u32 = 2u;
 
 const CONTROL_ROOT_SLOT: u32 = 1u;
+const CONTROL_POOL_COUNT: u32 = 0u;
+const CONTROL_POOL_START: u32 = 109u;
 const CONTROL_INDEX: u32 = 2u;
 const CONTROL_POOL_SLOT: u32 = 5u;
 const CONTROL_ACTIVE: u32 = 15u;
@@ -24,6 +26,7 @@ fn control_at(field: u32) -> u32 { return CONTROL_BASE + field; }
 fn fail() {
     let root = control[control_at(CONTROL_ROOT_SLOT)] * RESULT_WORDS;
     result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+    control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
 }
 

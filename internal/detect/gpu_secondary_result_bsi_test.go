@@ -1,4 +1,4 @@
-//go:build jabcode_bsi && !js
+//go:build (jabcode_bsi || jabcode_legacy) && !js
 
 package detect
 
@@ -12,6 +12,15 @@ import (
 )
 
 func TestGPUSecondaryResultParsesBreadthFirstSymbol(t *testing.T) {
+	variants := []wire.Variant{wire.BSI, wire.PreV2C}
+	for _, variant := range variants {
+		t.Run(variantName(variant), func(t *testing.T) {
+			testGPUSecondaryResultParsesBreadthFirstSymbol(t, variant)
+		})
+	}
+}
+
+func testGPUSecondaryResultParsesBreadthFirstSymbol(t *testing.T, variant wire.Variant) {
 	out := make([]byte, gpuPrimaryResultBatchBytes)
 	one, ok := gpuSecondaryResultBytes(out, 0)
 	if !ok {
@@ -34,7 +43,7 @@ func TestGPUSecondaryResultParsesBreadthFirstSymbol(t *testing.T) {
 	put(gpuPrimaryResultNetBits, 3)
 	put(gpuPrimaryResultSideX, 21)
 	put(gpuPrimaryResultSideY, 21)
-	put(gpuPrimaryResultProfile, gpuMetadataProfileBSI)
+	put(gpuPrimaryResultProfile, gpuMetadataProfile(variant))
 	put(gpuPrimaryResultSlot, gpuPrimaryResultFamilySlots)
 	put(gpuPrimaryResultGeometry, 1)
 	put(gpuPrimaryResultCorner, 0)
@@ -58,7 +67,7 @@ func TestGPUSecondaryResultParsesBreadthFirstSymbol(t *testing.T) {
 		put(base+5, 1)
 	}
 
-	got, err := gpuSecondaryResults(out, gpuPrimaryResultFamilySlots, wire.BSI)
+	got, err := gpuSecondaryResults(out, gpuPrimaryResultFamilySlots, variant)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,4 +76,11 @@ func TestGPUSecondaryResultParsesBreadthFirstSymbol(t *testing.T) {
 		len(got[0].Palette) != 8*4*3 {
 		t.Fatalf("secondary result = %+v", got)
 	}
+}
+
+func variantName(variant wire.Variant) string {
+	if variant == wire.BSI {
+		return "BSI"
+	}
+	return "PreV2C"
 }

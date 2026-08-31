@@ -7,6 +7,8 @@ const RESULT_HEADER_WORDS: u32 = 65u;
 const RESULT_COLORS: u32 = 6u;
 const RESULT_SIDE_X: u32 = 31u;
 const RESULT_SIDE_Y: u32 = 32u;
+const RESULT_PROFILE: u32 = 33u;
+const PROFILE_PRE_V2_C: u32 = 4u;
 
 const STATUS_OK: u32 = 0u;
 const RECORD_STATUS: u32 = 0u;
@@ -14,6 +16,8 @@ const RECORD_VERSION_X: u32 = 6u;
 const RECORD_VERSION_Y: u32 = 7u;
 
 const CONTROL_ROOT_SLOT: u32 = 1u;
+const CONTROL_POOL_COUNT: u32 = 0u;
+const CONTROL_POOL_START: u32 = 109u;
 const CONTROL_HOST_POOL: u32 = 8u;
 const CONTROL_FAR_0: u32 = 11u;
 const CONTROL_FAR_1: u32 = 12u;
@@ -59,6 +63,7 @@ fn host_base() -> u32 {
 fn fail() {
     let root = control[control_at(CONTROL_ROOT_SLOT)] * RESULT_WORDS;
     result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+    control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
     for (var at = 0u; at < 9u; at += 1u) { indirect[at] = 0u; }
 }
@@ -108,11 +113,17 @@ fn write_candidate(index: u32, centre: vec2<f32>, module: f32, u: vec2<f32>, v: 
     align[at + 6u] = bitcast<u32>(v.y);
     align[at + 7u] = bitcast<u32>(2.0 * module);
     let base = host_base();
-    let copy = physical_copy(result[base + RESULT_SIDE_X], result[base + RESULT_SIDE_Y], pattern);
-    let colors = result[base + RESULT_COLORS];
-    for (var channel = 0u; channel < 3u; channel += 1u) {
-        align[at + 8u + channel] = select(0u, 1u,
-            palette_byte(base, copy, pattern, colors, channel) > 100u);
+    if result[base + RESULT_PROFILE] == PROFILE_PRE_V2_C {
+        for (var channel = 0u; channel < 3u; channel += 1u) {
+            align[at + 8u + channel] = 0u;
+        }
+    } else {
+        let copy = physical_copy(result[base + RESULT_SIDE_X], result[base + RESULT_SIDE_Y], pattern);
+        let colors = result[base + RESULT_COLORS];
+        for (var channel = 0u; channel < 3u; channel += 1u) {
+            align[at + 8u + channel] = select(0u, 1u,
+                palette_byte(base, copy, pattern, colors, channel) > 100u);
+        }
     }
 }
 
