@@ -33,7 +33,11 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "finder_retry_control", source: finderRetryControlWGSL},
 		{name: "finder_candidates", source: finderCandidatesWGSL},
 		{name: "finder_decision", source: finderDecisionWGSL},
-		{name: "finder_directional_control", source: finderDirectionalControlWGSL},
+		// The two scan controls take the region stride from Go, so validate what
+		// is actually compiled rather than the embedded body alone.
+		{name: "finder_directional_control", source: gpuFinderDirectionalControlSource()},
+		{name: "finder_scan_control", source: gpuFinderScanControlSource()},
+		{name: "finder_chain_control", source: finderChainControlWGSL},
 		{name: "finder_fold_control", source: finderFoldControlWGSL},
 		{name: "finder_geometry", source: finderGeometryWGSL},
 		{name: "finder_chain_current", source: finderChainBindingsWGSL +

@@ -26,10 +26,11 @@ import (
 func TestDirectionalSweepsAnswerOnlyTheirOwnFamily(t *testing.T) {
 	row := &vulki.BindingSet{}
 	retry := &vulki.BindingSet{}
-	resident := &gpuResidentBinarizer{
-		finderDirectionalRowBindings:   row,
-		finderDirectionalRetryBindings: retry,
-	}
+	scan := &gpuFinderScanStage{row: row, retry: retry}
+	lane := &gpuFinderLane{bindings: &gpuFinderLaneBindings{
+		chainControlRow:   row,
+		chainControlRetry: retry,
+	}}
 	cases := []struct {
 		name string
 		slot int
@@ -41,16 +42,25 @@ func TestDirectionalSweepsAnswerOnlyTheirOwnFamily(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resident.directionalBindingsFor(tc.slot); got != tc.want {
-				t.Errorf("slot %d bindings = %p, want %p", tc.slot, got, tc.want)
+			if got := scan.bindingsFor(tc.slot); got != tc.want {
+				t.Errorf("slot %d scan control = %p, want %p", tc.slot, got, tc.want)
+			}
+			if got := lane.bindings.chainControlFor(tc.slot); got != tc.want {
+				t.Errorf("slot %d chain control = %p, want %p", tc.slot, got, tc.want)
 			}
 		})
 	}
-	// The control has no binding for another family's gate at all, which is
-	// what makes the rule structural rather than a convention a later change
-	// could quietly drop.
-	if strings.Contains(finderDirectionalControlWGSL, "sibling") {
-		t.Error("the directional control still reads another family's gate")
+	// The chain control declares one gate and no way to reach another's, which
+	// is what makes the rule structural rather than a convention a later change
+	// could quietly drop. The scan control does read both, and must: the channel
+	// mask is the union, and a direction neither family wants is not swept.
+	if strings.Contains(finderChainControlWGSL, "gate_b") ||
+		strings.Count(finderChainControlWGSL, "> gate:") != 1 {
+		t.Error("the chain control does not read exactly its own lane's gate")
+	}
+	if !strings.Contains(finderScanControlWGSL, "gate_a") ||
+		!strings.Contains(finderScanControlWGSL, "gate_b") {
+		t.Error("the scan control cannot take the union of both families' demand")
 	}
 }
 

@@ -97,8 +97,12 @@ func TestGPUFinderBSIFoldMatchesHostSelection(t *testing.T) {
 		state.fps, state.total, state.typeCount[:], [4]bool{}, &scan, &pre,
 	)
 
+	lane, err := resident.leadLaneLocked()
+	if err != nil {
+		t.Fatalf("take the lead finder lane: %v", err)
+	}
 	bindings, err := resident.newFinderAssemblyCountBindings(
-		resident.binarizer.rowCompacted, resident.binarizer.rowSummary,
+		lane, resident.binarizer.rowCompacted, resident.binarizer.rowSummary,
 	)
 	if err != nil {
 		t.Fatalf("bind the BSI row assembly: %v", err)

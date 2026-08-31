@@ -137,7 +137,8 @@ type gpuResidentBinarizer struct {
 	finderRowIndirect       *vulki.Buffer
 	finderDirectionalCursor *vulki.Buffer
 	finderFamilySelect      *vulki.Buffer
-	finderFamilyPark        [2][]*vulki.Buffer
+	finderLanes             [2]*gpuFinderLane
+	finderScanStage         *gpuFinderScanStage
 	finderFoldCursor        *vulki.Buffer
 	finderGeometryIndirect  *vulki.Buffer
 
@@ -235,50 +236,39 @@ type gpuResidentBinarizer struct {
 	finderDecisionKernel      *vulki.Kernel
 	binarizerPrimaryKernel    *vulki.Kernel
 
-	metadataPart1Bindings          *vulki.BindingSet
-	metadataPaletteBindings        *vulki.BindingSet
-	metadataPart2Bindings          *vulki.BindingSet
-	metadataFinishBindings         *vulki.BindingSet
-	metadataLDPCBindings           *vulki.BindingSet
-	metadataPayloadBindings        *vulki.BindingSet
-	primaryResultBindings          *vulki.BindingSet
-	foldBindings                   *vulki.BindingSet
-	sortBindings                   *vulki.BindingSet
-	selectBindings                 *vulki.BindingSet
-	familyPoolBindings             *vulki.BindingSet
-	groupBindings                  *vulki.BindingSet
-	contextualPoolBindings         *vulki.BindingSet
-	cornerBindings                 *vulki.BindingSet
-	finderDecisionBindings         *vulki.BindingSet
-	finderDirectionalRowBindings   *vulki.BindingSet
-	finderDirectionalRetryBindings *vulki.BindingSet
-	finderFoldControlBindings      *vulki.BindingSet
-	sampleBindings                 *vulki.BindingSet
-	moduleCountBindings            *vulki.BindingSet
-	moduleCountResidentBindings    *vulki.BindingSet
-	finderGeometryBindings         *vulki.BindingSet
-	binarizerPrimaryBindings       *vulki.BindingSet
-	offsetBindings                 *vulki.BindingSet
-	offsetSelectBindings           *vulki.BindingSet
-	alignBindings                  *vulki.BindingSet
-	alignPrepareBindings           *vulki.BindingSet
-	alignConfirmBindings           *vulki.BindingSet
-	alignRectsBindings             *vulki.BindingSet
-	alignSampleBindings            *vulki.BindingSet
-	ldpcBindings                   *vulki.BindingSet
-	ldpcSoftBindings               *vulki.BindingSet
-	ldpcSoftGraphBindings          *vulki.BindingSet
-	ldpcSoftPrepareBindings        *vulki.BindingSet
-	ldpcMatrixBindings             *vulki.BindingSet
-	ldpcTailMatrixBindings         *vulki.BindingSet
-	payloadMapBindings             *vulki.BindingSet
-	payloadPermuteBindings         *vulki.BindingSet
-	payloadBitsBindings            *vulki.BindingSet
-	payloadReliabilityBindings     *vulki.BindingSet
-	admissionFixedBindings         *vulki.BindingSet
-	boundsBindings                 *vulki.BindingSet
-	inputBindings                  map[*vulki.Buffer]gpuResidentInputBindings
-	preparedBindings               map[*vulki.Buffer]gpuResidentPreparedBindings
+	metadataPart1Bindings       *vulki.BindingSet
+	metadataPaletteBindings     *vulki.BindingSet
+	metadataPart2Bindings       *vulki.BindingSet
+	metadataFinishBindings      *vulki.BindingSet
+	metadataLDPCBindings        *vulki.BindingSet
+	metadataPayloadBindings     *vulki.BindingSet
+	primaryResultBindings       *vulki.BindingSet
+	sampleBindings              *vulki.BindingSet
+	moduleCountBindings         *vulki.BindingSet
+	moduleCountResidentBindings *vulki.BindingSet
+	finderGeometryBindings      *vulki.BindingSet
+	binarizerPrimaryBindings    *vulki.BindingSet
+	offsetBindings              *vulki.BindingSet
+	offsetSelectBindings        *vulki.BindingSet
+	alignBindings               *vulki.BindingSet
+	alignPrepareBindings        *vulki.BindingSet
+	alignConfirmBindings        *vulki.BindingSet
+	alignRectsBindings          *vulki.BindingSet
+	alignSampleBindings         *vulki.BindingSet
+	ldpcBindings                *vulki.BindingSet
+	ldpcSoftBindings            *vulki.BindingSet
+	ldpcSoftGraphBindings       *vulki.BindingSet
+	ldpcSoftPrepareBindings     *vulki.BindingSet
+	ldpcMatrixBindings          *vulki.BindingSet
+	ldpcTailMatrixBindings      *vulki.BindingSet
+	payloadMapBindings          *vulki.BindingSet
+	payloadPermuteBindings      *vulki.BindingSet
+	payloadBitsBindings         *vulki.BindingSet
+	payloadReliabilityBindings  *vulki.BindingSet
+	admissionFixedBindings      *vulki.BindingSet
+	boundsBindings              *vulki.BindingSet
+	inputBindings               map[*vulki.Buffer]gpuResidentInputBindings
+	preparedBindings            map[*vulki.Buffer]gpuResidentPreparedBindings
 }
 
 func newGPUResidentBinarizerWithDevice(
@@ -1230,6 +1220,15 @@ func (resident *gpuResidentBinarizer) Close() error {
 
 func (resident *gpuResidentBinarizer) closeResources() error {
 	var closeErrors []error
+	// Lanes first. Their binding sets reference this workspace's buffers and the
+	// binarizer's image parameters, and both are closed below, so anything left
+	// holding them here reads as a live reference on a buffer being freed.
+	for slot, lane := range resident.finderLanes {
+		lane.close()
+		resident.finderLanes[slot] = nil
+	}
+	resident.finderScanStage.close()
+	resident.finderScanStage = nil
 	for input, bindings := range resident.preparedBindings {
 		closeErrors = append(closeErrors, bindings.classifier.Close(), bindings.blocks.Close())
 		delete(resident.preparedBindings, input)
@@ -1257,17 +1256,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.metadataFinishBindings, resident.metadataLDPCBindings,
 		resident.metadataPayloadBindings,
 		resident.primaryResultBindings,
-		resident.foldBindings,
-		resident.sortBindings,
-		resident.selectBindings,
-		resident.familyPoolBindings,
-		resident.groupBindings,
-		resident.contextualPoolBindings,
-		resident.cornerBindings,
-		resident.finderDecisionBindings,
-		resident.finderDirectionalRowBindings,
-		resident.finderDirectionalRetryBindings,
-		resident.finderFoldControlBindings,
 		resident.binarizerPrimaryBindings,
 		resident.moduleCountResidentBindings,
 		resident.finderGeometryBindings,
@@ -1307,17 +1295,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.metadataLDPCBindings = nil
 	resident.metadataPayloadBindings = nil
 	resident.primaryResultBindings = nil
-	resident.foldBindings = nil
-	resident.sortBindings = nil
-	resident.selectBindings = nil
-	resident.familyPoolBindings = nil
-	resident.groupBindings = nil
-	resident.contextualPoolBindings = nil
-	resident.cornerBindings = nil
-	resident.finderDecisionBindings = nil
-	resident.finderDirectionalRowBindings = nil
-	resident.finderDirectionalRetryBindings = nil
-	resident.finderFoldControlBindings = nil
 	resident.binarizerPrimaryBindings = nil
 	resident.moduleCountResidentBindings = nil
 	resident.finderGeometryBindings = nil
@@ -1399,14 +1376,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		if buffer != nil {
 			closeErrors = append(closeErrors, buffer.Close())
 		}
-	}
-	for slot, park := range resident.finderFamilyPark {
-		for _, buffer := range park {
-			if buffer != nil {
-				closeErrors = append(closeErrors, buffer.Close())
-			}
-		}
-		resident.finderFamilyPark[slot] = nil
 	}
 	clear(resident.sampleRetain[:])
 	clear(resident.sampleRetained[:])

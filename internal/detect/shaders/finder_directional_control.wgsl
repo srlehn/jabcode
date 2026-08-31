@@ -108,6 +108,12 @@ fn main() {
     scan_params[11] = 0u;
     scan_params[12] = 0u;
     scan_params[13] = SCAN_SKIP_CROSS_CHECK;
+    // One family per sweep here, so every channel maps to region zero.
+    scan_params[14] = SCAN_REGION_STRIDE;
+    scan_params[15] = 0u;
+    scan_params[16] = 0u;
+    scan_params[17] = 0u;
+    scan_params[18] = bitcast<u32>(degrees);
 
     chain_params[0] = width;
     chain_params[1] = height;
@@ -128,6 +134,8 @@ fn main() {
     put_direction(17u, direction(degrees + 90.0));
     put_direction(20u, direction(degrees + 45.0));
     put_direction(23u, direction(degrees - 45.0));
+    // Written rather than left, or the base is whatever the buffer last held.
+    chain_params[26] = 0u;
 
     let active = select(0u, line_count, gate[0] != 0u);
     scan_args[0] = active;

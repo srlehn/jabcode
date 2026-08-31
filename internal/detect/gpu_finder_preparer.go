@@ -156,7 +156,12 @@ type gpuFinderPassPreparer struct {
 	averageReduceBindings *vulki.BindingSet
 	averageBytes          [gpuFinderAverageResultSize]byte
 	retryControlKernel    *vulki.Kernel
-	retryControlBindings  *vulki.BindingSet
+	retryControlBindings  [gpuFinderScanMaxLanes]*vulki.BindingSet
+	retryControlBound     [gpuFinderScanMaxLanes]struct {
+		decision *vulki.Buffer
+		other    *vulki.Buffer
+		gate     *vulki.Buffer
+	}
 
 	pitchSamples  *vulki.Buffer
 	pitchKernel   *vulki.Kernel
@@ -559,40 +564,75 @@ func (preparer *gpuFinderPassPreparer) validateAverage() error {
 }
 
 func (preparer *gpuFinderPassPreparer) ensureRetryControl() error {
-	if preparer.retryControlBindings != nil {
-		return nil
-	}
 	resident := preparer.resident
-	if resident == nil || resident.foldSelection == nil || resident.foldRecord == nil ||
-		resident.finderDecision == nil || resident.binarizer == nil {
+	if resident == nil || resident.finderLanes[0] == nil || resident.binarizer == nil {
 		return fmt.Errorf("jabcode: resident GPU retry control has no finder decision")
 	}
-	kernel, err := preparer.kernels.finderRetryControl()
-	if err != nil {
-		return err
+	lanes := resident.finderLanes[:1]
+	if resident.finderLanes[1] != nil {
+		lanes = resident.finderLanes[:2]
 	}
-	bindings, err := kernel.NewBindings(
-		vulki.BindBuffer(0, resident.foldSelection),
-		vulki.BindBuffer(1, resident.foldRecord),
-		vulki.BindBuffer(2, resident.finderDecision),
-		vulki.BindBuffer(3, resident.binarizer.params),
-		vulki.BindBuffer(4, resident.binarizer.scanParams),
-		vulki.BindBuffer(5, resident.binarizer.chainParams),
-		vulki.BindBuffer(6, preparer.averageParams),
-		vulki.BindBuffer(7, resident.finderDecisionIndirect),
-		vulki.BindBuffer(8, resident.parkedSecondFamilyDecision()),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU retry control: %w", err)
+	if preparer.retryControlKernel == nil {
+		kernel, err := preparer.kernels.finderRetryControl()
+		if err != nil {
+			return err
+		}
+		preparer.retryControlKernel = kernel
 	}
-	preparer.retryControlKernel = kernel
-	preparer.retryControlBindings = bindings
+	for slot, lane := range lanes {
+		other := lane
+		if len(lanes) > 1 {
+			other = lanes[1-slot]
+		}
+		bound := preparer.retryControlBound[slot]
+		if preparer.retryControlBindings[slot] != nil &&
+			bound.decision == lane.decision && bound.other == other.decision &&
+			bound.gate == lane.decisionIndirect {
+			continue
+		}
+		if preparer.retryControlBindings[slot] != nil {
+			_ = preparer.retryControlBindings[slot].Close()
+			preparer.retryControlBindings[slot] = nil
+		}
+		bindings, err := preparer.retryControlKernel.NewBindings(
+			vulki.BindBuffer(0, lane.foldSelection),
+			vulki.BindBuffer(1, lane.foldRecord),
+			vulki.BindBuffer(2, lane.decision),
+			vulki.BindBuffer(3, resident.binarizer.params),
+			vulki.BindBuffer(4, resident.binarizer.scanParams),
+			vulki.BindBuffer(5, resident.binarizer.chainParams),
+			vulki.BindBuffer(6, preparer.averageParams),
+			vulki.BindBuffer(7, lane.decisionIndirect),
+			vulki.BindBuffer(8, other.decision),
+		)
+		if err != nil {
+			return fmt.Errorf("jabcode: bind resident GPU retry control lane %d: %w", slot, err)
+		}
+		preparer.retryControlBindings[slot] = bindings
+		preparer.retryControlBound[slot] = struct {
+			decision *vulki.Buffer
+			other    *vulki.Buffer
+			gate     *vulki.Buffer
+		}{lane.decision, other.decision, lane.decisionIndirect}
+	}
 	return nil
 }
 
 func (preparer *gpuFinderPassPreparer) recordRetryControl(
 	recorder *vulki.Recorder,
 	stage uint32,
+) error {
+	return preparer.recordRetryControlSlots(recorder, stage, 0)
+}
+
+// recordRetryControlSlots dispatches one control stage for the named family
+// slots before a shared barrier. Shared preparation stages use slot zero,
+// whose binding reads both family decisions; pass admission uses both slots so
+// each family updates only its own evidence.
+func (preparer *gpuFinderPassPreparer) recordRetryControlSlots(
+	recorder *vulki.Recorder,
+	stage uint32,
+	slots ...int,
 ) error {
 	if err := preparer.ensureRetryControl(); err != nil {
 		return err
@@ -608,21 +648,30 @@ func (preparer *gpuFinderPassPreparer) recordRetryControl(
 	if err := recorder.Barrier(preparer.averageParams); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU retry-control stage: %w", err)
 	}
-	if err := recorder.Dispatch(
-		preparer.retryControlKernel,
-		preparer.retryControlBindings,
-		vulki.Workgroups{X: 1, Y: 1, Z: 1},
-	); err != nil {
-		return fmt.Errorf("jabcode: dispatch resident GPU retry control: %w", err)
+	for _, slot := range slots {
+		if slot < 0 || slot >= len(preparer.retryControlBindings) ||
+			preparer.retryControlBindings[slot] == nil {
+			return fmt.Errorf("jabcode: resident GPU retry control has no lane %d", slot)
+		}
+		if err := recorder.Dispatch(
+			preparer.retryControlKernel,
+			preparer.retryControlBindings[slot],
+			vulki.Workgroups{X: 1, Y: 1, Z: 1},
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU retry control: %w", err)
+		}
 	}
-	if err := recorder.Barrier(
+	written := []*vulki.Buffer{
 		preparer.averageParams,
 		preparer.resident.binarizer.params,
 		preparer.resident.binarizer.scanParams,
 		preparer.resident.binarizer.chainParams,
-		preparer.resident.finderDecision,
-		preparer.resident.finderDecisionIndirect,
-	); err != nil {
+	}
+	for _, slot := range slots {
+		lane := preparer.resident.finderLanes[slot]
+		written = append(written, lane.decision, lane.decisionIndirect)
+	}
+	if err := recorder.Barrier(written...); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU retry control: %w", err)
 	}
 	return nil
@@ -1624,9 +1673,16 @@ func (preparer *gpuFinderPassPreparer) Close() error {
 		preparer.closeDescreen(),
 		preparer.closePitchLag(),
 	}
-	if preparer.retryControlBindings != nil {
-		closeErrors = append(closeErrors, preparer.retryControlBindings.Close())
-		preparer.retryControlBindings = nil
+	for slot, bindings := range preparer.retryControlBindings {
+		if bindings != nil {
+			closeErrors = append(closeErrors, bindings.Close())
+			preparer.retryControlBindings[slot] = nil
+		}
+		preparer.retryControlBound[slot] = struct {
+			decision *vulki.Buffer
+			other    *vulki.Buffer
+			gate     *vulki.Buffer
+		}{}
 	}
 	preparer.retryControlKernel = nil
 	if preparer.pitchBindings != nil {

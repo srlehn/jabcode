@@ -30,6 +30,10 @@ struct ChainParams {
     perpendicular: ChainDirection,
     diagonal_right: ChainDirection,
     diagonal_left: ChainDirection,
+
+    // Where this family's records begin. A chain reading from zero would
+    // consume whichever family owns region zero.
+    record_base: u32,
 }
 
 struct DirectionalRecords { data: array<u32> }

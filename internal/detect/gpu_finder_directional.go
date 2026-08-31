@@ -46,6 +46,32 @@ type finderRunsGeometry struct {
 // truncated list.
 const gpuFinderDirectionalCapacity = 1 << 18
 
+// gpuFinderScanRegions is how many families one combined scan records for, each
+// with the full capacity and its own counters. A shared stream would give both
+// families one overflow, so a noisy one could truncate its sibling's list or
+// leave it looking covered on records never written.
+const gpuFinderScanRegions = 2
+
+// gpuFinderScanCounterWords is one region's block: total, strict, square and
+// windows.
+const gpuFinderScanCounterWords = 4
+
+// The scan controls take the region stride from Go so the record buffer's size
+// and the bound the scan clamps to cannot drift apart.
+func gpuFinderScanControlSource() string {
+	return gpuFinderScanRegionStride() + finderScanControlWGSL
+}
+
+func gpuFinderDirectionalControlSource() string {
+	return gpuFinderScanRegionStride() + finderDirectionalControlWGSL
+}
+
+func gpuFinderScanRegionStride() string {
+	return fmt.Sprintf(
+		"const SCAN_REGION_STRIDE: u32 = %du;\n\n", gpuFinderDirectionalCapacity,
+	)
+}
+
 // gpuFinderDirectionalCompactCapacity bounds the candidates one direction may
 // hand back after the device has compacted them, and is set to everything the
 // host could consume: a scan retains at most maxFinderPatterns survivors and
@@ -105,7 +131,11 @@ const (
 )
 
 const (
-	gpuFinderDirectionalRecordBytes  = gpuFinderDirectionalCapacity * finderWindowRecordWords * 4
+	// One region per family in one allocation: the allocation keeps binding and
+	// lifetime single, the regions keep overflow independent.
+	gpuFinderDirectionalRegionBytes  = gpuFinderDirectionalCapacity * finderWindowRecordWords * 4
+	gpuFinderDirectionalRecordBytes  = gpuFinderScanRegions * gpuFinderDirectionalRegionBytes
+	gpuFinderDirectionalCounterBytes = gpuFinderScanRegions * gpuFinderScanCounterWords * 4
 	gpuFinderDirectionalOutcomeBytes = gpuFinderDirectionalCompactCapacity * gpuFinderChainOutcomeWords * 4
 	gpuFinderDirectionalPrefixBytes  = gpuFinderDirectionalPrefixCapacity * gpuFinderChainOutcomeWords * 4
 	// Three workgroup counts for the indirect dispatch plus the invocation
@@ -113,9 +143,11 @@ const (
 	gpuFinderDirectionalArgsBytes = 4 * 4
 	// The common block, six sweep-basis scalars and four directions of three
 	// scalars each, all native f32.
-	gpuFinderDirectionalChainParamsBytes = gpuFinderChainParamsSize + 6*4 + 4*3*4
+	// The common block, six sweep-basis scalars, four directions of three
+	// scalars each, and the record base this family's chain reads from.
+	gpuFinderDirectionalChainParamsBytes = gpuFinderChainParamsSize + 6*4 + 4*3*4 + 4
 	gpuFinderDirectionalRetainedBytes    = gpuFinderDirectionalRecordBytes +
-		finderWindowCounterCount*4 + finderScanParamsBytes +
+		gpuFinderDirectionalCounterBytes + finderScanParamsBytes +
 		gpuFinderDirectionalOutcomeBytes + gpuFinderDirectionalChainParamsBytes +
 		gpuFinderDirectionalSummaryBytes + gpuFinderDirectionalArgsBytes
 )
@@ -165,7 +197,7 @@ func (b *gpuBinarizer) scanDirectionHits(
 	); err != nil {
 		return sweep, fmt.Errorf("jabcode: update GPU directional scan parameters: %w", err)
 	}
-	if err := recorder.Fill(b.dirCounters, 0, finderWindowCounterCount*4, 0); err != nil {
+	if err := recorder.Fill(b.dirCounters, 0, gpuFinderDirectionalCounterBytes, 0); err != nil {
 		return sweep, fmt.Errorf("jabcode: clear GPU directional scan counters: %w", err)
 	}
 	if err := recorder.Barrier(b.packedMasks); err != nil {
@@ -400,7 +432,7 @@ func (b *gpuBinarizer) recordDirectionalSweep(
 	); err != nil {
 		return fmt.Errorf("jabcode: update GPU directional batch scan parameters: %w", err)
 	}
-	if err := recorder.Fill(b.dirCounters, 0, finderWindowCounterCount*4, 0); err != nil {
+	if err := recorder.Fill(b.dirCounters, 0, gpuFinderDirectionalCounterBytes, 0); err != nil {
 		return fmt.Errorf("jabcode: clear GPU directional batch counters: %w", err)
 	}
 	if err := recorder.Barrier(b.packedMasks, b.dirParams, b.dirCounters); err != nil {
@@ -494,7 +526,7 @@ func (b *gpuBinarizer) recordResidentDirectionalSweep(
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU directional control: %w", err)
 	}
-	if err := recorder.Fill(b.dirCounters, 0, finderWindowCounterCount*4, 0); err != nil {
+	if err := recorder.Fill(b.dirCounters, 0, gpuFinderDirectionalCounterBytes, 0); err != nil {
 		return fmt.Errorf("jabcode: clear resident GPU directional counters: %w", err)
 	}
 	if err := recorder.Fill(b.dirSummary, 0, gpuFinderDirectionalSummaryBytes, 0); err != nil {
@@ -637,7 +669,7 @@ func (b *gpuBinarizer) ensureDirectionalBuffers(kernel *vulki.Kernel) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU directional scan records: %w", err)
 	}
-	counters, err := b.device.NewBuffer(finderWindowCounterCount * 4)
+	counters, err := b.device.NewBuffer(gpuFinderDirectionalCounterBytes)
 	if err != nil {
 		_ = records.Close()
 		return fmt.Errorf("jabcode: allocate GPU directional scan counters: %w", err)
@@ -663,7 +695,7 @@ func (b *gpuBinarizer) ensureDirectionalBuffers(kernel *vulki.Kernel) error {
 	b.dirRecords, b.dirCounters, b.dirParams, b.dirBindings = records, counters, params, bindings
 	if b.onRetainedAllocation != nil {
 		b.onRetainedAllocation(uint64(gpuFinderDirectionalRecordBytes +
-			finderWindowCounterCount*4 + finderScanParamsBytes))
+			gpuFinderDirectionalCounterBytes + finderScanParamsBytes))
 	}
 	return nil
 }
@@ -861,6 +893,15 @@ func directionalScanParams(width, height int, channelMask uint32, geom finderRun
 	// run_capacity and plane_words belong to the boundary prototypes and the
 	// bitplane layout; neither applies here.
 	put(13, finderScanSkipCrossCheck)
+	// One family, so every channel records into region zero. Written rather than
+	// left, or a previous device sweep's map sends these into the other region.
+	put(14, gpuFinderDirectionalCapacity)
+	for channel := range finderScanChannels {
+		put(15+channel, 0)
+	}
+	// Only the device chain control reads the angle; a host sweep writes its own
+	// walk basis into the chain parameters directly.
+	put(18, 0)
 	return params
 }
 
@@ -905,6 +946,8 @@ func directionalChainParams(
 		put(offset+8, direction.pxPerSample)
 		offset += 12
 	}
+	// Region zero, matching directionalScanParams.
+	binary.LittleEndian.PutUint32(params[offset:], 0)
 	return params
 }
 

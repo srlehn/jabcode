@@ -269,19 +269,26 @@ fn flush_block(origin: vec2<f32>, channel: u32, key: u32, n: u32, lane: u32) {
     if square {
         atomicAdd(&block_square, 1u);
     }
+    // Each region has its own counter block and slice, so two channels scanned
+    // in one dispatch stay two independent streams.
+    let region = region_of(channel);
+    let region_base = region * params.region_stride;
+    let region_counter = region * 4u;
     workgroupBarrier();
     if lane == 0u {
         let total = atomicLoad(&block_slot);
-        block_base = atomicAdd(&counters[0], total);
-        atomicAdd(&counters[1], atomicLoad(&block_strict));
-        atomicAdd(&counters[2], atomicLoad(&block_square));
-        atomicAdd(&counters[3], atomicLoad(&block_windows));
+        block_base = atomicAdd(&counters[region_counter], total);
+        atomicAdd(&counters[region_counter + 1u], atomicLoad(&block_strict));
+        atomicAdd(&counters[region_counter + 2u], atomicLoad(&block_square));
+        atomicAdd(&counters[region_counter + 3u], atomicLoad(&block_windows));
     }
     workgroupBarrier();
     if hit {
         let index = block_base + local;
-        if (index + 1u) * RECORD <= arrayLength(&survivors) {
-            let at = index * RECORD;
+        // Bounded by this region, so a full one cannot reach into the next.
+        if index < params.region_stride &&
+            (region_base + index + 1u) * RECORD <= arrayLength(&survivors) {
+            let at = (region_base + index) * RECORD;
             survivors[at] = key | (evidence << EVIDENCE_SHIFT);
             for (var k = 0u; k < 6u; k++) {
                 survivors[at + 1u + k] = b[k];

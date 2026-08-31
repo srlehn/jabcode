@@ -382,9 +382,13 @@ const (
 	finderEvidenceBits = 30
 )
 
-// finderScanParamsWords is the Params struct in shaders/finder_scan_params.wgsl,
-// fourteen scalars with no padding between them.
-const finderScanParamsWords = 14
+// finderScanParamsWords is the Params struct in shaders/finder_scan_params.wgsl:
+// fourteen scalars with no padding, then the region stride and one region index
+// per scan channel.
+const finderScanParamsWords = 14 + 1 + finderScanChannels + 1
+
+// finderScanChannels is how many channels a sweep can carry, one per plane.
+const finderScanChannels = 3
 
 // finderScanEmitUnconfirmed is FLAG_EMIT_UNCONFIRMED in the same file: the fused
 // window kernels record every window that passed along the scan line, confirmed
@@ -658,7 +662,7 @@ func (set *gpuDecodeKernels) finderDispatchArgs() (*vulki.Kernel, error) {
 func (set *gpuDecodeKernels) finderDirectionalControl() (*vulki.Kernel, error) {
 	return set.kernel(
 		"finder directional control",
-		finderDirectionalControlWGSL,
+		gpuFinderDirectionalControlSource(),
 		[]vulki.BindingLayout{
 			{Binding: 0, Access: vulki.BufferReadOnly},
 			{Binding: 1, Access: vulki.BufferReadOnly},
@@ -667,6 +671,42 @@ func (set *gpuDecodeKernels) finderDirectionalControl() (*vulki.Kernel, error) {
 			{Binding: 4, Access: vulki.BufferReadWrite},
 			{Binding: 5, Access: vulki.BufferReadWrite},
 			{Binding: 6, Access: vulki.BufferReadOnly},
+		},
+	)
+}
+
+// finderScanControl configures the sweep both families share for one direction.
+func (set *gpuDecodeKernels) finderScanControl() (*vulki.Kernel, error) {
+	return set.kernel(
+		"finder scan control",
+		gpuFinderScanControlSource(),
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadOnly},
+			{Binding: 1, Access: vulki.BufferReadOnly},
+			{Binding: 2, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
+			{Binding: 4, Access: vulki.BufferReadWrite},
+			{Binding: 5, Access: vulki.BufferReadWrite},
+			{Binding: 6, Access: vulki.BufferReadOnly},
+		},
+	)
+}
+
+// finderChainControl configures one family's chain over that shared output. One
+// runs per active lane between the same pair of barriers.
+func (set *gpuDecodeKernels) finderChainControl() (*vulki.Kernel, error) {
+	return set.kernel(
+		"finder chain control",
+		finderChainControlWGSL,
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadOnly},
+			{Binding: 1, Access: vulki.BufferReadOnly},
+			{Binding: 2, Access: vulki.BufferReadOnly},
+			{Binding: 3, Access: vulki.BufferReadWrite},
+			{Binding: 4, Access: vulki.BufferReadWrite},
+			{Binding: 5, Access: vulki.BufferReadOnly},
+			{Binding: 6, Access: vulki.BufferReadOnly},
+			{Binding: 7, Access: vulki.BufferReadWrite},
 		},
 	)
 }

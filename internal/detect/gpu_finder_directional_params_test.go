@@ -48,6 +48,11 @@ func TestDirectionalScanParamsSelectTheRouteContract(t *testing.T) {
 		{"qLo", word(8), math.Float32bits(geom.qLo)},
 		{"qStep", word(9), math.Float32bits(geom.qStep)},
 		{"line count", word(10), uint32(geom.lineCount)},
+		{"region stride", word(14), gpuFinderDirectionalCapacity},
+		{"channel zero region", word(15), 0},
+		{"channel one region", word(16), 0},
+		{"channel two region", word(17), 0},
+		{"direction", word(18), 0},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s word is %#x, want %#x", c.name, c.got, c.want)

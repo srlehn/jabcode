@@ -964,6 +964,13 @@ func finderScanParams(
 	binary.LittleEndian.PutUint32(params[44:], uint32(capacity))
 	binary.LittleEndian.PutUint32(params[48:], uint32(planeWords))
 	binary.LittleEndian.PutUint32(params[52:], flags)
+	// One family here, so every channel records into region zero and the stride
+	// is the whole capacity. The scan clamps writes to the stride, so leaving it
+	// zero would drop every record.
+	binary.LittleEndian.PutUint32(params[56:], uint32(gpuFinderDirectionalCapacity))
+	for channel := range finderScanChannels {
+		binary.LittleEndian.PutUint32(params[60+channel*4:], 0)
+	}
 	return params
 }
 

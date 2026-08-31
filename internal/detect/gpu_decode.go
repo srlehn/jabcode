@@ -1262,6 +1262,7 @@ func (session *GPUDecodeSession) DownloadLevel(level int) (*core.Bitmap, error) 
 // final message parsing can still need resident pixels.
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	variants []wire.Variant,
+	families FinderFamilySet,
 	mode int,
 ) error {
 	workspace, err := session.enter()
@@ -1318,7 +1319,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			return fmt.Errorf("jabcode: prepare GPU primary level %d: %w", level, err)
 		}
 		if err := ctx.resident.foldLocateBatchResidentInto(
-			variants, nil, ctx.preparer, workspace.primaryResults,
+			variants, families, nil, ctx.preparer, workspace.primaryResults,
 			uint64(level*gpuPrimaryResultBatchBytes),
 		); err != nil {
 			return fmt.Errorf("jabcode: record GPU primary level %d: %w", level, err)
@@ -1444,6 +1445,7 @@ func (session *GPUDecodeSession) releaseUnusedPrimaryLevels() {
 func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	level int,
 	variants []wire.Variant,
+	families FinderFamilySet,
 	mode int,
 	quit func() bool,
 ) (detector *PrimaryDetector, batch PrimaryBatch, release func(), err error) {
@@ -1517,7 +1519,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		return nil, batch, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
 	}
 	out, err := ctx.resident.foldLocateBatchResident(
-		variants, quit, ctx.preparer, nil, 0,
+		variants, families, quit, ctx.preparer, nil, 0,
 	)
 	if err != nil {
 		return nil, batch, nil, err

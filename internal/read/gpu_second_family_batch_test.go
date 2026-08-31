@@ -81,7 +81,9 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 			}
 			variants := []wire.Variant{wire.ISO23634}
 			d, batch, release, err := session.DecodeLevelCurrentBatch(
-				0, variants, detect.IntensiveDetect, nil,
+				0, variants,
+				finderFamiliesForCapabilities(wire.ISO23634.Mask()|wire.BSI.Mask()),
+				detect.IntensiveDetect, nil,
 			)
 			if err != nil {
 				t.Fatalf("run the resident batch: %v", err)
@@ -136,6 +138,72 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 					t.Errorf("both families weighed left families %#x host %v",
 						families, host)
 				}
+			}
+		})
+	}
+}
+
+// TestResidentBatchHonoursTheCallersFamilySet holds the batch to what it was
+// asked for in both directions. An excluded second family must stay untouched,
+// while restricting the graph to the current family must still do useful work.
+func TestResidentBatchHonoursTheCallersFamilySet(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		format       wire.Encoding
+		wantAttempts bool
+	}{
+		{"an excluded BSI family stays untouched", wire.EncodeBSI, false},
+		{"the current family still locates", wire.EncodeISO23634, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img, err := encode.Run(encode.Config{
+				Colors:         8,
+				ModuleSize:     12,
+				Format:         tc.format,
+				SymbolNumber:   1,
+				SymbolVersions: []image.Point{{X: 8, Y: 8}},
+			}, []byte("resident current-only family"))
+			if err != nil {
+				t.Fatalf("encode the batch symbol: %v", err)
+			}
+			device, err := vulki.Open()
+			if err != nil {
+				t.Skipf("Vulkan unavailable: %v", err)
+			}
+			session, err := detect.NewGPUDecodeSessionWithDevice(
+				device, core.BitmapFromImage(img), 1,
+			)
+			if err != nil {
+				_ = device.Close()
+				t.Fatalf("new GPU family-set session: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := session.Close(); err != nil {
+					t.Errorf("close GPU family-set session: %v", err)
+				}
+				if err := device.Close(); err != nil {
+					t.Errorf("close GPU family-set device: %v", err)
+				}
+			})
+			if err := session.WaitReplayKernels(); err != nil {
+				t.Fatalf("compile GPU family-set kernels: %v", err)
+			}
+			current := wire.ISO23634.Mask()
+			_, batch, release, err := session.DecodeLevelCurrentBatch(
+				0, []wire.Variant{wire.ISO23634}, finderFamiliesForCapabilities(current),
+				detect.IntensiveDetect, nil,
+			)
+			if err != nil {
+				t.Fatalf("run the resident batch: %v", err)
+			}
+			defer release()
+			if batch.Second.Have || batch.Second.Weighed {
+				t.Errorf("a family the caller excluded was weighed anyway:"+
+					" have %v weighed %v", batch.Second.Have, batch.Second.Weighed)
+			}
+			if got := len(batch.Attempts) > 0; got != tc.wantAttempts {
+				t.Errorf("current family attempts = %d, want any = %v",
+					len(batch.Attempts), tc.wantAttempts)
 			}
 		})
 	}

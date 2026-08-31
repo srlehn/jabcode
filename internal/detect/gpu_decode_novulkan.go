@@ -102,6 +102,7 @@ func (session *GPUDecodeSession) DownloadLevel(level int) (*core.Bitmap, error) 
 func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	level int,
 	variants []wire.Variant,
+	families FinderFamilySet,
 	mode int,
 	quit func() bool,
 ) (*PrimaryDetector, PrimaryBatch, func(), error) {
@@ -110,6 +111,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	variants []wire.Variant,
+	families FinderFamilySet,
 	mode int,
 ) error {
 	return errGPUDecodeUnavailable

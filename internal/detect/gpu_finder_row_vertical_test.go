@@ -92,7 +92,12 @@ func rowFoldSession(t *testing.T, verify func(t *testing.T, pass rowFoldPass)) {
 // summary. The resident batch builds the same region inside its own fold.
 func (pass rowFoldPass) rowSource(t *testing.T) (gpuFinderFoldSource, func()) {
 	t.Helper()
+	lane, err := pass.resident.leadLaneLocked()
+	if err != nil {
+		t.Fatalf("take the lead finder lane: %v", err)
+	}
 	bindings, err := pass.resident.newFinderAssemblyCountBindings(
+		lane,
 		pass.resident.binarizer.rowCompacted, pass.resident.binarizer.rowSummary,
 	)
 	if err != nil {
@@ -125,7 +130,12 @@ func (pass rowFoldPass) verticalSource(t *testing.T) (gpuFinderFoldSource, func(
 	if len(sweeps) != 1 || !sweeps[0].resident {
 		t.Fatal("the column sweep left nothing resident to fold")
 	}
+	lane, err := pass.resident.leadLaneLocked()
+	if err != nil {
+		t.Fatalf("take the lead finder lane: %v", err)
+	}
 	bindings, err := pass.resident.newFinderAssemblyCountBindings(
+		lane,
 		pass.resident.binarizer.dirBatchOutcomes, pass.resident.binarizer.dirBatchSummary,
 	)
 	if err != nil {

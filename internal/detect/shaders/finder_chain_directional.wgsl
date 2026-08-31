@@ -22,7 +22,8 @@ struct DirectionalSeed { cx: f32, cy: f32, ms: f32 }
 // seek the same five-run signature, so they share this and differ only in
 // which channel produced it and what has to confirm it.
 fn directional_seed(idx: u32) -> DirectionalSeed {
-    let at = idx * 8u;
+    // Relative to this family's region, not the buffer.
+    let at = (chain_params.record_base + idx) * 8u;
     let line = (records.data[at] & EVIDENCE_MASK) / 3u;
     let q = (chain_params.geom_q_lo + (f32(line) * chain_params.geom_q_step));
     let along = (

@@ -12,6 +12,11 @@ func (b *gpuBinarizer) bindDirectionalBSIChain(
 	return nil, nil
 }
 
+// finderChainDirectionalFor has one family to pick from in this build.
+func (set *gpuDecodeKernels) finderChainDirectionalFor(int) (*vulki.Kernel, error) {
+	return set.finderChainDirectional()
+}
+
 func (b *gpuBinarizer) directionalChainFor(int) (*vulki.Kernel, *vulki.BindingSet) {
 	kernel, err := b.kernels.finderChainDirectional()
 	if err != nil {

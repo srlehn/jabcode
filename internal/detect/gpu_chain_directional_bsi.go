@@ -38,6 +38,15 @@ func (b *gpuBinarizer) bindDirectionalBSIChain(
 // directionalChainFor selects the chain that seeks on the given channel. A
 // channel no compiled family seeks on returns nil bindings and the caller
 // reports it rather than sweeping with the wrong signature's kernel.
+// finderChainDirectionalFor picks the chain kernel a seek channel is read by,
+// without the binding set that goes with it: a lane brings its own.
+func (set *gpuDecodeKernels) finderChainDirectionalFor(channel int) (*vulki.Kernel, error) {
+	if channel == bsiFamilySeekChannel {
+		return set.finderChainDirectionalBSI()
+	}
+	return set.finderChainDirectional()
+}
+
 func (b *gpuBinarizer) directionalChainFor(channel int) (*vulki.Kernel, *vulki.BindingSet) {
 	if channel == bsiFamilySeekChannel {
 		kernel, err := b.kernels.finderChainDirectionalBSI()

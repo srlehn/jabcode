@@ -87,6 +87,15 @@ var finderDispatchArgsWGSL string
 //go:embed shaders/finder_directional_control.wgsl
 var finderDirectionalControlWGSL string
 
+// The directional control split in two: the scan half configures the sweep both
+// families share, the chain half one family's consumption of it.
+
+//go:embed shaders/finder_scan_control.wgsl
+var finderScanControlWGSL string
+
+//go:embed shaders/finder_chain_control.wgsl
+var finderChainControlWGSL string
+
 //go:embed shaders/binarizer_primary_control.wgsl
 var binarizerPrimaryControlWGSL string
 

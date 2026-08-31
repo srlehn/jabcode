@@ -247,48 +247,6 @@ func (resident *gpuResidentBinarizer) initializeFinderFold() error {
 	if err != nil {
 		return err
 	}
-	resident.cornerBindings, err = resident.cornerKernel.NewBindings(
-		vulki.BindBuffer(0, resident.cornerParams),
-		vulki.BindBuffer(1, resident.foldSelection),
-		vulki.BindBuffer(2, resident.familyPool),
-		vulki.BindBuffer(3, resident.familyPoolRecord),
-		vulki.BindBuffer(4, resident.cornerRecord),
-		vulki.BindBuffer(5, resident.contextualPool),
-		vulki.BindBuffer(6, resident.contextualPoolRecord),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder corner: %w", err)
-	}
-	resident.familyPoolBindings, err = resident.poolKernel.NewBindings(
-		vulki.BindBuffer(0, resident.familyPoolParams),
-		vulki.BindBuffer(1, resident.foldPatterns),
-		vulki.BindBuffer(2, resident.foldRecord),
-		vulki.BindBuffer(3, resident.familyPool),
-		vulki.BindBuffer(4, resident.familyPoolRecord),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder family pool: %w", err)
-	}
-	resident.groupBindings, err = resident.poolKernel.NewBindings(
-		vulki.BindBuffer(0, resident.groupParams),
-		vulki.BindBuffer(1, resident.foldWeak),
-		vulki.BindBuffer(2, resident.foldRecord),
-		vulki.BindBuffer(3, resident.contextualGroups),
-		vulki.BindBuffer(4, resident.contextualGroupsRecord),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder seed grouping: %w", err)
-	}
-	resident.contextualPoolBindings, err = resident.poolKernel.NewBindings(
-		vulki.BindBuffer(0, resident.contextualParams),
-		vulki.BindBuffer(1, resident.contextualGroups),
-		vulki.BindBuffer(2, resident.contextualGroupsRecord),
-		vulki.BindBuffer(3, resident.contextualPool),
-		vulki.BindBuffer(4, resident.contextualPoolRecord),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder contextual pool: %w", err)
-	}
 	resident.foldKernel, err = resident.kernels.finderFold()
 	if err != nil {
 		return err
@@ -297,36 +255,9 @@ func (resident *gpuResidentBinarizer) initializeFinderFold() error {
 	if err != nil {
 		return err
 	}
-	resident.sortBindings, err = resident.sortKernel.NewBindings(
-		vulki.BindBuffer(0, resident.foldParams),
-		vulki.BindBuffer(1, resident.foldCandidates),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder order: %w", err)
-	}
 	resident.selectKernel, err = resident.kernels.finderSelect()
 	if err != nil {
 		return err
-	}
-	resident.selectBindings, err = resident.selectKernel.NewBindings(
-		vulki.BindBuffer(0, resident.foldParams),
-		vulki.BindBuffer(1, resident.foldPatterns),
-		vulki.BindBuffer(2, resident.foldRecord),
-		vulki.BindBuffer(3, resident.foldSelection),
-		vulki.BindBuffer(4, resident.contextualPoolRecord),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder selection: %w", err)
-	}
-	resident.foldBindings, err = resident.foldKernel.NewBindings(
-		vulki.BindBuffer(0, resident.foldParams),
-		vulki.BindBuffer(1, resident.foldCandidates),
-		vulki.BindBuffer(2, resident.foldPatterns),
-		vulki.BindBuffer(3, resident.foldRecord),
-		vulki.BindBuffer(4, resident.foldWeak),
-	)
-	if err != nil {
-		return fmt.Errorf("jabcode: bind resident GPU finder fold: %w", err)
 	}
 	return nil
 }
@@ -336,23 +267,36 @@ func (resident *gpuResidentBinarizer) initializeFinderFold() error {
 // the chain wrote them: the batched retry keeps a region per direction, a
 // single sweep keeps one, and neither is copied here.
 func (resident *gpuResidentBinarizer) newFinderAssemblyBindings(
+	lane *gpuFinderLane,
 	outcomes *vulki.Buffer,
 ) (*vulki.BindingSet, error) {
-	return resident.newFinderAssemblyCountBindings(outcomes, outcomes)
+	return resident.newFinderAssemblyCountBindings(lane, outcomes, outcomes)
 }
 
 // newFinderAssemblyCountBindings lets an assembly source take its length from
 // an earlier device stage. A host-counted source binds the outcome buffer in
 // both positions because the count binding is unreachable in that mode.
+// The assembly is a lane's stage. Only the outcomes and their counts are
+// shared, being what the scan and chain already produced; binding it over
+// another lane's parameters would have one family's fold control configure it
+// while it filled the other's candidates.
 func (resident *gpuResidentBinarizer) newFinderAssemblyCountBindings(
+	lane *gpuFinderLane,
 	outcomes, counts *vulki.Buffer,
 ) (*vulki.BindingSet, error) {
+	if err := finderLaneManifest(
+		lane, "assembly", []*vulki.Buffer{outcomes, counts},
+		lane.assemblyParams, outcomes, lane.foldCandidates,
+		lane.foldParams, lane.assemblyRecord, counts,
+	); err != nil {
+		return nil, err
+	}
 	bindings, err := resident.assemblyKernel.NewBindings(
-		vulki.BindBuffer(0, resident.assemblyParams),
+		vulki.BindBuffer(0, lane.assemblyParams),
 		vulki.BindBuffer(1, outcomes),
-		vulki.BindBuffer(2, resident.foldCandidates),
-		vulki.BindBuffer(3, resident.foldParams),
-		vulki.BindBuffer(4, resident.assemblyRecord),
+		vulki.BindBuffer(2, lane.foldCandidates),
+		vulki.BindBuffer(3, lane.foldParams),
+		vulki.BindBuffer(4, lane.assemblyRecord),
 		vulki.BindBuffer(5, counts),
 	)
 	if err != nil {
@@ -450,7 +394,7 @@ func (resident *gpuResidentBinarizer) FoldFinderCandidates(
 	contextualTypes [4]bool,
 ) (gpuFinderFoldResult, error) {
 	var result gpuFinderFoldResult
-	if resident == nil || resident.closed || resident.foldBindings == nil {
+	if resident == nil || resident.closed || resident.foldKernel == nil {
 		return result, fmt.Errorf("jabcode: resident GPU binarizer is closed")
 	}
 	if len(candidates) > gpuFinderDirectionalCompactCapacity {
@@ -659,72 +603,100 @@ func (resident *gpuResidentBinarizer) recordFinderOutcomes(
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU finder assembly: %w", err)
 	}
-	return resident.recordFinderFold(recorder, true, indirect)
+	lane, err := resident.leadLaneLocked()
+	if err != nil {
+		return err
+	}
+	return resident.recordFinderFold(recorder, lane, true, indirect)
 }
 
-// recordResidentFinderOutcomes records the production locate's fixed source
-// sequence without host parameter updates. The device cursor selects the row,
-// row-plus-column and retry source layouts in traversal order; bindings still
-// name the resident outcome and count buffers each assembly reads.
-func (resident *gpuResidentBinarizer) recordResidentFinderOutcomes(
+// recordResidentFinderOutcomesLanes records the assembly and fold graph by
+// dependency stage across every active family. Sibling dispatches are emitted
+// consecutively and one barrier makes all their outputs visible to the next
+// stage, so disjoint lanes are eligible to overlap instead of one family
+// completing the whole graph before the other starts.
+func (resident *gpuResidentBinarizer) recordResidentFinderOutcomesLanes(
 	recorder *vulki.Recorder,
-	sources []*vulki.BindingSet,
-	indirect *vulki.Buffer,
+	lanes []*gpuFinderLane,
+	sources [][]*vulki.BindingSet,
+	indirect []*vulki.Buffer,
 ) error {
-	if len(sources) == 0 {
-		return fmt.Errorf("jabcode: resident GPU finder fold needs an assembly source")
+	if len(lanes) == 0 || len(sources) != len(lanes) || len(indirect) != len(lanes) {
+		return fmt.Errorf("jabcode: resident GPU finder lane fold shape is invalid")
 	}
 	control, err := resident.kernels.finderFoldControl()
 	if err != nil {
 		return err
 	}
-	for _, source := range sources {
-		if source == nil {
-			return fmt.Errorf("jabcode: resident GPU finder fold has no source bindings")
+	maxSources := 0
+	for index, laneSources := range sources {
+		if len(laneSources) == 0 {
+			return fmt.Errorf("jabcode: resident GPU finder lane %d has no assembly source", index)
 		}
-		if err := recorder.Dispatch(
-			control,
-			resident.finderFoldControlBindings,
-			vulki.Workgroups{X: 1, Y: 1, Z: 1},
-		); err != nil {
-			return fmt.Errorf("jabcode: dispatch resident GPU finder fold control: %w", err)
+		if len(laneSources) > maxSources {
+			maxSources = len(laneSources)
 		}
-		if err := recorder.Barrier(
-			resident.finderFoldCursor,
-			resident.foldParams,
-			resident.assemblyParams,
-			resident.familyPoolParams,
-			resident.groupParams,
-			resident.contextualParams,
-			resident.cornerParams,
-			resident.assemblyRecord,
-		); err != nil {
+	}
+	for sourceIndex := 0; sourceIndex < maxSources; sourceIndex++ {
+		configured := make([]*vulki.Buffer, 0, 8*len(lanes))
+		for laneIndex, lane := range lanes {
+			if sourceIndex >= len(sources[laneIndex]) {
+				continue
+			}
+			if sources[laneIndex][sourceIndex] == nil {
+				return fmt.Errorf("jabcode: resident GPU finder lane has no source bindings")
+			}
+			if err := recorder.Dispatch(
+				control, lane.bindings.foldControl,
+				vulki.Workgroups{X: 1, Y: 1, Z: 1},
+			); err != nil {
+				return fmt.Errorf("jabcode: dispatch resident GPU finder fold control: %w", err)
+			}
+			configured = append(configured,
+				lane.foldCursor, lane.foldParams, lane.assemblyParams,
+				lane.familyPoolParams, lane.groupParams, lane.contextualParams,
+				lane.cornerParams, lane.assemblyRecord,
+			)
+		}
+		if err := recorder.Barrier(configured...); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU finder fold control: %w", err)
 		}
-		if err := recordFinderDispatch(
-			recorder, resident.assemblyKernel, source, indirect,
-		); err != nil {
-			return fmt.Errorf("jabcode: dispatch resident GPU finder assembly: %w", err)
+
+		assembled := make([]*vulki.Buffer, 0, 3*len(lanes))
+		for laneIndex, lane := range lanes {
+			if sourceIndex >= len(sources[laneIndex]) {
+				continue
+			}
+			if err := recordFinderDispatch(
+				recorder, resident.assemblyKernel,
+				sources[laneIndex][sourceIndex], indirect[laneIndex],
+			); err != nil {
+				return fmt.Errorf("jabcode: dispatch resident GPU finder assembly: %w", err)
+			}
+			assembled = append(assembled, lane.foldCandidates, lane.foldParams, lane.assemblyRecord)
 		}
-		if err := recorder.Barrier(
-			resident.foldCandidates, resident.foldParams, resident.assemblyRecord,
-		); err != nil {
+		if err := recorder.Barrier(assembled...); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU finder assembly source: %w", err)
 		}
 	}
-	if err := recorder.Fill(
-		resident.contextualGroupsRecord, 0, gpuFinderPoolWords*4, 0,
-	); err != nil {
-		return fmt.Errorf("jabcode: clear resident GPU finder seed groups: %w", err)
+
+	ready := make([]*vulki.Buffer, 0, 8*len(lanes))
+	for _, lane := range lanes {
+		if err := recorder.Fill(
+			lane.contextualGroupsRecord, 0, gpuFinderPoolWords*4, 0,
+		); err != nil {
+			return fmt.Errorf("jabcode: clear resident GPU finder seed groups: %w", err)
+		}
+		ready = append(ready,
+			lane.foldCandidates, lane.foldParams, lane.assemblyRecord,
+			lane.familyPoolParams, lane.groupParams, lane.contextualParams,
+			lane.contextualGroupsRecord, lane.cornerParams,
+		)
 	}
-	if err := recorder.Barrier(
-		resident.foldCandidates, resident.foldParams, resident.assemblyRecord,
-		resident.familyPoolParams, resident.groupParams, resident.contextualParams,
-		resident.contextualGroupsRecord, resident.cornerParams,
-	); err != nil {
+	if err := recorder.Barrier(ready...); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU finder assembly: %w", err)
 	}
-	return resident.recordFinderFold(recorder, true, indirect)
+	return resident.recordFinderFoldLanes(recorder, lanes, indirect)
 }
 
 // FoldFinderOutcomes runs the assembly, ordering, fold and selection over the
@@ -750,7 +722,7 @@ func (resident *gpuResidentBinarizer) FoldFinderOutcomes(
 	mirror bool,
 ) (gpuFinderFoldResult, error) {
 	var result gpuFinderFoldResult
-	if resident == nil || resident.closed || resident.foldBindings == nil {
+	if resident == nil || resident.closed || resident.foldKernel == nil {
 		return result, fmt.Errorf("jabcode: resident GPU binarizer is closed")
 	}
 	if err := validateGPUFinderFoldSources(sources); err != nil {
@@ -797,7 +769,7 @@ func (resident *gpuResidentBinarizer) MaterializeFinderPool() ([]FinderPattern, 
 	}
 	resident.mu.Lock()
 	defer resident.mu.Unlock()
-	if resident.closed || resident.familyPoolBindings == nil {
+	if resident.closed || resident.poolKernel == nil {
 		return nil, false
 	}
 	if resident.finderPoolMirrored {
@@ -927,7 +899,7 @@ func (resident *gpuResidentBinarizer) claimFinderPoolShare() bool {
 // where that locate begins and nowhere else: clearing them per direction would
 // leave the missing-corner search with only the direction that lost the corner.
 func (resident *gpuResidentBinarizer) ResetFinderPools() error {
-	if resident == nil || resident.closed || resident.familyPoolBindings == nil {
+	if resident == nil || resident.closed || resident.poolKernel == nil {
 		return fmt.Errorf("jabcode: resident GPU binarizer is closed")
 	}
 	resident.mu.Lock()
@@ -974,24 +946,25 @@ func (resident *gpuResidentBinarizer) ResetFinderPools() error {
 // own decision without making a host result the stage boundary.
 func (resident *gpuResidentBinarizer) recordFinderFold(
 	recorder *vulki.Recorder,
+	lane *gpuFinderLane,
 	assembled bool,
 	indirect *vulki.Buffer,
 ) error {
 	if err := recordFinderDispatch(
-		recorder, resident.sortKernel, resident.sortBindings, indirect,
+		recorder, resident.sortKernel, lane.bindings.sort, indirect,
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU finder order: %w", err)
 	}
-	if err := recorder.Barrier(resident.foldCandidates); err != nil {
+	if err := recorder.Barrier(lane.foldCandidates); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU finder order: %w", err)
 	}
 	if err := recordFinderDispatch(
-		recorder, resident.foldKernel, resident.foldBindings, indirect,
+		recorder, resident.foldKernel, lane.bindings.fold, indirect,
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU finder fold: %w", err)
 	}
 	if err := recorder.Barrier(
-		resident.foldPatterns, resident.foldRecord, resident.foldWeak,
+		lane.foldPatterns, lane.foldRecord, lane.foldWeak,
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU finder fold output: %w", err)
 	}
@@ -1008,13 +981,13 @@ func (resident *gpuResidentBinarizer) recordFinderFold(
 			outputs  [2]*vulki.Buffer
 			name     string
 		}{
-			{resident.familyPoolBindings,
-				[2]*vulki.Buffer{resident.familyPool, resident.familyPoolRecord}, "family pool"},
-			{resident.groupBindings,
-				[2]*vulki.Buffer{resident.contextualGroups, resident.contextualGroupsRecord},
+			{lane.bindings.familyPool,
+				[2]*vulki.Buffer{lane.familyPool, lane.familyPoolRecord}, "family pool"},
+			{lane.bindings.group,
+				[2]*vulki.Buffer{lane.contextualGroups, lane.contextualGroupsRecord},
 				"seed grouping"},
-			{resident.contextualPoolBindings,
-				[2]*vulki.Buffer{resident.contextualPool, resident.contextualPoolRecord},
+			{lane.bindings.contextualPool,
+				[2]*vulki.Buffer{lane.contextualPool, lane.contextualPoolRecord},
 				"contextual pool"},
 		} {
 			if err := recordFinderDispatch(
@@ -1028,26 +1001,114 @@ func (resident *gpuResidentBinarizer) recordFinderFold(
 		}
 	}
 	if err := recordFinderDispatch(
-		recorder, resident.selectKernel, resident.selectBindings, indirect,
+		recorder, resident.selectKernel, lane.bindings.selection, indirect,
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU finder selection: %w", err)
 	}
-	if err := recorder.Barrier(resident.foldSelection); err != nil {
+	if err := recorder.Barrier(lane.foldSelection); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU finder selection: %w", err)
 	}
 	// The corner completion reads the selection and the family pool, so it is
 	// the last stage and needs both of them settled.
 	if assembled {
 		if err := recordFinderDispatch(
-			recorder, resident.cornerKernel, resident.cornerBindings, indirect,
+			recorder, resident.cornerKernel, lane.bindings.corner, indirect,
 		); err != nil {
 			return fmt.Errorf("jabcode: dispatch GPU finder corner: %w", err)
 		}
-		if err := recorder.Barrier(resident.cornerRecord); err != nil {
+		if err := recorder.Barrier(lane.cornerRecord); err != nil {
 			return fmt.Errorf("jabcode: synchronize GPU finder corner: %w", err)
 		}
 	}
 	return nil
+}
+
+// recordFinderFoldLanes is the resident two-family counterpart of
+// recordFinderFold. It preserves the same dependency order within a lane while
+// moving the barrier outside the sibling loop at every stage.
+func (resident *gpuResidentBinarizer) recordFinderFoldLanes(
+	recorder *vulki.Recorder,
+	lanes []*gpuFinderLane,
+	indirect []*vulki.Buffer,
+) error {
+	if len(lanes) == 0 || len(indirect) != len(lanes) {
+		return fmt.Errorf("jabcode: resident GPU finder lane graph is invalid")
+	}
+	dispatch := func(
+		name string,
+		kernel *vulki.Kernel,
+		bindings func(*gpuFinderLane) *vulki.BindingSet,
+		outputs func(*gpuFinderLane) []*vulki.Buffer,
+	) error {
+		written := make([]*vulki.Buffer, 0, len(lanes)*3)
+		for index, lane := range lanes {
+			if err := recordFinderDispatch(
+				recorder, kernel, bindings(lane), indirect[index],
+			); err != nil {
+				return fmt.Errorf("jabcode: dispatch resident GPU finder %s: %w", name, err)
+			}
+			written = append(written, outputs(lane)...)
+		}
+		if err := recorder.Barrier(written...); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU finder %s: %w", name, err)
+		}
+		return nil
+	}
+	if err := dispatch("order", resident.sortKernel,
+		func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.sort },
+		func(lane *gpuFinderLane) []*vulki.Buffer { return []*vulki.Buffer{lane.foldCandidates} },
+	); err != nil {
+		return err
+	}
+	if err := dispatch("fold", resident.foldKernel,
+		func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.fold },
+		func(lane *gpuFinderLane) []*vulki.Buffer {
+			return []*vulki.Buffer{lane.foldPatterns, lane.foldRecord, lane.foldWeak}
+		},
+	); err != nil {
+		return err
+	}
+	for _, pool := range []struct {
+		name     string
+		bindings func(*gpuFinderLane) *vulki.BindingSet
+		outputs  func(*gpuFinderLane) []*vulki.Buffer
+	}{
+		{
+			"family pool",
+			func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.familyPool },
+			func(lane *gpuFinderLane) []*vulki.Buffer {
+				return []*vulki.Buffer{lane.familyPool, lane.familyPoolRecord}
+			},
+		},
+		{
+			"seed grouping",
+			func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.group },
+			func(lane *gpuFinderLane) []*vulki.Buffer {
+				return []*vulki.Buffer{lane.contextualGroups, lane.contextualGroupsRecord}
+			},
+		},
+		{
+			"contextual pool",
+			func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.contextualPool },
+			func(lane *gpuFinderLane) []*vulki.Buffer {
+				return []*vulki.Buffer{lane.contextualPool, lane.contextualPoolRecord}
+			},
+		},
+	} {
+		if err := dispatch(pool.name, resident.poolKernel, pool.bindings, pool.outputs); err != nil {
+			return err
+		}
+	}
+	if err := dispatch("selection", resident.selectKernel,
+		func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.selection },
+		func(lane *gpuFinderLane) []*vulki.Buffer { return []*vulki.Buffer{lane.foldSelection} },
+	); err != nil {
+		return err
+	}
+	return dispatch("corner", resident.cornerKernel,
+		func(lane *gpuFinderLane) *vulki.BindingSet { return lane.bindings.corner },
+		func(lane *gpuFinderLane) []*vulki.Buffer { return []*vulki.Buffer{lane.cornerRecord} },
+	)
 }
 
 func recordFinderDispatch(
@@ -1069,7 +1130,11 @@ func (resident *gpuResidentBinarizer) finishFinderFold(
 	assembled, mirror bool,
 ) (gpuFinderFoldResult, error) {
 	var result gpuFinderFoldResult
-	if err := resident.recordFinderFold(recorder, assembled, nil); err != nil {
+	lane, err := resident.leadLaneLocked()
+	if err != nil {
+		return result, err
+	}
+	if err := resident.recordFinderFold(recorder, lane, assembled, nil); err != nil {
 		return result, err
 	}
 	return resident.materializeFinderFold(recorder, assembled, mirror)

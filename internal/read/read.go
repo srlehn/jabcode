@@ -797,7 +797,8 @@ func decodeBitmapFindingGPUCapabilities(
 		variants, variantCount := currentObservationVariants(capabilities)
 		if variantCount > 0 {
 			d, batch, release, batchErr := session.DecodeLevelCurrentBatch(
-				level, variants[:variantCount], detect.IntensiveDetect, quit,
+				level, variants[:variantCount], wantedFinders,
+				detect.IntensiveDetect, quit,
 			)
 			// A declined batch is a fixed result, not an invitation to relocate
 			// the family on the device: the level's own locate would sweep and

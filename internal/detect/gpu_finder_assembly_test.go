@@ -219,7 +219,7 @@ func TestGPUFinderAssemblyUnionMatchesOneStream(t *testing.T) {
 	bindingsFor := func(outcomes []finderChainOutcome, slot int) *vulki.BindingSet {
 		t.Helper()
 		buffer := uploadOutcomes(t, device, slot, packFinderOutcomes(outcomes))
-		bindings, err := resident.newFinderAssemblyBindings(buffer)
+		bindings, err := resident.assemblyLaneBindings(t, buffer)
 		if err != nil {
 			t.Fatalf("bind assembly: %v", err)
 		}
@@ -326,7 +326,7 @@ func TestGPUFinderAssemblyMatchesHost(t *testing.T) {
 			}
 			outcomes := outcomeSet(set.seed, set.sites, set.perSite, set.singles)
 			buffer := uploadOutcomes(t, device, set.slot, packFinderOutcomes(outcomes))
-			bindings, err := resident.newFinderAssemblyBindings(buffer)
+			bindings, err := resident.assemblyLaneBindings(t, buffer)
 			if err != nil {
 				t.Fatalf("bind assembly: %v", err)
 			}
@@ -431,7 +431,7 @@ func TestGPUFinderPoolMatchesHost(t *testing.T) {
 		outcomes := outcomeSet(seed, 10, 20, 40)
 		buffer := uploadOutcomes(t, device, direction%gpuFinderDirectionalBatchMax,
 			packFinderOutcomes(outcomes))
-		bindings, err := resident.newFinderAssemblyBindings(buffer)
+		bindings, err := resident.assemblyLaneBindings(t, buffer)
 		if err != nil {
 			t.Fatalf("bind assembly: %v", err)
 		}
@@ -516,7 +516,7 @@ func TestGPUFinderPoolTypesReachThePrune(t *testing.T) {
 	}
 
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -597,7 +597,7 @@ func TestGPUFinderPoolResetEmptiesIt(t *testing.T) {
 
 	outcomes := outcomeSet(21, 6, 12, 20)
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -732,7 +732,7 @@ func TestGPUFinderCornerMatchesHost(t *testing.T) {
 			} {
 				outcomes := cornerOutcomeSet(planted, present, 8)
 				buffer := uploadOutcomes(t, device, direction, packFinderOutcomes(outcomes))
-				bindings, err := resident.newFinderAssemblyBindings(buffer)
+				bindings, err := resident.assemblyLaneBindings(t, buffer)
 				if err != nil {
 					t.Fatalf("bind assembly: %v", err)
 				}
@@ -855,7 +855,7 @@ func TestGPUFinderCornerAlternativesMatchHost(t *testing.T) {
 	}
 
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -950,7 +950,7 @@ func TestGPUFinderPoolMaterializesOnDemand(t *testing.T) {
 		t.Helper()
 		outcomes := cornerOutcomeSet(centres, [4]bool{true, true, true, true}, 8)
 		buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-		bindings, err := resident.newFinderAssemblyBindings(buffer)
+		bindings, err := resident.assemblyLaneBindings(t, buffer)
 		if err != nil {
 			t.Fatalf("bind assembly: %v", err)
 		}
@@ -1046,7 +1046,7 @@ func TestGPUFinderFoldMirrorOnlyAddsLists(t *testing.T) {
 		}
 	}
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -1131,7 +1131,7 @@ func TestGPUFinderAssemblyIsReproducible(t *testing.T) {
 
 	outcomes := outcomeSet(9, 12, 25, 60)
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -1195,7 +1195,7 @@ func TestGPUFinderAssemblyDefersUnjudgedColour(t *testing.T) {
 		{flags: chainFlagSurvivor | chainFlagColorEvaluated, typ: fp3, centerX: 600, centerY: 10, moduleSize: 4},
 	}
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -1259,7 +1259,7 @@ func TestGPUFinderAssemblySourceColorVerdictBypass(t *testing.T) {
 		{flags: chainFlagBranchBlue, typ: fp3, centerX: 600, centerY: 10, moduleSize: 4},
 	}
 	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.newFinderAssemblyBindings(buffer)
+	bindings, err := resident.assemblyLaneBindings(t, buffer)
 	if err != nil {
 		t.Fatalf("bind assembly: %v", err)
 	}
@@ -1331,7 +1331,7 @@ func TestGPUFinderAssemblySourceColorVerdictBypass(t *testing.T) {
 			}
 		}
 		other := uploadOutcomes(t, device, 0, packFinderOutcomes(stamped))
-		otherBindings, err := resident.newFinderAssemblyBindings(other)
+		otherBindings, err := resident.assemblyLaneBindings(t, other)
 		if err != nil {
 			t.Fatalf("bind the stamped assembly: %v", err)
 		}
@@ -1370,4 +1370,18 @@ func TestGPUFinderAssemblySourceColorVerdictBypass(t *testing.T) {
 			t.Error("an oversized source passed validation under the bypass")
 		}
 	})
+}
+
+// assemblyLaneBindings binds the assembly for the lead lane, which is what a
+// single-family route uses. The assembly reads and writes lane state, so a test
+// binding it needs a lane rather than the workspace it used to reach for.
+func (resident *gpuResidentBinarizer) assemblyLaneBindings(
+	t *testing.T, outcomes *vulki.Buffer,
+) (*vulki.BindingSet, error) {
+	t.Helper()
+	lane, err := resident.leadLaneLocked()
+	if err != nil {
+		return nil, err
+	}
+	return resident.newFinderAssemblyBindings(lane, outcomes)
 }

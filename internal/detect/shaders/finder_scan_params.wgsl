@@ -29,6 +29,20 @@ struct Params {
     plane_words: u32,
     // Behaviour bits. Only the fused window kernels read them.
     flags: u32,
+    // Records reserved per region. One sweep carries both seek channels, and
+    // the families consuming them are independent ladders: one overflowing must
+    // not truncate the other or leave it looking covered.
+    region_stride: u32,
+    // Which region each channel records into. Three scalars rather than an
+    // array because this block is uniform, where array elements sit on a
+    // sixteen-byte stride and the host's packed words would land wrong.
+    channel_region_0: u32,
+    channel_region_1: u32,
+    channel_region_2: u32,
+    // The direction this sweep runs, so the family-local chain control derives
+    // its walk basis from the angle that was scanned rather than recovering it
+    // from the basis vectors.
+    direction_degrees: f32,
 }
 
 // FLAG_EMIT_UNCONFIRMED makes the fused window kernels record every window that
@@ -59,11 +73,13 @@ const FLAG_SKIP_CROSS_CHECK: u32 = 2u;
 
 // Neither address space is a style choice. `masks` is a runtime-sized array,
 // which WGSL permits only in the storage address space; no host API could make
-// it a uniform buffer. Params is a fixed 56-byte block read identically by every
-// invocation, which is what the uniform address space is for and what puts it on
-// the constant path where hardware has one. Uniform raises the struct's required
-// alignment to 16 and leaves its size at 56, so the buffer is exactly the
-// struct.
+// it a uniform buffer. Params is a fixed block of nineteen scalars read
+// identically by every invocation, which is what the uniform address space is
+// for and what puts it on the constant path where hardware has one. Uniform
+// raises the struct's required alignment to 16 and leaves the scalars packed,
+// which is why the region map is three scalars and not an array: array elements
+// there would sit on a sixteen-byte stride and the host's packed words would
+// land on the wrong offsets.
 //
 // For params alone the choice would not have affected correctness either way:
 // the analysis treats read-only module-scope variables as uniform, storage or
@@ -77,3 +93,12 @@ const FLAG_SKIP_CROSS_CHECK: u32 = 2u;
 // flow that a collective operation sits inside.
 @group(0) @binding(0) var<storage, read> masks: array<u32>;
 @group(0) @binding(2) var<uniform> params: Params;
+
+// region_of maps a scan channel to the record region it writes into.
+fn region_of(channel: u32) -> u32 {
+    switch channel {
+    case 0u: { return params.channel_region_0; }
+    case 1u: { return params.channel_region_1; }
+    default: { return params.channel_region_2; }
+    }
+}
