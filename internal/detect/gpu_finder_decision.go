@@ -474,10 +474,13 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 // fixed result batch crosses to the host.
 func (resident *gpuResidentBinarizer) FoldLocateBatchResident(
 	variants []wire.Variant,
+	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	quit func() bool,
 ) ([]PrimaryBatchAttempt, error) {
-	out, err := resident.foldLocateBatchResident(variants, families, quit, nil, nil, 0)
+	out, err := resident.foldLocateBatchResident(
+		variants, secondVariants, families, quit, nil, nil, 0,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -496,6 +499,7 @@ func (resident *gpuResidentBinarizer) FoldLocateBatchResident(
 // host-facing result transfer.
 func (resident *gpuResidentBinarizer) foldLocateBatchResidentInto(
 	variants []wire.Variant,
+	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	quit func() bool,
 	preparer *gpuFinderPassPreparer,
@@ -503,13 +507,14 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResidentInto(
 	offset uint64,
 ) error {
 	_, err := resident.foldLocateBatchResident(
-		variants, families, quit, preparer, destination, offset,
+		variants, secondVariants, families, quit, preparer, destination, offset,
 	)
 	return err
 }
 
 func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	variants []wire.Variant,
+	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	quit func() bool,
 	preparer *gpuFinderPassPreparer,
@@ -524,6 +529,16 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		case wire.ISO23634, wire.ISOHighColor, wire.CurrentC:
 		default:
 			return nil, fmt.Errorf("jabcode: resident GPU primary batch does not cover variant %d", variant)
+		}
+	}
+	if len(secondVariants) > 2 {
+		return nil, fmt.Errorf("jabcode: resident GPU second family batch needs at most two wire variants")
+	}
+	for _, variant := range secondVariants {
+		switch variant {
+		case wire.BSI, wire.PreV2C:
+		default:
+			return nil, fmt.Errorf("jabcode: resident GPU second family batch does not cover variant %d", variant)
 		}
 	}
 	if !families.Has(FinderFamilyCurrent) {
@@ -563,6 +578,9 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	// second lane exists. An excluded family must not widen preparation demand
 	// or move masks that the included family's answer is read from.
 	second := bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI)
+	if len(secondVariants) != 0 && !second {
+		return nil, fmt.Errorf("jabcode: resident GPU second-family variants require their finder family")
+	}
 	if err := resident.ensureFinderDirectionalControlLocked(); err != nil {
 		return nil, err
 	}
@@ -578,6 +596,19 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	scanStage, err := resident.ensureFinderScanStageLocked(lanes)
 	if err != nil {
 		return nil, err
+	}
+	geometrySources := make([]gpuFinderGeometrySource, len(lanes))
+	defer func() {
+		for index := range geometrySources {
+			geometrySources[index].close()
+		}
+	}()
+	for index, lane := range lanes {
+		source, err := resident.finderGeometrySourceLocked(lane.decision)
+		if err != nil {
+			return nil, err
+		}
+		geometrySources[index] = source
 	}
 	if preparer != nil {
 		if preparer.resident != resident || preparer.width <= 0 || preparer.height <= 0 {
@@ -813,7 +844,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		if err := recorder.Barrier(resident.finderDecision); err != nil {
 			return nil, fmt.Errorf("jabcode: synchronize resident GPU finder geometry selection: %w", err)
 		}
-		if err := resident.recordFinderGeometrySample(recorder); err != nil {
+		if err := resident.recordFinderGeometrySample(recorder, geometrySources[0]); err != nil {
 			return nil, err
 		}
 		for variantSlot, variant := range variants {
@@ -851,6 +882,50 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				recorder, nil, resident.alignIndirect, false,
 			); err != nil {
 				return nil, err
+			}
+		}
+	}
+	if second && len(secondVariants) != 0 {
+		for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
+			if quit != nil && quit() {
+				return nil, fmt.Errorf("jabcode: GPU historical primary batch was cancelled while recording geometry")
+			}
+			if err := recorder.Fill(
+				geometrySources[1].decision,
+				uint64(gpuFinderDecisionGeometry*4),
+				4,
+				uint32(geometry),
+			); err != nil {
+				return nil, fmt.Errorf("jabcode: select resident GPU historical finder geometry: %w", err)
+			}
+			if err := recorder.Barrier(geometrySources[1].decision); err != nil {
+				return nil, fmt.Errorf("jabcode: synchronize resident GPU historical finder geometry selection: %w", err)
+			}
+			if err := resident.recordFinderGeometrySample(recorder, geometrySources[1]); err != nil {
+				return nil, err
+			}
+			for variantSlot, variant := range secondVariants {
+				if quit != nil && quit() {
+					return nil, fmt.Errorf("jabcode: GPU historical primary batch was cancelled while recording payloads")
+				}
+				slot := gpuPrimaryResultFamilySlots + geometry*2 + variantSlot
+				if err := resident.recordMetadataWalkReady(
+					recorder,
+					variant,
+					slot,
+					true,
+					resident.finderGeometryIndirect,
+				); err != nil {
+					return nil, err
+				}
+				if err := resident.recordPayloadCorrection(
+					recorder,
+					nil,
+					resident.finderGeometryIndirect,
+					false,
+				); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

@@ -4,6 +4,7 @@ package detect
 
 import (
 	"bytes"
+	"fmt"
 	"os/exec"
 	"testing"
 
@@ -57,15 +58,18 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "ldpc_matrix_regular", source: gpuLDPCMatrixSource(0)},
 		{name: "ldpc_matrix_tail", source: gpuLDPCMatrixSource(1)},
 		{name: "metadata_params", source: metadataParamsWGSL},
-		{name: "metadata_rows", source: metadataRowsWGSL},
+		{name: "metadata_rows", source: metadataRowsHistoricalWGSL + metadataRowsWGSL},
 		{name: "metadata_ldpc_control", source: metadataLDPCControlWGSL},
 		{name: "metadata_part1", source: metadataPart1WGSL},
 		{name: "metadata_palette", source: metadataPaletteWGSL},
 		{name: "metadata_finish", source: metadataFinishWGSL},
+		{name: "metadata_historical", source: metadataHistoricalWGSL},
 		{name: "metadata_payload", source: metadataPayloadWGSL},
 		{name: "payload_map", source: payloadMapWGSL},
 		{name: "payload_permute", source: payloadPermuteWGSL},
-		{name: "primary_result", source: primaryResultWGSL},
+		{name: "primary_result", source: fmt.Sprintf(
+			"const RESULT_BATCH_SLOTS: u32 = %du;\n", gpuPrimaryResultBatchSlots,
+		) + primaryResultWGSL},
 		{name: "payload_bits", source: payloadBitsWGSL},
 		{name: "payload_reliability", source: payloadReliabilityWGSL},
 		{name: "admission_fixed", source: admissionFixedWGSL},

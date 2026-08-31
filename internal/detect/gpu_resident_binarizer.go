@@ -225,6 +225,7 @@ type gpuResidentBinarizer struct {
 	metadataPaletteKernel     *vulki.Kernel
 	metadataPart2Kernel       *vulki.Kernel
 	metadataFinishKernel      *vulki.Kernel
+	metadataHistoricalKernel  *vulki.Kernel
 	metadataPayloadKernel     *vulki.Kernel
 	primaryResultKernel       *vulki.Kernel
 	foldKernel                *vulki.Kernel
@@ -240,6 +241,7 @@ type gpuResidentBinarizer struct {
 	metadataPaletteBindings     *vulki.BindingSet
 	metadataPart2Bindings       *vulki.BindingSet
 	metadataFinishBindings      *vulki.BindingSet
+	metadataHistoricalBindings  *vulki.BindingSet
 	metadataLDPCBindings        *vulki.BindingSet
 	metadataPayloadBindings     *vulki.BindingSet
 	primaryResultBindings       *vulki.BindingSet
@@ -1253,7 +1255,8 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.metadataControl.rowsBindings, resident.metadataControl.correctionBindings,
 		resident.metadataPart1Bindings,
 		resident.metadataPaletteBindings, resident.metadataPart2Bindings,
-		resident.metadataFinishBindings, resident.metadataLDPCBindings,
+		resident.metadataFinishBindings, resident.metadataHistoricalBindings,
+		resident.metadataLDPCBindings,
 		resident.metadataPayloadBindings,
 		resident.primaryResultBindings,
 		resident.binarizerPrimaryBindings,
@@ -1292,6 +1295,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.metadataPaletteBindings = nil
 	resident.metadataPart2Bindings = nil
 	resident.metadataFinishBindings = nil
+	resident.metadataHistoricalBindings = nil
 	resident.metadataLDPCBindings = nil
 	resident.metadataPayloadBindings = nil
 	resident.primaryResultBindings = nil
@@ -1314,6 +1318,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.metadataPaletteKernel = nil
 	resident.metadataPart2Kernel = nil
 	resident.metadataFinishKernel = nil
+	resident.metadataHistoricalKernel = nil
 	resident.metadataPayloadKernel = nil
 	resident.primaryResultKernel = nil
 	resident.alignKernel = nil

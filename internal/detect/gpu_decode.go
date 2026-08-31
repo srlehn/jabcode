@@ -71,13 +71,14 @@ type GPUDecodeSession struct {
 }
 
 type gpuPreparedPrimaryLevel struct {
-	detector *PrimaryDetector
-	attempts []PrimaryBatchAttempt
-	second   PrimaryBatchSecondFamily
-	state    gpuPrimaryBatchState
-	ctx      *gpuRouteContext
-	mode     int
-	variants []wire.Variant
+	detector       *PrimaryDetector
+	attempts       []PrimaryBatchAttempt
+	second         PrimaryBatchSecondFamily
+	state          gpuPrimaryBatchState
+	ctx            *gpuRouteContext
+	mode           int
+	variants       []wire.Variant
+	secondVariants []wire.Variant
 }
 
 // NewAutomaticGPUDecodeSession starts a resident decode workspace when the
@@ -1251,6 +1252,7 @@ func (session *GPUDecodeSession) DownloadLevel(level int) (*core.Bitmap, error) 
 // final message parsing can still need resident pixels.
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	variants []wire.Variant,
+	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	mode int,
 ) error {
@@ -1259,7 +1261,8 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		return err
 	}
 	defer session.leave()
-	if len(variants) < 1 || len(variants) > 2 || mode != IntensiveDetect {
+	if len(variants) < 1 || len(variants) > 2 || len(secondVariants) > 2 ||
+		mode != IntensiveDetect {
 		return fmt.Errorf("jabcode: invalid GPU current pyramid batch request")
 	}
 	if workspace.primaryResults == nil {
@@ -1308,7 +1311,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			return fmt.Errorf("jabcode: prepare GPU primary level %d: %w", level, err)
 		}
 		if err := ctx.resident.foldLocateBatchResidentInto(
-			variants, families, nil, ctx.preparer, workspace.primaryResults,
+			variants, secondVariants, families, nil, ctx.preparer, workspace.primaryResults,
 			uint64(level*gpuPrimaryResultBatchBytes),
 		); err != nil {
 			return fmt.Errorf("jabcode: record GPU primary level %d: %w", level, err)
@@ -1340,7 +1343,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
 		}
 		second, err := gpuPrimaryBatchSecondFamily(
-			out[start : start+gpuPrimaryResultBatchBytes],
+			out[start:start+gpuPrimaryResultBatchBytes], secondVariants,
 		)
 		if err != nil {
 			return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
@@ -1366,6 +1369,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		hasWork = hasWork || len(attempts) != 0
 		entry.mode = mode
 		entry.variants = append([]wire.Variant(nil), variants...)
+		entry.secondVariants = append([]wire.Variant(nil), secondVariants...)
 		prepared[level] = entry
 	}
 	if session.closing.Load() {
@@ -1401,12 +1405,15 @@ func samePrimaryVariants(left, right []wire.Variant) bool {
 func (session *GPUDecodeSession) takePreparedPrimaryLevel(
 	level int,
 	variants []wire.Variant,
+	secondVariants []wire.Variant,
 	mode int,
 ) (gpuPreparedPrimaryLevel, bool) {
 	session.primaryMu.Lock()
 	defer session.primaryMu.Unlock()
 	prepared, ok := session.primaryPrepared[level]
-	if !ok || prepared.mode != mode || !samePrimaryVariants(prepared.variants, variants) {
+	if !ok || prepared.mode != mode ||
+		!samePrimaryVariants(prepared.variants, variants) ||
+		!samePrimaryVariants(prepared.secondVariants, secondVariants) {
 		return gpuPreparedPrimaryLevel{}, false
 	}
 	delete(session.primaryPrepared, level)
@@ -1434,6 +1441,7 @@ func (session *GPUDecodeSession) releaseUnusedPrimaryLevels() {
 func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	level int,
 	variants []wire.Variant,
+	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	mode int,
 	quit func() bool,
@@ -1457,7 +1465,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	if quit != nil && quit() {
 		return nil, batch, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled")
 	}
-	if prepared, ok := session.takePreparedPrimaryLevel(level, variants, mode); ok {
+	if prepared, ok := session.takePreparedPrimaryLevel(level, variants, secondVariants, mode); ok {
 		if prepared.state.Decline != 0 {
 			workspace.contexts.release(prepared.ctx)
 			return nil, batch, nil, fmt.Errorf(
@@ -1508,7 +1516,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		return nil, batch, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
 	}
 	out, err := ctx.resident.foldLocateBatchResident(
-		variants, families, quit, ctx.preparer, nil, 0,
+		variants, secondVariants, families, quit, ctx.preparer, nil, 0,
 	)
 	if err != nil {
 		return nil, batch, nil, err
@@ -1523,7 +1531,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 			level, state.Decline,
 		)
 	}
-	second, err := gpuPrimaryBatchSecondFamily(out)
+	second, err := gpuPrimaryBatchSecondFamily(out, secondVariants)
 	if err != nil {
 		return nil, batch, nil, err
 	}

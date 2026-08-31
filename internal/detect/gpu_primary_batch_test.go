@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"testing"
@@ -10,6 +11,52 @@ import (
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
+
+func TestGPUHistoricalPrimaryResultExpandsPhysicalPalette(t *testing.T) {
+	out := make([]byte, gpuPrimaryResultWords*4)
+	put := func(index int, value uint32) {
+		binary.LittleEndian.PutUint32(out[index*4:], value)
+	}
+	put(0, gpuPrimaryResultMagic)
+	put(1, gpuPrimaryResultVersion)
+	put(gpuPrimaryResultMetaStatus, gpuMetadataStatusOK)
+	put(gpuPrimaryResultNC, 2)
+	put(gpuPrimaryResultColors, 8)
+	put(gpuPrimaryResultVersionX, 8)
+	put(gpuPrimaryResultVersionY, 6)
+	put(gpuPrimaryResultECLX, 3)
+	put(gpuPrimaryResultECLY, 7)
+	put(gpuPrimaryResultProfile, gpuMetadataProfileBSI)
+	put(gpuPrimaryResultSideX, uint32(spec.VersionToSize(8)))
+	put(gpuPrimaryResultSideY, uint32(spec.VersionToSize(6)))
+	put(gpuPrimaryResultDockedPosition, 9)
+	physical := make([]byte, 8*2*3)
+	for at := range physical {
+		physical[at] = byte(at + 1)
+	}
+	put(gpuPrimaryResultPaletteLen, uint32(len(physical)))
+	for word := 0; word < (len(physical)+3)/4; word++ {
+		var packed uint32
+		for octet := 0; octet < 4 && word*4+octet < len(physical); octet++ {
+			packed |= uint32(physical[word*4+octet]) << (octet * 8)
+		}
+		put(gpuPrimaryResultHeaderWords+word, packed)
+	}
+
+	walk, err := gpuPrimaryMetadataResult(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stride := 8 * 3
+	want := append([]byte(nil), physical[:stride]...)
+	want = append(want, physical[stride:]...)
+	want = append(want, physical[stride:]...)
+	want = append(want, physical[:stride]...)
+	if !bytes.Equal(walk.Palette, want) || walk.DockedPosition != 9 {
+		t.Fatalf("historical result palette/docked = (%v, %d), want (%v, 9)",
+			walk.Palette, walk.DockedPosition, want)
+	}
+}
 
 func TestGPUPrimaryBatchParsesOneActiveFixedSlot(t *testing.T) {
 	out := make([]byte, gpuPrimaryResultBatchWords*4)

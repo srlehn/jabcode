@@ -90,12 +90,12 @@ type PrimaryBatch struct {
 	Second   PrimaryBatchSecondFamily
 }
 
-// PrimaryBatchSecondFamily is the BSI-era family's locate as the resident batch
-// weighed it: the selected quad and how it was reached. The device interprets
-// no BSI wire, so this carries geometry only; the wire read stays on the host,
-// which is why the batch publishes a selection rather than a result.
+// PrimaryBatchSecondFamily is the BSI-era family's resident result: its
+// coverage verdict, selected quad and every enabled wire interpretation that
+// reached compact corrected candidate bits.
 type PrimaryBatchSecondFamily struct {
-	Have bool
+	Attempts []PrimaryBatchAttempt
+	Have     bool
 	// Weighed is this family's own coverage verdict, independent of the current
 	// family's: no decline, and either a consistent selection or every prepared
 	// pass admitted. Where it is false the batch has not judged the family, and
@@ -133,13 +133,16 @@ type PrimaryBatchAttempt struct {
 // resident interpretation observable to later sampling and diagnostics. The
 // device already sampled the primary, but docked symbols and diagnostic paths
 // still consult the detector and must inherit the winning print regime.
-func (d *PrimaryDetector) PublishPrimaryBatchAttempt(attempt PrimaryBatchAttempt) {
+func (d *PrimaryDetector) PublishPrimaryBatchAttempt(
+	attempt PrimaryBatchAttempt,
+	family FinderFamily,
+) {
 	if d == nil {
 		return
 	}
 	d.FPs = append(d.FPs[:0], attempt.Patterns[:]...)
 	d.printDetected = attempt.PrintDetected
-	d.activeFamily = FinderFamilyCurrent
+	d.activeFamily = family
 	d.hasActiveFamily = true
 }
 

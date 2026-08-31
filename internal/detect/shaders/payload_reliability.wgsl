@@ -20,6 +20,7 @@ const PARAM_GROSS_BITS: u32 = 8u;
 const PARAM_PALETTE_COPIES: u32 = 10u;
 const PARAM_NORMALIZED_PALETTE: u32 = 50u;
 const PARAM_PALETTE_BYTES: u32 = 178u;
+const PARAM_LAYOUT: u32 = 1724u;
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> grid: array<u32>;
@@ -51,6 +52,16 @@ fn nearest_palette(x: u32, y: u32, side_x: u32, side_y: u32) -> u32 {
     return chosen;
 }
 
+fn palette_copy(corner: u32, copies: u32, side_x: u32, side_y: u32) -> u32 {
+    if params[PARAM_LAYOUT] != 0u {
+        if side_x > side_y {
+            return array<u32, 4>(0u, 1u, 1u, 0u)[corner];
+        }
+        return array<u32, 4>(0u, 0u, 1u, 1u)[corner];
+    }
+    return corner % copies;
+}
+
 @compute @workgroup_size(64)
 fn main(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -75,6 +86,7 @@ fn main(
     let bits = params[PARAM_BITS_PER_MODULE];
     let copies = params[PARAM_PALETTE_COPIES];
     let corner = nearest_palette(x, y, side_x, side_y);
+    let copy = palette_copy(corner, copies, side_x, side_y);
     let absolute = colors > 8u;
     let metric_max = select(NORMALIZED_DISTANCE_MAX, ABSOLUTE_DISTANCE_MAX, absolute);
     let normalized = value / max(1.0, max(max(value.x, value.y), value.z));
@@ -88,14 +100,13 @@ fn main(
     for (var entry = local.x; entry < colors; entry += WORKGROUP) {
         var distance = 0.0;
         if absolute {
-            let copy = corner % copies;
             let at = PARAM_PALETTE_BYTES + colors * 3u * copy + entry * 3u;
             let delta = vec3<f32>(
                 f32(params[at]), f32(params[at + 1u]), f32(params[at + 2u]),
             ) - value;
             distance = dot(delta, delta);
         } else {
-            let at = PARAM_NORMALIZED_PALETTE + colors * 4u * corner + entry * 4u;
+            let at = PARAM_NORMALIZED_PALETTE + colors * 4u * copy + entry * 4u;
             let delta = vec3<f32>(
                 param_f32(at), param_f32(at + 1u), param_f32(at + 2u),
             ) - normalized;

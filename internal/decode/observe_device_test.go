@@ -10,7 +10,30 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/wire"
 )
+
+func TestDecodePrimaryResultKeepsBSIPayloadForSymbolAssembly(t *testing.T) {
+	raw := []byte{1, 0, 1, 1, 0, 0, 1}
+	result := core.PrimaryDeviceResult{
+		Metadata: core.PrimaryMetadata{
+			NC: 2, Colors: 8, SideVersion: image.Pt(1, 1), ECL: image.Pt(3, 4),
+			DockedPosition: 4, Palette: make([]byte, 8*4*3),
+		},
+		Payload: raw, PayloadOK: true,
+		Evidence: core.PrimaryEvidence{
+			Available: true, MetadataExplicit: true,
+		},
+	}
+	matrix := &core.Bitmap{Width: 21, Height: 21, Channels: 1}
+	symbol := &core.DecodedSymbol{WireVariant: wire.BSI}
+	ret, handled := DecodePrimaryResult(result, matrix, symbol)
+	if !handled || ret != core.Success || !bytes.Equal(symbol.Data, raw) ||
+		symbol.Meta.DockedPosition != 4 {
+		t.Fatalf("BSI resident result = handled %v ret %d data %v docked %d",
+			handled, ret, symbol.Data, symbol.Meta.DockedPosition)
+	}
+}
 
 // stubMetadataDevice answers with metadata a caller supplies, so the narrowing
 // this package does can be tested without a device.

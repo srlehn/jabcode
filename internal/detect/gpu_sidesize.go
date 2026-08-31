@@ -157,13 +157,85 @@ func (resident *gpuResidentBinarizer) ensureFinderGeometryLocked() error {
 	return nil
 }
 
+type gpuFinderGeometrySource struct {
+	decision *vulki.Buffer
+	module   *vulki.BindingSet
+	geometry *vulki.BindingSet
+	owned    bool
+}
+
+func (source *gpuFinderGeometrySource) close() {
+	if source == nil || !source.owned {
+		return
+	}
+	if source.module != nil {
+		_ = source.module.Close()
+	}
+	if source.geometry != nil {
+		_ = source.geometry.Close()
+	}
+	*source = gpuFinderGeometrySource{}
+}
+
+// finderGeometrySourceLocked binds one family's decision to the shared side,
+// transform and sampling workspaces. The workspaces are consumed serially by
+// family, but the decision remains lane-owned so no geometry has to cross the
+// host merely to select which quad the sampler reads.
+func (resident *gpuResidentBinarizer) finderGeometrySourceLocked(
+	decision *vulki.Buffer,
+) (gpuFinderGeometrySource, error) {
+	if decision == nil {
+		return gpuFinderGeometrySource{}, fmt.Errorf("jabcode: resident GPU finder geometry has no family decision")
+	}
+	if decision == resident.finderDecision {
+		return gpuFinderGeometrySource{
+			decision: decision,
+			module:   resident.moduleCountResidentBindings,
+			geometry: resident.finderGeometryBindings,
+		}, nil
+	}
+	module, err := resident.moduleCountResidentKernel.NewBindings(
+		vulki.BindBuffer(0, resident.balanced),
+		vulki.BindBuffer(1, resident.moduleCountResult),
+		vulki.BindBuffer(2, decision),
+		vulki.BindBuffer(3, resident.binarizer.params),
+	)
+	if err != nil {
+		return gpuFinderGeometrySource{}, fmt.Errorf("jabcode: bind resident GPU family module count: %w", err)
+	}
+	geometry, err := resident.finderGeometryKernel.NewBindings(
+		vulki.BindBuffer(0, decision),
+		vulki.BindBuffer(1, resident.moduleCountResult),
+		vulki.BindBuffer(2, resident.binarizer.params),
+		vulki.BindBuffer(3, resident.sampleParams),
+		vulki.BindBuffer(4, resident.sampleResult),
+		vulki.BindBuffer(5, resident.finderGeometryIndirect),
+		vulki.BindBuffer(6, resident.primaryResultControl),
+		vulki.BindBuffer(7, resident.offsetParams),
+	)
+	if err != nil {
+		_ = module.Close()
+		return gpuFinderGeometrySource{}, fmt.Errorf("jabcode: bind resident GPU family geometry: %w", err)
+	}
+	return gpuFinderGeometrySource{
+		decision: decision,
+		module:   module,
+		geometry: geometry,
+		owned:    true,
+	}, nil
+}
+
 // recordFinderGeometrySample keeps side estimation, transform construction and
 // sampling behind the resident finder decision. The four dependent walks run
 // as workgroups, the scalar geometry writes the sampler block, and the module
 // grid fans back out through indirect dispatch without a host control result.
 func (resident *gpuResidentBinarizer) recordFinderGeometrySample(
 	recorder *vulki.Recorder,
+	source gpuFinderGeometrySource,
 ) error {
+	if source.decision == nil || source.module == nil || source.geometry == nil {
+		return fmt.Errorf("jabcode: resident GPU finder geometry source is incomplete")
+	}
 	if err := recorder.Fill(
 		resident.sampleParams, 0, gpuSampleParamWords*4, 0,
 	); err != nil {
@@ -186,13 +258,13 @@ func (resident *gpuResidentBinarizer) recordFinderGeometrySample(
 	}
 	if err := recorder.Barrier(
 		resident.sampleParams, resident.sampleResult, resident.finderGeometryIndirect,
-		resident.primaryResultControl, resident.offsetParams, resident.finderDecision,
+		resident.primaryResultControl, resident.offsetParams, source.decision,
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU finder geometry reset: %w", err)
 	}
 	if err := recorder.Dispatch(
 		resident.moduleCountResidentKernel,
-		resident.moduleCountResidentBindings,
+		source.module,
 		vulki.Workgroups{X: gpuModuleCountEdges, Y: 1, Z: 1},
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch resident GPU module count: %w", err)
@@ -202,14 +274,14 @@ func (resident *gpuResidentBinarizer) recordFinderGeometrySample(
 	}
 	if err := recorder.Dispatch(
 		resident.finderGeometryKernel,
-		resident.finderGeometryBindings,
+		source.geometry,
 		vulki.Workgroups{X: 1, Y: 1, Z: 1},
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch resident GPU finder geometry: %w", err)
 	}
 	if err := recorder.Barrier(
 		resident.sampleParams, resident.sampleResult, resident.finderGeometryIndirect,
-		resident.primaryResultControl, resident.offsetParams, resident.finderDecision,
+		resident.primaryResultControl, resident.offsetParams, source.decision,
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU finder geometry: %w", err)
 	}

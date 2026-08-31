@@ -71,7 +71,8 @@ const (
 	gpuPayloadParamFixedAgreements     = gpuPayloadParamAdmission + 7
 	gpuPayloadParamFixedChecks         = gpuPayloadParamAdmission + 8
 	gpuPayloadParamEvidenceFlags       = gpuPayloadParamAdmission + 9
-	gpuPayloadParamWords               = gpuPayloadParamAdmission + 10
+	gpuPayloadParamLayout              = gpuPayloadParamAdmission + 10
+	gpuPayloadParamWords               = gpuPayloadParamAdmission + 11
 )
 
 // gpuPayloadMaxColors bounds the colour modes the device chain classifies, which

@@ -796,8 +796,9 @@ func decodeBitmapFindingGPUCapabilities(
 	if detail == nil && capabilities&currentFamilyCapabilities != 0 {
 		variants, variantCount := currentObservationVariants(capabilities)
 		if variantCount > 0 {
+			historical, historicalCount := historicalObservationVariants(capabilities)
 			d, batch, release, batchErr := session.DecodeLevelCurrentBatch(
-				level, variants[:variantCount], wantedFinders,
+				level, variants[:variantCount], historical[:historicalCount], wantedFinders,
 				detect.IntensiveDetect, quit,
 			)
 			// A declined batch is a fixed result, not an invitation to relocate
@@ -807,7 +808,7 @@ func decodeBitmapFindingGPUCapabilities(
 				return nil, readNoFinders, false, false, capabilities
 			}
 			data, stage, evidence, decisive := decodeGPUPrimaryBatch(
-				d, batch.Attempts, f, capabilities,
+				d, batch.Attempts, f, capabilities, detect.FinderFamilyCurrent,
 			)
 			if decisive {
 				if stage == readDecoded || stage == readAborted ||
@@ -898,6 +899,7 @@ func decodeGPUPrimaryBatch(
 	attempts []detect.PrimaryBatchAttempt,
 	f *finding,
 	capabilities wire.Capabilities,
+	family detect.FinderFamily,
 ) (data *Message, stage readStage, evidence bool, decisive bool) {
 	if d == nil || d.Quitting() {
 		return nil, readAborted, false, true
@@ -944,7 +946,7 @@ func decodeGPUPrimaryBatch(
 		// message. That geometry is the seeded and region routes' seed, and it
 		// is already in the result batch, so publishing it here costs no
 		// transfer and is the evidence the level's own locate used to leave.
-		publishBatchGeometry(f, attempts)
+		publishBatchGeometry(f, attempts, family)
 		return nil, stage, evidence, false
 	}
 	winner, ambiguous := selectGPUPrimaryMessage(candidates)
@@ -952,14 +954,14 @@ func decodeGPUPrimaryBatch(
 		return nil, readSampled, evidence, true
 	}
 	selected := candidates[winner]
-	d.PublishPrimaryBatchAttempt(selected.attempt)
+	d.PublishPrimaryBatchAttempt(selected.attempt, family)
 	if f != nil {
 		for i, pattern := range selected.attempt.Patterns {
 			f.quad[i] = pattern.Center
 			f.sizes[i] = pattern.ModuleSize
 		}
 		f.side = selected.attempt.Side
-		f.family = detect.FinderFamilyCurrent
+		f.family = family
 		f.deg = selected.attempt.Degrees
 		f.located = true
 		f.payload = cloneMessage(selected.message)
@@ -970,7 +972,11 @@ func decodeGPUPrimaryBatch(
 // publishBatchGeometry records the first located quad of a batch that produced
 // no message, so a level whose family the batch has taken still seeds the
 // routes that read a finding.
-func publishBatchGeometry(f *finding, attempts []detect.PrimaryBatchAttempt) {
+func publishBatchGeometry(
+	f *finding,
+	attempts []detect.PrimaryBatchAttempt,
+	family detect.FinderFamily,
+) {
 	if f == nil || f.located {
 		return
 	}
@@ -983,7 +989,7 @@ func publishBatchGeometry(f *finding, attempts []detect.PrimaryBatchAttempt) {
 			f.sizes[i] = pattern.ModuleSize
 		}
 		f.side = attempt.Side
-		f.family = detect.FinderFamilyCurrent
+		f.family = family
 		f.deg = attempt.Degrees
 		f.located = true
 		return
@@ -1230,12 +1236,26 @@ func decodeGPUSecondFamilyBatch(
 		return nil, readNoFinders, false, false
 	}
 	_, remaining := narrowAfterCurrentBatch(wanted, capabilities)
-	if remaining == 0 || !d.AdoptSecondFamilyBatch(batch.Second) {
+	if remaining == 0 {
 		return nil, readNoFinders, false, false
 	}
-	data, stage, evidence = decodeGPUDetectorCapabilities(
-		d, detect.FinderFamilyBSI.Mask(), f, nil, remaining,
+	if !batch.Second.Have {
+		return nil, readNoFinders, false, true
+	}
+	if !d.AdoptSecondFamilyBatch(batch.Second) {
+		return nil, readSampled, true, true
+	}
+	data, stage, evidence, _ = decodeGPUPrimaryBatch(
+		d,
+		batch.Second.Attempts,
+		f,
+		remaining,
+		detect.FinderFamilyBSI,
 	)
+	if len(batch.Second.Attempts) == 0 {
+		stage = readSampled
+		evidence = true
+	}
 	phaseprobe.Markf("level.second_family.read",
 		"decoded=%t stage=%d evidence=%t", data != nil, stage, evidence)
 	return data, stage, evidence, true

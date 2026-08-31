@@ -5,6 +5,7 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // ObservePrimaryOnDevice interprets a sampled primary matrix from metadata a
@@ -44,6 +45,9 @@ func ObservePrimaryOnDevice(
 	}
 	colorNumber := 1 << (meta.NC + 1)
 	copies := spec.PaletteCopies(colorNumber)
+	if symbol.WireVariant == wire.BSI || symbol.WireVariant == wire.PreV2C {
+		copies = 4
+	}
 
 	if trace != nil {
 		*trace = PrimaryTrace{Matrix: matrix}
@@ -156,6 +160,10 @@ func DecodePrimaryResult(
 	if !result.Evidence.Admitted() || !result.PayloadOK || len(result.Payload) == 0 {
 		return core.Failure, true
 	}
+	if symbol.WireVariant == wire.BSI {
+		symbol.Data = append(symbol.Data[:0], result.Payload...)
+		return core.Success, true
+	}
 	return decodeSymbolStream(result.Payload, symbol, 0), true
 }
 
@@ -182,7 +190,7 @@ func applyPrimaryMetadata(
 		symbol.Meta.SideVersion = meta.SideVersion
 		symbol.Meta.ECL = meta.ECL
 		symbol.Meta.MaskType = meta.MaskType
-		symbol.Meta.DockedPosition = 0
+		symbol.Meta.DockedPosition = meta.DockedPosition
 	}
 	symbol.SideSize = image.Pt(matrix.Width, matrix.Height)
 	symbol.Palette = meta.Palette

@@ -1,5 +1,5 @@
-// Expands the four immutable metadata parity graphs into retained sparse rows.
-// Each graph is stored here as one 38-bit mask per parity row; lanes own rows
+// Expands immutable metadata parity graphs into retained sparse rows. Each
+// graph is stored here as one 60-bit mask per parity row; lanes own rows
 // and emit their ascending column indexes in parallel. This avoids both a host
 // row upload and the payload constructor's much larger elimination workspace.
 
@@ -50,7 +50,7 @@ fn bit(mask: vec2<u32>, column: u32) -> bool {
 
 fn emit(base: u32, row: u32, degree: u32, mask: vec2<u32>) {
     var at = 0u;
-    for (var column = 0u; column < 38u; column += 1u) {
+    for (var column = 0u; column < 60u; column += 1u) {
         if bit(mask, column) {
             rows[base + row * degree + at] = column;
             at += 1u;
@@ -62,8 +62,8 @@ fn emit(base: u32, row: u32, degree: u32, mask: vec2<u32>) {
 }
 
 @compute @workgroup_size(64)
-fn main(@builtin(local_invocation_id) local: vec3<u32>) {
-    let lane = local.x;
+fn main(@builtin(global_invocation_id) global: vec3<u32>) {
+    let lane = global.x;
     if lane < 3u {
         emit(0u, lane, 4u, vec2<u32>(ISO_PART1[lane * 2u], ISO_PART1[lane * 2u + 1u]));
         return;
@@ -95,6 +95,22 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
             row,
             19u,
             vec2<u32>(CURRENT_PART2[row * 2u], CURRENT_PART2[row * 2u + 1u]),
+        );
+        return;
+    }
+    if lane < 304u {
+        let historical = lane - 44u;
+        var set = 0u;
+        while historical >= HIST_OFFSETS[set + 1u] {
+            set += 1u;
+        }
+        let row = historical - HIST_OFFSETS[set];
+        let length = HIST_LENGTHS[set];
+        emit(
+            (4u + set) * ROW_SET_WORDS,
+            row,
+            length / 2u,
+            HIST_ROWS[historical],
         );
     }
 }

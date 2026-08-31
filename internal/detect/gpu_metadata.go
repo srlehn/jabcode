@@ -33,6 +33,9 @@ var metadataPart2WGSL string
 //go:embed shaders/metadata_finish.wgsl
 var metadataFinishWGSL string
 
+//go:embed shaders/metadata_historical.wgsl
+var metadataHistoricalWGSL string
+
 //go:embed shaders/metadata_payload.wgsl
 var metadataPayloadWGSL string
 
@@ -42,6 +45,9 @@ var metadataParamsWGSL string
 //go:embed shaders/metadata_rows.wgsl
 var metadataRowsWGSL string
 
+//go:embed shaders/metadata_rows_historical.wgsl
+var metadataRowsHistoricalWGSL string
+
 //go:embed shaders/metadata_ldpc_control.wgsl
 var metadataLDPCControlWGSL string
 
@@ -49,6 +55,8 @@ const (
 	gpuMetadataProfileISO uint32 = iota
 	gpuMetadataProfileISOHighColor
 	gpuMetadataProfileCurrentC
+	gpuMetadataProfileBSI
+	gpuMetadataProfilePreV2C
 	gpuMetadataProfileCount
 )
 
@@ -71,15 +79,24 @@ const (
 const (
 	gpuMetadataCorrectionPartI uint32 = iota
 	gpuMetadataCorrectionPartII
+	gpuMetadataCorrectionPartIII
 )
 
-// gpuMetadataLDPCRowWords holds the larger fixed metadata code. Part II has
-// nineteen rows with at most nineteen unique columns per row; rounding the 361
-// word ceiling up leaves one fixed-size slot per part and generator. Four slots
-// retain both ISO-base and C-family graphs without a payload-sized workspace.
+const (
+	gpuMetadataHistoricalStagePartI uint32 = iota + 3
+	gpuMetadataHistoricalStagePalette
+	gpuMetadataHistoricalStagePartII
+	gpuMetadataHistoricalStagePartIII
+	gpuMetadataHistoricalStageFinish
+)
+
+// gpuMetadataLDPCRowWords holds the larger fixed metadata code. Historical
+// metadata can reach sixty bits, so each retained graph needs at most thirty
+// rows of thirty columns. The fixed stride keeps graph selection branch-free
+// while retaining every length used by the compiled wire families.
 const (
 	gpuMetadataLDPCRowWords = 512
-	gpuMetadataLDPCRowSets  = 4
+	gpuMetadataLDPCRowSets  = 20
 )
 
 // Parameter word indices, matching the metadata shaders.
@@ -111,7 +128,8 @@ const (
 	gpuMetadataParamPayloadAPNumY = gpuMetadataParamPayload + 1
 	gpuMetadataParamPayloadAPPosX = gpuMetadataParamPayload + 2
 	gpuMetadataParamPayloadAPPosY = gpuMetadataParamPayload + 11
-	gpuMetadataParamWords         = gpuMetadataParamPayload + 20
+	gpuMetadataParamProfile       = gpuMetadataParamPayload + 20
+	gpuMetadataParamWords         = gpuMetadataParamPayload + 21
 )
 
 // Fields of one mode description, matching metadata_palette.wgsl.
@@ -157,7 +175,14 @@ const (
 	gpuMetadataRecordThresholds       = gpuMetadataRecordNormalized + gpuMetadataNormalizedEntries*4
 	gpuMetadataRecordPart2Initial     = gpuMetadataRecordThresholds + 3*spec.ColorPaletteNumber
 	gpuMetadataRecordPart2Corrections = gpuMetadataRecordPart2Initial + 1
-	gpuMetadataRecordWords            = gpuMetadataRecordPart2Corrections + 1
+	gpuMetadataRecordPart3Syndrome    = gpuMetadataRecordPart2Corrections + 1
+	gpuMetadataRecordPart3Initial     = gpuMetadataRecordPart3Syndrome + 1
+	gpuMetadataRecordPart3Corrections = gpuMetadataRecordPart3Initial + 1
+	gpuMetadataRecordDockedPosition   = gpuMetadataRecordPart3Corrections + 1
+	gpuMetadataRecordPart3Gross       = gpuMetadataRecordDockedPosition + 1
+	gpuMetadataRecordPendingValue     = gpuMetadataRecordPart3Gross + 1
+	gpuMetadataRecordPendingBits      = gpuMetadataRecordPendingValue + 1
+	gpuMetadataRecordWords            = gpuMetadataRecordPendingBits + 1
 )
 
 // gpuMetadataMaxPaletteEntries is the largest palette the walk holds, in
@@ -214,15 +239,16 @@ const (
 // than enforced, exactly as the host reports it, because metadata has fallback
 // ladders of its own.
 type gpuMetadataWalk struct {
-	NC          int
-	Colors      int
-	SideVersion image.Point
-	ECL         image.Point
-	MaskType    int
-	Defaulted   bool
-	Unsupported bool
-	Rejected    bool
-	ModuleCount int
+	NC             int
+	Colors         int
+	SideVersion    image.Point
+	ECL            image.Point
+	MaskType       int
+	DockedPosition int
+	Defaulted      bool
+	Unsupported    bool
+	Rejected       bool
+	ModuleCount    int
 
 	PartISyndromeOK  bool
 	PartIISyndromeOK bool
@@ -306,6 +332,7 @@ func (resident *gpuResidentBinarizer) initializeMetadata() error {
 			vulki.BindBuffer(0, resident.sampleParams),
 			vulki.BindBuffer(1, resident.metadataParams),
 			vulki.BindBuffer(2, resident.ldpcParams),
+			vulki.BindBuffer(3, resident.metadataRecord),
 		)
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU metadata correction control: %w", err)
@@ -363,6 +390,21 @@ func (resident *gpuResidentBinarizer) initializeMetadata() error {
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU metadata fields: %w", err)
 	}
+	resident.metadataHistoricalKernel, err = resident.kernels.metadataHistorical()
+	if err != nil {
+		return err
+	}
+	resident.metadataHistoricalBindings, err = resident.metadataHistoricalKernel.NewBindings(
+		vulki.BindBuffer(0, resident.metadataParams),
+		vulki.BindBuffer(1, resident.sampleResult),
+		vulki.BindBuffer(2, resident.ldpcBits),
+		vulki.BindBuffer(3, resident.ldpcNet),
+		vulki.BindBuffer(4, resident.metadataRecord),
+		vulki.BindBuffer(5, resident.ldpcNet),
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: bind resident GPU historical metadata: %w", err)
+	}
 	resident.metadataPayloadKernel, err = resident.kernels.metadataPayload()
 	if err != nil {
 		return err
@@ -389,9 +431,8 @@ func gpuMetadataPartIIPlan(variant wire.Variant) (gpuLDPCPlan, error) {
 	return gpuMetadataLDPCPlan(spec.PrimaryMetadataPart2Length, wc, variant)
 }
 
-// recordMetadataRows expands the four immutable metadata graphs once per
-// resident context. Later walks select a retained row set and never rebuild or
-// upload it.
+// recordMetadataRows expands the immutable metadata graphs once per resident
+// context. Later walks select a retained row set and never rebuild or upload it.
 func (resident *gpuResidentBinarizer) recordMetadataRows(recorder *vulki.Recorder) error {
 	if resident.metadataRowsReady {
 		return nil
@@ -399,7 +440,7 @@ func (resident *gpuResidentBinarizer) recordMetadataRows(recorder *vulki.Recorde
 	if err := recorder.Dispatch(
 		resident.metadataControl.rowsKernel,
 		resident.metadataControl.rowsBindings,
-		vulki.Workgroups{X: 1, Y: 1, Z: 1},
+		vulki.Workgroups{X: 5, Y: 1, Z: 1},
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU metadata row constructor: %w", err)
 	}
@@ -484,6 +525,7 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 	}
 	put(gpuMetadataParamSideX, uint32(side.X))
 	put(gpuMetadataParamSideY, uint32(side.Y))
+	put(gpuMetadataParamProfile, gpuMetadataProfile(variant))
 	put(gpuMetadataParamDefaultNC, uint32(spec.DefaultModuleColorMode))
 	defaultECL := spec.ECCWeights[spec.DefaultECCLevel]
 	put(gpuMetadataParamDefaultWC, uint32(defaultECL[0]))
@@ -534,8 +576,14 @@ func gpuMetadataProfile(variant wire.Variant) uint32 {
 		return gpuMetadataProfileISO
 	case wire.ISOHighColor:
 		return gpuMetadataProfileISOHighColor
-	default:
+	case wire.CurrentC:
 		return gpuMetadataProfileCurrentC
+	case wire.BSI:
+		return gpuMetadataProfileBSI
+	case wire.PreV2C:
+		return gpuMetadataProfilePreV2C
+	default:
+		panic("jabcode: unsupported GPU metadata profile")
 	}
 }
 
@@ -545,13 +593,19 @@ func gpuMetadataProfile(variant wire.Variant) uint32 {
 // wasted work and a source of driver-dependent control failures.
 func gpuMetadataStaticData() []byte {
 	data := make([]byte, gpuMetadataStaticWords*4)
-	variants := [...]wire.Variant{wire.ISO23634, wire.ISOHighColor, wire.CurrentC}
+	variants := [...]wire.Variant{
+		wire.ISO23634,
+		wire.ISOHighColor,
+		wire.CurrentC,
+		wire.BSI,
+		wire.PreV2C,
+	}
 	for profile, variant := range variants {
 		params := gpuMetadataParams(image.Pt(21, 21), variant)
 		for word := gpuMetadataParamSideX; word <= gpuMetadataParamSideY; word++ {
 			binary.LittleEndian.PutUint32(params[word*4:], 0)
 		}
-		for word := gpuMetadataParamPayload; word < gpuMetadataParamWords; word++ {
+		for word := gpuMetadataParamPayload; word < gpuMetadataParamProfile; word++ {
 			binary.LittleEndian.PutUint32(params[word*4:], 0)
 		}
 		copy(data[profile*gpuMetadataParamWords*4:], params[:])
@@ -655,11 +709,11 @@ func (resident *gpuResidentBinarizer) WalkMetadata(
 		return result, fmt.Errorf("jabcode: run GPU metadata walk: %w", err)
 	}
 	resident.metadataRowsReady = true
-	record, err = resident.fetchMetadataPaletteTail(record)
+	record, err = resident.fetchMetadataPaletteTail(record, variant)
 	if err != nil {
 		return result, err
 	}
-	result, err = gpuMetadataResult(record)
+	result, err = gpuMetadataResult(record, variant, side)
 	if err == nil && !result.Unsupported && !result.Rejected {
 		resident.payloadControlReady = true
 		resident.payloadControlVariant = variant
@@ -724,6 +778,9 @@ func (resident *gpuResidentBinarizer) recordMetadataWalkReady(
 	if err := recorder.Barrier(resident.metadataParams, resident.ldpcBits); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU metadata inputs: %w", err)
 	}
+	if variant == wire.BSI || variant == wire.PreV2C {
+		return resident.recordHistoricalMetadataWalkReady(recorder, active)
+	}
 
 	stage := func(kernel *vulki.Kernel, bindings *vulki.BindingSet, name string) error {
 		if err := recordGPUOneWorkgroup(recorder, kernel, bindings, active); err != nil {
@@ -772,6 +829,89 @@ func (resident *gpuResidentBinarizer) recordMetadataWalkReady(
 	return nil
 }
 
+func (resident *gpuResidentBinarizer) recordHistoricalMetadataWalkReady(
+	recorder *vulki.Recorder,
+	active *vulki.Buffer,
+) error {
+	stage := func(selection uint32, name string) error {
+		if err := recorder.Fill(
+			resident.metadataParams,
+			uint64(gpuMetadataParamCorrection*4),
+			4,
+			selection,
+		); err != nil {
+			return fmt.Errorf("jabcode: select GPU historical metadata %s: %w", name, err)
+		}
+		if err := recorder.Barrier(resident.metadataParams); err != nil {
+			return fmt.Errorf("jabcode: synchronize GPU historical metadata %s selection: %w", name, err)
+		}
+		if err := recordGPUOneWorkgroup(
+			recorder,
+			resident.metadataHistoricalKernel,
+			resident.metadataHistoricalBindings,
+			active,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch GPU historical metadata %s: %w", name, err)
+		}
+		if err := recorder.Barrier(resident.ldpcBits, resident.metadataRecord); err != nil {
+			return fmt.Errorf("jabcode: synchronize GPU historical metadata %s: %w", name, err)
+		}
+		return nil
+	}
+	clearBits := func(words int, name string) error {
+		if err := recorder.Fill(resident.ldpcBits, 0, uint64(words*4), 0); err != nil {
+			return fmt.Errorf("jabcode: clear GPU historical metadata %s codeword: %w", name, err)
+		}
+		if err := recorder.Barrier(resident.ldpcBits); err != nil {
+			return fmt.Errorf("jabcode: synchronize GPU historical metadata %s codeword: %w", name, err)
+		}
+		return nil
+	}
+
+	if err := stage(gpuMetadataHistoricalStagePartI, "Part I"); err != nil {
+		return err
+	}
+	if err := resident.recordMetadataCorrection(recorder, gpuMetadataCorrectionPartI, active); err != nil {
+		return err
+	}
+	if err := stage(gpuMetadataHistoricalStagePalette, "palette"); err != nil {
+		return err
+	}
+	if err := clearBits(14, "Part II"); err != nil {
+		return err
+	}
+	if err := stage(gpuMetadataHistoricalStagePartII, "Part II"); err != nil {
+		return err
+	}
+	if err := resident.recordMetadataCorrection(recorder, gpuMetadataCorrectionPartII, active); err != nil {
+		return err
+	}
+	if err := clearBits(60, "Part III"); err != nil {
+		return err
+	}
+	if err := stage(gpuMetadataHistoricalStagePartIII, "Part III"); err != nil {
+		return err
+	}
+	if err := resident.recordMetadataCorrection(recorder, gpuMetadataCorrectionPartIII, active); err != nil {
+		return err
+	}
+	if err := stage(gpuMetadataHistoricalStageFinish, "fields"); err != nil {
+		return err
+	}
+	if err := recordGPUOneWorkgroup(
+		recorder,
+		resident.metadataPayloadKernel,
+		resident.metadataPayloadBindings,
+		active,
+	); err != nil {
+		return fmt.Errorf("jabcode: dispatch GPU metadata payload control: %w", err)
+	}
+	if err := recorder.Barrier(resident.payloadParams, resident.ldpcParams); err != nil {
+		return fmt.Errorf("jabcode: synchronize GPU metadata payload control: %w", err)
+	}
+	return nil
+}
+
 // fetchMetadataPaletteTail extends a downloaded record when the mode it reports
 // embeds a palette longer than the ordinary download carries.
 //
@@ -780,7 +920,10 @@ func (resident *gpuResidentBinarizer) recordMetadataWalkReady(
 // and downloading for the largest mode unconditionally would charge every four-
 // and eight-colour symbol for a palette it does not have. A high-colour symbol
 // pays one small extra download here instead of the whole module grid later.
-func (resident *gpuResidentBinarizer) fetchMetadataPaletteTail(record []byte) ([]byte, error) {
+func (resident *gpuResidentBinarizer) fetchMetadataPaletteTail(
+	record []byte,
+	variant wire.Variant,
+) ([]byte, error) {
 	if len(record) < (gpuMetadataRecordColors+1)*4 {
 		return record, nil
 	}
@@ -793,7 +936,11 @@ func (resident *gpuResidentBinarizer) fetchMetadataPaletteTail(record []byte) ([
 	if colors <= 0 || colors > 1<<gpuMetadataModeCount {
 		return record, nil
 	}
-	want := gpuMetadataRecordPalette + colors*spec.PaletteCopies(colors)*3
+	copies := spec.PaletteCopies(colors)
+	if variant == wire.BSI || variant == wire.PreV2C {
+		copies = 2
+	}
+	want := gpuMetadataRecordPalette + colors*copies*3
 	if want*4 <= len(record) {
 		return record, nil
 	}
@@ -873,6 +1020,7 @@ func gpuPrimaryMetadata(walk gpuMetadataWalk) core.PrimaryMetadata {
 		SideVersion:      walk.SideVersion,
 		ECL:              walk.ECL,
 		MaskType:         walk.MaskType,
+		DockedPosition:   walk.DockedPosition,
 		Palette:          walk.Palette,
 		MetadataModules:  walk.ModuleCount,
 		PartISyndromeOK:  walk.PartISyndromeOK,
@@ -882,7 +1030,11 @@ func gpuPrimaryMetadata(walk gpuMetadataWalk) core.PrimaryMetadata {
 
 // gpuMetadataResult reads the device's record. Every field is already
 // interpreted there; nothing here re-derives anything from module data.
-func gpuMetadataResult(record []byte) (gpuMetadataWalk, error) {
+func gpuMetadataResult(
+	record []byte,
+	variant wire.Variant,
+	side image.Point,
+) (gpuMetadataWalk, error) {
 	var result gpuMetadataWalk
 	// A short record reads as zeros rather than panicking. How much of the
 	// record was fetched depends on the colour mode the device reported, so a
@@ -927,16 +1079,34 @@ func gpuMetadataResult(record []byte) (gpuMetadataWalk, error) {
 		result.SideVersion = image.Pt(int(word(gpuMetadataRecordVersionX)), int(word(gpuMetadataRecordVersionY)))
 		result.ECL = image.Pt(int(word(gpuMetadataRecordECLX)), int(word(gpuMetadataRecordECLY)))
 		result.MaskType = int(word(gpuMetadataRecordMask))
+		result.DockedPosition = int(word(gpuMetadataRecordDockedPosition))
 		result.PartISyndromeOK = word(gpuMetadataRecordSyndrome1) == 0
 		result.PartIISyndromeOK = word(gpuMetadataRecordSyndrome2) == 0
 	}
 
-	// Copies, not the corner count: the modes above eight colours embed two
-	// palettes rather than four, and reading four of them walks off the record.
-	entries := result.Colors * spec.PaletteCopies(result.Colors)
-	result.Palette = make([]byte, entries*3)
-	for i := range result.Palette {
-		result.Palette[i] = byte(word(gpuMetadataRecordPalette + i))
+	physicalCopies := spec.PaletteCopies(result.Colors)
+	historical := variant == wire.BSI || variant == wire.PreV2C
+	if historical {
+		physicalCopies = 2
+	}
+	physicalEntries := result.Colors * physicalCopies
+	physical := make([]byte, physicalEntries*3)
+	for i := range physical {
+		physical[i] = byte(word(gpuMetadataRecordPalette + i))
+	}
+	entries := physicalEntries
+	result.Palette = physical
+	if historical {
+		entries = result.Colors * spec.ColorPaletteNumber
+		result.Palette = make([]byte, entries*3)
+		copies := [4]int{0, 0, 1, 1}
+		if side.X > side.Y {
+			copies = [4]int{0, 1, 1, 0}
+		}
+		stride := result.Colors * 3
+		for corner, copyIndex := range copies {
+			copy(result.Palette[corner*stride:], physical[copyIndex*stride:(copyIndex+1)*stride])
+		}
 	}
 	// Whatever the caller fetched beyond the palette. A decode never asks for
 	// the derived region, so this fills only when something deliberately did.
@@ -946,14 +1116,37 @@ func gpuMetadataResult(record []byte) (gpuMetadataWalk, error) {
 		// all. Sixteen colours in two copies fills the region exactly, so the
 		// bound has to be the classifier's and not the region's.
 		if result.Colors <= 8 {
-			result.Normalized = make([]float64, entries*4)
-			for i := range result.Normalized {
-				result.Normalized[i] = float64(math.Float32frombits(word(gpuMetadataRecordNormalized + i)))
+			physicalNormalized := make([]float64, physicalEntries*4)
+			for i := range physicalNormalized {
+				physicalNormalized[i] = float64(math.Float32frombits(word(gpuMetadataRecordNormalized + i)))
+			}
+			result.Normalized = physicalNormalized
+			if historical {
+				result.Normalized = make([]float64, entries*4)
+				copies := [4]int{0, 0, 1, 1}
+				if side.X > side.Y {
+					copies = [4]int{0, 1, 1, 0}
+				}
+				stride := result.Colors * 4
+				for corner, copyIndex := range copies {
+					copy(result.Normalized[corner*stride:], physicalNormalized[copyIndex*stride:(copyIndex+1)*stride])
+				}
 			}
 		}
 		result.Thresholds = make([]float64, 3*spec.ColorPaletteNumber)
 		for i := range result.Thresholds {
-			result.Thresholds[i] = float64(math.Float32frombits(word(gpuMetadataRecordThresholds + i)))
+			copyIndex := i / 3
+			channel := i % 3
+			if historical {
+				copies := [4]int{0, 0, 1, 1}
+				if side.X > side.Y {
+					copies = [4]int{0, 1, 1, 0}
+				}
+				copyIndex = copies[copyIndex]
+			}
+			result.Thresholds[i] = float64(math.Float32frombits(
+				word(gpuMetadataRecordThresholds + copyIndex*3 + channel),
+			))
 		}
 	}
 	return result, nil

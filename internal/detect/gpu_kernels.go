@@ -1095,9 +1095,13 @@ func (set *gpuDecodeKernels) metadataParams() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) metadataRows() (*vulki.Kernel, error) {
-	return set.kernel("metadata row constructor", metadataRowsWGSL, []vulki.BindingLayout{
-		{Binding: 0, Access: vulki.BufferReadWrite},
-	})
+	return set.kernel(
+		"metadata row constructor",
+		metadataRowsHistoricalWGSL+metadataRowsWGSL,
+		[]vulki.BindingLayout{
+			{Binding: 0, Access: vulki.BufferReadWrite},
+		},
+	)
 }
 
 func (set *gpuDecodeKernels) metadataLDPCControl() (*vulki.Kernel, error) {
@@ -1108,8 +1112,20 @@ func (set *gpuDecodeKernels) metadataLDPCControl() (*vulki.Kernel, error) {
 			{Binding: 0, Access: vulki.BufferReadOnly},
 			{Binding: 1, Access: vulki.BufferReadOnly},
 			{Binding: 2, Access: vulki.BufferReadWrite},
+			{Binding: 3, Access: vulki.BufferReadOnly},
 		},
 	)
+}
+
+func (set *gpuDecodeKernels) metadataHistorical() (*vulki.Kernel, error) {
+	return set.kernel("historical metadata", metadataHistoricalWGSL, []vulki.BindingLayout{
+		{Binding: 0, Access: vulki.BufferReadOnly},
+		{Binding: 1, Access: vulki.BufferReadOnly},
+		{Binding: 2, Access: vulki.BufferReadWrite},
+		{Binding: 3, Access: vulki.BufferReadOnly},
+		{Binding: 4, Access: vulki.BufferReadWrite},
+		{Binding: 5, Access: vulki.BufferReadOnly},
+	})
 }
 
 func (set *gpuDecodeKernels) metadataPalette() (*vulki.Kernel, error) {
@@ -1129,7 +1145,9 @@ func (set *gpuDecodeKernels) metadataPayload() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) primaryResult() (*vulki.Kernel, error) {
-	return set.kernel("primary result", primaryResultWGSL, gpuKernelLayoutPrimaryResult)
+	source := fmt.Sprintf("const RESULT_BATCH_SLOTS: u32 = %du;\n", gpuPrimaryResultBatchSlots) +
+		primaryResultWGSL
+	return set.kernel("primary result", source, gpuKernelLayoutPrimaryResult)
 }
 
 func (set *gpuDecodeKernels) finderFold() (*vulki.Kernel, error) {

@@ -9,8 +9,11 @@ import "math"
 type PrimaryEvidence struct {
 	Available        bool
 	MetadataExplicit bool
-	FixedPatternUsed bool
-	SoftFallbackUsed bool
+	// MetadataDefaultAllowed records a wire format whose specified fallback
+	// admits default metadata without the current format's fixed-pattern gate.
+	MetadataDefaultAllowed bool
+	FixedPatternUsed       bool
+	SoftFallbackUsed       bool
 
 	MetadataPartIInitial      uint32
 	MetadataPartIResidual     uint32
@@ -44,7 +47,7 @@ func (e PrimaryEvidence) Admitted() bool {
 		if e.MetadataPartIResidual != 0 || e.MetadataPartIIResidual != 0 {
 			return false
 		}
-	} else if !e.FixedPatternUsed {
+	} else if !e.FixedPatternUsed && !e.MetadataDefaultAllowed {
 		return false
 	}
 	if e.FixedPatternUsed {

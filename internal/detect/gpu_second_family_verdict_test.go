@@ -5,6 +5,7 @@ package detect
 import (
 	"encoding/binary"
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -102,6 +103,7 @@ func TestSecondFamilyVerdictIsItsOwn(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			family, err := gpuPrimaryBatchSecondFamily(
 				secondFamilySection(tc.have, tc.consistent, tc.declined, tc.diagnostic),
+				nil,
 			)
 			if err != nil {
 				t.Fatalf("read the second family section: %v", err)
@@ -124,7 +126,7 @@ func TestSecondFamilyVerdictIsItsOwn(t *testing.T) {
 func TestSecondFamilySectionIgnoresTheCurrentFamilyStatus(t *testing.T) {
 	const every = uint32(gpuFinderDiagnosticPassSet)
 	out := secondFamilySection(0, 0, 0, every<<gpuFinderDiagnosticAdmittedShift)
-	before, err := gpuPrimaryBatchSecondFamily(out)
+	before, err := gpuPrimaryBatchSecondFamily(out, nil)
 	if err != nil {
 		t.Fatalf("read the second family section: %v", err)
 	}
@@ -137,11 +139,11 @@ func TestSecondFamilySectionIgnoresTheCurrentFamilyStatus(t *testing.T) {
 	for word := range gpuPrimaryBatchStateWords {
 		binary.LittleEndian.PutUint32(status[word*4:], 1)
 	}
-	after, err := gpuPrimaryBatchSecondFamily(out)
+	after, err := gpuPrimaryBatchSecondFamily(out, nil)
 	if err != nil {
 		t.Fatalf("read the second family section again: %v", err)
 	}
-	if after != before {
+	if !reflect.DeepEqual(after, before) {
 		t.Errorf("second family moved with the current family's status: %+v, was %+v",
 			after, before)
 	}

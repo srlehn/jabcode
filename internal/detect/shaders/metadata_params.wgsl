@@ -4,7 +4,7 @@
 // control step depend on compiler handling of large shader constant arrays.
 // Only the sampled side and its alignment positions vary per attempt.
 
-const PROFILE_COUNT: u32 = 3u;
+const PROFILE_COUNT: u32 = 5u;
 const SAMPLE_SIDE_X: u32 = 25u;
 const SAMPLE_SIDE_Y: u32 = 26u;
 const SAMPLE_METADATA_PROFILE: u32 = 27u;
@@ -16,10 +16,11 @@ const PARAM_AP_NUM_X: u32 = 576u;
 const PARAM_AP_NUM_Y: u32 = 577u;
 const PARAM_AP_POS_X: u32 = 578u;
 const PARAM_AP_POS_Y: u32 = 587u;
-const PARAM_WORDS: u32 = 596u;
+const PARAM_PROFILE: u32 = 596u;
+const PARAM_WORDS: u32 = 597u;
 
-const STATIC_AP_NUM_BASE: u32 = 1788u;
-const STATIC_AP_POS_BASE: u32 = 1820u;
+const STATIC_AP_NUM_BASE: u32 = 2985u;
+const STATIC_AP_POS_BASE: u32 = 3017u;
 
 @group(0) @binding(0) var<storage, read> sample: array<u32>;
 @group(0) @binding(1) var<storage, read_write> grid: array<u32>;
@@ -55,6 +56,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let version_y = (side_y - 21u) / 4u;
     params[PARAM_SIDE_X] = side_x;
     params[PARAM_SIDE_Y] = side_y;
+    params[PARAM_PROFILE] = profile;
     params[PARAM_AP_NUM_X] = tables[STATIC_AP_NUM_BASE + version_x];
     params[PARAM_AP_NUM_Y] = tables[STATIC_AP_NUM_BASE + version_y];
     for (var at = 0u; at < 9u; at += 1u) {

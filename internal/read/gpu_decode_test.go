@@ -133,14 +133,14 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 	families := finderFamiliesForCapabilities(compiledCapabilities())
 	phaseprobe.Enable()
 	if err := session.PrepareCurrentPyramidBatch(
-		variants, families, detect.IntensiveDetect,
+		variants, nil, families, detect.IntensiveDetect,
 	); err != nil {
 		t.Fatalf("prepare GPU alignment-result batch: %v", err)
 	}
 	counts := phaseprobe.SnapshotCounts()
 	phaseprobe.Disable()
 	d, batch, release, err := session.DecodeLevelCurrentBatch(
-		0, variants, families, detect.IntensiveDetect, nil,
+		0, variants, nil, families, detect.IntensiveDetect, nil,
 	)
 	if err != nil {
 		t.Fatalf("consume GPU alignment-result batch: %v", err)

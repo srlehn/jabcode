@@ -22,6 +22,7 @@ const PARAM_DEFAULT_WC: u32 = 4u;
 const PARAM_DEFAULT_WR: u32 = 5u;
 const PARAM_DEFAULT_MASK: u32 = 6u;
 const PARAM_MODE: u32 = 8u;
+const PARAM_PROFILE: u32 = 596u;
 const MODE_WORDS: u32 = 5u;
 const MODE_COPIES: u32 = 0u;
 const PARAM_PAYLOAD_AP_NUM_X: u32 = 576u;
@@ -38,6 +39,7 @@ const RECORD_ECL_Y: u32 = 9u;
 const RECORD_MASK: u32 = 10u;
 const RECORD_PART1_SYNDROME: u32 = 12u;
 const RECORD_PART2_SYNDROME: u32 = 13u;
+const RECORD_PART3_SYNDROME: u32 = 1694u;
 const RECORD_PALETTE: u32 = 16u;
 const RECORD_NORMALIZED: u32 = 1552u;
 const RECORD_THRESHOLDS: u32 = 1680u;
@@ -68,9 +70,11 @@ const PAYLOAD_WR: u32 = 1718u;
 const PAYLOAD_PALETTE_SEPARATION: u32 = 1719u;
 const PAYLOAD_PALETTE_DISAGREEMENT: u32 = 1720u;
 const PAYLOAD_EVIDENCE_FLAGS: u32 = 1723u;
-const PAYLOAD_WORDS: u32 = 1724u;
+const PAYLOAD_LAYOUT: u32 = 1724u;
+const PAYLOAD_WORDS: u32 = 1725u;
 
 const EVIDENCE_FIXED_PATTERN: u32 = 1u;
+const EVIDENCE_METADATA_DEFAULT: u32 = 2u;
 
 const LDPC_ADMISSION: u32 = 13u;
 
@@ -139,14 +143,17 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let status = record[RECORD_STATUS];
     let nc = record[RECORD_NC];
     let colors = record[RECORD_COLORS];
-    if nc >= 8u || colors < 4u || colors > 256u || (colors & (colors - 1u)) != 0u {
+    let profile = params[PARAM_PROFILE];
+    let historical = profile >= 3u;
+    let minimum_colors = select(4u, 2u, historical);
+    if nc >= 8u || colors < minimum_colors || colors > 256u || (colors & (colors - 1u)) != 0u {
         if lane == 0u {
             payload[PAYLOAD_ADMISSION] = ADMISSION_REJECTED;
             ldpc[LDPC_ADMISSION] = ADMISSION_REJECTED;
         }
         return;
     }
-    let copies = params[PARAM_MODE + nc * MODE_WORDS + MODE_COPIES];
+    let copies = select(params[PARAM_MODE + nc * MODE_WORDS + MODE_COPIES], 2u, historical);
 
     for (var at = lane; at < 12u; at += WORKGROUP) {
         payload[PAYLOAD_THRESHOLDS + at] = record[RECORD_THRESHOLDS + at];
@@ -181,6 +188,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     payload[PAYLOAD_GENERATOR] = params[PARAM_GENERATOR];
     payload[PAYLOAD_COPIES] = copies;
     payload[PAYLOAD_SYMBOL_TYPE] = 0u;
+    payload[PAYLOAD_LAYOUT] = select(0u, 1u, historical);
     payload[PAYLOAD_GROSS_BITS] = 0u;
     payload[PAYLOAD_DATA_MODULES] = 0u;
     payload[PAYLOAD_NET_BITS] = 0u;
@@ -203,16 +211,26 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     payload[PAYLOAD_PALETTE_DISAGREEMENT] = bitcast<u32>(palette.y);
 
     var admission = ADMISSION_REJECTED;
-    if status == STATUS_OK && record[RECORD_PART1_SYNDROME] == 0u &&
-        record[RECORD_PART2_SYNDROME] == 0u {
-        admission = ADMISSION_OPEN;
-    } else if (status == STATUS_OK || status == STATUS_DEFAULT) &&
-        palette.x >= 8.0 && palette.y <= 1.7 * palette.x {
-        admission = ADMISSION_PENDING;
-        payload[PAYLOAD_EVIDENCE_FLAGS] = EVIDENCE_FIXED_PATTERN;
-    }
-    if status == STATUS_SIZE_MISMATCH || status == STATUS_ECC_ORDER {
-        admission = ADMISSION_REJECTED;
+    if historical {
+        if status == STATUS_OK && record[RECORD_PART1_SYNDROME] == 0u &&
+            record[RECORD_PART2_SYNDROME] == 0u && record[RECORD_PART3_SYNDROME] == 0u {
+            admission = ADMISSION_OPEN;
+        } else if profile == 4u && status == STATUS_DEFAULT {
+            admission = ADMISSION_OPEN;
+            payload[PAYLOAD_EVIDENCE_FLAGS] = EVIDENCE_METADATA_DEFAULT;
+        }
+    } else {
+        if status == STATUS_OK && record[RECORD_PART1_SYNDROME] == 0u &&
+            record[RECORD_PART2_SYNDROME] == 0u {
+            admission = ADMISSION_OPEN;
+        } else if (status == STATUS_OK || status == STATUS_DEFAULT) &&
+            palette.x >= 8.0 && palette.y <= 1.7 * palette.x {
+            admission = ADMISSION_PENDING;
+            payload[PAYLOAD_EVIDENCE_FLAGS] = EVIDENCE_FIXED_PATTERN;
+        }
+        if status == STATUS_SIZE_MISMATCH || status == STATUS_ECC_ORDER {
+            admission = ADMISSION_REJECTED;
+        }
     }
     payload[PAYLOAD_ADMISSION] = admission;
     ldpc[LDPC_ADMISSION] = admission;

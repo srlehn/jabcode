@@ -34,6 +34,7 @@ const PARAM_DATA_MODULES: u32 = 1715u;
 const PARAM_NET_BITS: u32 = 1716u;
 const PARAM_WC: u32 = 1717u;
 const PARAM_WR: u32 = 1718u;
+const PARAM_LAYOUT: u32 = 1724u;
 
 const LDPC_PARAM_LENGTH: u32 = 0u;
 const LDPC_PARAM_NET: u32 = 3u;
@@ -75,16 +76,35 @@ fn reserve(x: i32, y: i32) {
     map[u32(x) * u32(side_y) + u32(y)] = 1u;
 }
 
+fn ap_num(side: u32) -> u32 {
+    if params[PARAM_LAYOUT] == 0u {
+        return 0u;
+    }
+    return u32(max(i32((side - 7u) / 16u) - 1, 0) + 2);
+}
+
+fn ap_position(index: u32, count: u32, side: u32) -> i32 {
+    return 3 + i32(f32(index) * f32(side - 7u) / f32(count - 1u));
+}
+
 // reserve_cell marks the modules one alignment-pattern cell occupies. The four
 // corner cells carry a finder pattern instead, which is two layers deep on a
 // primary symbol and one on a secondary.
 fn reserve_cell(cell: u32) {
-    let ap_x = params[PARAM_AP_NUM_X];
-    let ap_y = params[PARAM_AP_NUM_Y];
+    var ap_x = params[PARAM_AP_NUM_X];
+    var ap_y = params[PARAM_AP_NUM_Y];
+    if params[PARAM_LAYOUT] != 0u {
+        ap_x = ap_num(params[PARAM_SIDE_X]);
+        ap_y = ap_num(params[PARAM_SIDE_Y]);
+    }
     let j = cell % ap_x;
     let i = cell / ap_x;
-    let xo = i32(params[PARAM_AP_POS_X + j]) - 1;
-    let yo = i32(params[PARAM_AP_POS_Y + i]) - 1;
+    var xo = i32(params[PARAM_AP_POS_X + j]) - 1;
+    var yo = i32(params[PARAM_AP_POS_Y + i]) - 1;
+    if params[PARAM_LAYOUT] != 0u {
+        xo = ap_position(j, ap_x, params[PARAM_SIDE_X]);
+        yo = ap_position(i, ap_y, params[PARAM_SIDE_Y]);
+    }
 
     reserve(xo, yo);
     reserve(xo - 1, yo);
@@ -245,7 +265,10 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     }
     workgroupBarrier();
 
-    let cells = params[PARAM_AP_NUM_X] * params[PARAM_AP_NUM_Y];
+    var cells = params[PARAM_AP_NUM_X] * params[PARAM_AP_NUM_Y];
+    if params[PARAM_LAYOUT] != 0u {
+        cells = ap_num(side_x) * ap_num(side_y);
+    }
     for (var cell = lane; cell < cells; cell += WORKGROUP) {
         reserve_cell(cell);
     }

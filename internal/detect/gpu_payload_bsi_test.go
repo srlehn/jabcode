@@ -1,0 +1,102 @@
+//go:build jabcode_bsi && jabcode_non_iso_encode && !js
+
+package detect
+
+import (
+	"bytes"
+	"image"
+	"testing"
+
+	"github.com/srlehn/vulki"
+
+	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/decode"
+	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/wire"
+)
+
+// TestGPUBSIPrimaryPayloadMatchesHost isolates the historical metadata and
+// payload graph from finder retry scheduling. A clean rendered symbol must
+// survive the same resident sample and correction path used by the batch.
+func TestGPUBSIPrimaryPayloadMatchesHost(t *testing.T) {
+	want := []byte("resident BSI primary payload")
+	rendered, err := encode.Render(encode.Config{
+		Colors:         8,
+		ModuleSize:     1,
+		Format:         wire.EncodeBSI,
+		SymbolNumber:   1,
+		SymbolVersions: []image.Point{{X: 8, Y: 8}},
+	}, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := gpuPayloadFixtureOf(t, rendered, 8, 0)
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	input, err := device.NewBuffer(uint64(len(fixture.frame.Pix)))
+	if err != nil {
+		_ = device.Close()
+		t.Fatal(err)
+	}
+	resident, err := newGPUResidentBinarizerWithDevice(
+		device,
+		fixture.frame.Width,
+		fixture.frame.Height,
+	)
+	if err != nil {
+		_ = input.Close()
+		_ = device.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := resident.Close(); err != nil {
+			t.Errorf("close resident GPU binarizer: %v", err)
+		}
+		if err := input.Close(); err != nil {
+			t.Errorf("close GPU input: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU device: %v", err)
+		}
+	})
+	if err := input.Upload(fixture.frame.Pix); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := resident.Binarize(
+		input,
+		fixture.frame.Width,
+		fixture.frame.Height,
+		nil,
+		false,
+		0,
+	); err != nil {
+		t.Fatal(err)
+	}
+	transform := core.PerspectiveTransform(
+		fixture.quad[0],
+		fixture.quad[1],
+		fixture.quad[2],
+		fixture.quad[3],
+		fixture.side,
+	)
+	matrix, err := resident.SampleSymbol(
+		fixture.frame.Width,
+		fixture.frame.Height,
+		transform,
+		fixture.side,
+		[3]core.PointF{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	symbol := core.DecodedSymbol{WireVariant: wire.BSI}
+	if result, handled := decode.DecodePrimaryOnDevice(resident, matrix, &symbol); !handled || result != core.Success {
+		t.Fatalf("resident BSI primary = %d, handled %v", result, handled)
+	}
+	got, ok := decode.DecodeDataVariant(symbol.Data, wire.BSI)
+	if !ok || !bytes.Equal(got, want) {
+		t.Fatalf("resident BSI payload = %q, %v; want %q, true", got, ok, want)
+	}
+}

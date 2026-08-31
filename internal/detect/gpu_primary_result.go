@@ -30,7 +30,8 @@ const (
 	gpuPrimaryResultPayload      = gpuPrimaryResultHeaderWords + gpuPrimaryResultPaletteWords
 	gpuPrimaryResultWords        = gpuPrimaryResultPayload + (gpuPayloadMaxBits+31)/32
 	gpuPrimaryResultDirectSlots  = 18
-	gpuPrimaryResultBatchSlots   = 2 * gpuPrimaryResultDirectSlots
+	gpuPrimaryResultFamilySlots  = 2 * gpuPrimaryResultDirectSlots
+	gpuPrimaryResultBatchSlots   = gpuPrimaryResultFamilySlots + gpuPrimaryResultSecondSlots
 	gpuPrimaryResultBatchStatus  = gpuPrimaryResultBatchSlots * gpuPrimaryResultWords
 	gpuPrimaryResultBSIStatus    = gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords
 	gpuPrimaryResultBatchWords   = gpuPrimaryResultBSIStatus + gpuPrimaryResultBSIWords
@@ -73,6 +74,7 @@ const (
 	gpuPrimaryResultCorner                = 36
 	gpuPrimaryResultDegrees               = 37
 	gpuPrimaryResultPrint                 = 38
+	gpuPrimaryResultDockedPosition        = 39
 	gpuPrimaryResultPatterns              = 40
 )
 
@@ -178,6 +180,7 @@ func gpuPrimaryMetadataResult(out []byte) (gpuMetadataWalk, error) {
 		{gpuPrimaryResultMask, gpuMetadataRecordMask},
 		{gpuPrimaryResultSyndrome1, gpuMetadataRecordSyndrome1},
 		{gpuPrimaryResultSyndrome2, gpuMetadataRecordSyndrome2},
+		{gpuPrimaryResultDockedPosition, gpuMetadataRecordDockedPosition},
 	}
 	paletteLen, ok := gpuPrimaryResultWord(out, gpuPrimaryResultPaletteLen)
 	if !ok || paletteLen > gpuMetadataMaxPaletteEntries*3 {
@@ -186,14 +189,44 @@ func gpuPrimaryMetadataResult(out []byte) (gpuMetadataWalk, error) {
 	status, _ := gpuPrimaryResultWord(out, gpuPrimaryResultMetaStatus)
 	colors, _ := gpuPrimaryResultWord(out, gpuPrimaryResultColors)
 	nc, _ := gpuPrimaryResultWord(out, gpuPrimaryResultNC)
+	profile, _ := gpuPrimaryResultWord(out, gpuPrimaryResultProfile)
+	historical := profile == gpuMetadataProfileBSI || profile == gpuMetadataProfilePreV2C
+	var variant wire.Variant
+	switch profile {
+	case gpuMetadataProfileISO:
+		variant = wire.ISO23634
+	case gpuMetadataProfileISOHighColor:
+		variant = wire.ISOHighColor
+	case gpuMetadataProfileCurrentC:
+		variant = wire.CurrentC
+	case gpuMetadataProfileBSI:
+		variant = wire.BSI
+	case gpuMetadataProfilePreV2C:
+		variant = wire.PreV2C
+	default:
+		return result, fmt.Errorf("jabcode: GPU primary metadata profile is invalid")
+	}
+	physicalCopies := spec.PaletteCopies(int(colors))
+	if historical {
+		physicalCopies = 2
+	}
+	minimumColors := uint32(4)
+	if historical {
+		minimumColors = 2
+	}
 	if status != gpuMetadataStatusUnsupported {
 		if nc >= gpuMetadataModeCount || colors != 1<<(nc+1) ||
-			colors < 4 || colors > gpuPayloadMaxColors ||
-			int(paletteLen) != int(colors)*spec.PaletteCopies(int(colors))*3 {
+			colors < minimumColors ||
+			colors > gpuPayloadMaxColors ||
+			int(paletteLen) != int(colors)*physicalCopies*3 {
 			return result, fmt.Errorf("jabcode: GPU primary metadata palette shape is invalid")
 		}
 	}
-	record := make([]byte, (gpuMetadataRecordPalette+int(paletteLen))*4)
+	recordWords := max(
+		gpuMetadataRecordPalette+int(paletteLen),
+		gpuMetadataRecordDockedPosition+1,
+	)
+	record := make([]byte, recordWords*4)
 	for _, field := range fields {
 		value, have := gpuPrimaryResultWord(out, field.result)
 		if !have {
@@ -201,15 +234,20 @@ func gpuPrimaryMetadataResult(out []byte) (gpuMetadataWalk, error) {
 		}
 		binary.LittleEndian.PutUint32(record[field.record*4:], value)
 	}
-	for at := range int(paletteLen) {
+	physical := make([]byte, int(paletteLen))
+	for at := range physical {
 		packed, have := gpuPrimaryResultWord(out, gpuPrimaryResultHeaderWords+at/4)
 		if !have {
 			return result, fmt.Errorf("jabcode: GPU primary metadata palette is truncated")
 		}
-		value := (packed >> ((at % 4) * 8)) & 0xff
-		binary.LittleEndian.PutUint32(record[(gpuMetadataRecordPalette+at)*4:], value)
+		physical[at] = byte((packed >> ((at % 4) * 8)) & 0xff)
 	}
-	return gpuMetadataResult(record)
+	for at, value := range physical {
+		binary.LittleEndian.PutUint32(record[(gpuMetadataRecordPalette+at)*4:], uint32(value))
+	}
+	sideX, _ := gpuPrimaryResultWord(out, gpuPrimaryResultSideX)
+	sideY, _ := gpuPrimaryResultWord(out, gpuPrimaryResultSideY)
+	return gpuMetadataResult(record, variant, image.Pt(int(sideX), int(sideY)))
 }
 
 func gpuPrimaryEvidenceResult(out []byte, metadata gpuMetadataWalk) (core.PrimaryEvidence, error) {
@@ -250,6 +288,7 @@ func gpuPrimaryEvidenceResult(out []byte, metadata gpuMetadataWalk) (core.Primar
 	return core.PrimaryEvidence{
 		Available:                 true,
 		MetadataExplicit:          !metadata.Defaulted,
+		MetadataDefaultAllowed:    values[10]&2 != 0,
 		FixedPatternUsed:          values[10]&1 != 0,
 		SoftFallbackUsed:          values[14] != 0,
 		MetadataPartIInitial:      values[0],
@@ -297,16 +336,38 @@ func gpuPrimaryBatchResults(
 	out []byte,
 	variants []wire.Variant,
 ) ([]PrimaryBatchAttempt, gpuPrimaryBatchState, error) {
+	return gpuPrimaryFamilyResults(
+		out,
+		variants,
+		0,
+		gpuPrimaryResultFamilySlots,
+		gpuPrimaryResultBatchStatus,
+		gpuFinderDecisionMode,
+	)
+}
+
+func gpuPrimaryFamilyResults(
+	out []byte,
+	variants []wire.Variant,
+	firstSlot int,
+	slotCount int,
+	statusWord int,
+	diagnosticWord int,
+) ([]PrimaryBatchAttempt, gpuPrimaryBatchState, error) {
 	state := gpuPrimaryBatchState{Pass: -1}
 	if len(variants) < 1 || len(variants) > 2 ||
+		firstSlot < 0 || slotCount < gpuPrimaryResultDirectSlots ||
+		slotCount > gpuPrimaryResultFamilySlots ||
+		firstSlot+slotCount > gpuPrimaryResultBatchSlots ||
+		statusWord < gpuPrimaryResultBatchSlots*gpuPrimaryResultWords ||
 		len(out) < gpuPrimaryResultBatchWords*4 {
 		return nil, state, fmt.Errorf("jabcode: GPU primary result batch shape is invalid")
 	}
-	status := out[gpuPrimaryResultBatchStatus*4:]
+	status := out[statusWord*4:]
 	have, _ := gpuPrimaryResultWord(status, gpuFinderDecisionHave)
 	consistent, _ := gpuPrimaryResultWord(status, gpuFinderDecisionConsistent)
 	decline, _ := gpuPrimaryResultWord(status, gpuFinderDecisionDeclined)
-	diagnostic, _ := gpuPrimaryResultWord(status, gpuFinderDecisionMode)
+	diagnostic, _ := gpuPrimaryResultWord(status, diagnosticWord)
 	admitted := (diagnostic & gpuFinderDiagnosticAdmittedMask) >> gpuFinderDiagnosticAdmittedShift
 	located := (diagnostic & gpuFinderDiagnosticLocatedMask) >> gpuFinderDiagnosticLocatedShift
 	pass := diagnostic & gpuFinderDiagnosticPassMask
@@ -338,7 +399,8 @@ func gpuPrimaryBatchResults(
 		return false
 	}
 	var attempts []PrimaryBatchAttempt
-	for slot := 0; slot < gpuPrimaryResultBatchSlots; slot++ {
+	for familySlot := 0; familySlot < slotCount; familySlot++ {
+		slot := firstSlot + familySlot
 		one, ok := gpuPrimaryResultSlotBytes(out, slot)
 		if !ok {
 			return nil, state, fmt.Errorf("jabcode: GPU primary result slot %d is truncated", slot)
@@ -349,7 +411,7 @@ func gpuPrimaryBatchResults(
 			continue
 		}
 		state.Slots++
-		logicalSlot := slot % gpuPrimaryResultDirectSlots
+		logicalSlot := familySlot % gpuPrimaryResultDirectSlots
 		variantSlot := logicalSlot % 2
 		if variantSlot >= len(variants) || !gpuPrimaryResultHeaderOK(one) {
 			return nil, state, fmt.Errorf("jabcode: GPU primary result slot %d is invalid", slot)
@@ -376,7 +438,7 @@ func gpuPrimaryBatchResults(
 			Degrees:        float64(degrees),
 			Slot:           logicalSlot,
 			Geometry:       geometry,
-			AlignmentRetry: slot >= gpuPrimaryResultDirectSlots,
+			AlignmentRetry: familySlot >= gpuPrimaryResultDirectSlots,
 			PrintDetected:  word(gpuPrimaryResultPrint) != 0,
 		}
 		for pattern := range attempt.Patterns {

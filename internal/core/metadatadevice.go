@@ -23,12 +23,13 @@ type PrimaryMetadata struct {
 	// caller's alignment-pattern retry uses the declared version.
 	Rejected bool
 
-	NC          int
-	Colors      int
-	SideVersion image.Point
-	ECL         image.Point
-	MaskType    int
-	Palette     []byte
+	NC             int
+	Colors         int
+	SideVersion    image.Point
+	ECL            image.Point
+	MaskType       int
+	DockedPosition int
+	Palette        []byte
 
 	// MetadataModules is how many modules the walk consumed, which is what lets
 	// the host reserve exactly the modules the walk reserved.

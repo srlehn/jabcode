@@ -29,6 +29,7 @@ const PARAM_NORMALIZED_PALETTE: u32 = 50u;
 // classifier that reads one never has to know how the other was packed.
 const PARAM_PALETTE_BYTES: u32 = 178u;
 const PARAM_ADMISSION: u32 = 1714u;
+const PARAM_LAYOUT: u32 = 1724u;
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> grid: array<u32>;
@@ -68,8 +69,17 @@ fn nearest_palette(x: u32, y: u32, side_x: u32, side_y: u32) -> u32 {
 // high-colour symbol embeds two palettes, so the host takes the remainder; a
 // device that ranked only two corners would disagree with it over a whole
 // quadrant of the symbol.
-fn classify_absolute(rgb: vec3<u32>, corner: u32, colors: u32, copies: u32) -> u32 {
-    let copy = corner % copies;
+fn palette_copy(corner: u32, copies: u32, side_x: u32, side_y: u32) -> u32 {
+    if params[PARAM_LAYOUT] != 0u {
+        if side_x > side_y {
+            return array<u32, 4>(0u, 1u, 1u, 0u)[corner];
+        }
+        return array<u32, 4>(0u, 0u, 1u, 1u)[corner];
+    }
+    return corner % copies;
+}
+
+fn classify_absolute(rgb: vec3<u32>, copy: u32, colors: u32) -> u32 {
     let value = vec3<f32>(f32(rgb.x), f32(rgb.y), f32(rgb.z));
     var closest = 3.0 * 255.0 * 255.0 + 1.0;
     var index = 0u;
@@ -92,9 +102,10 @@ fn classify_absolute(rgb: vec3<u32>, corner: u32, colors: u32, copies: u32) -> u
 // the nearest normalized palette entry, then the black/white tie-break the
 // eight-colour palette needs because its two achromatic entries normalize alike.
 fn classify(rgb: vec3<u32>, x: u32, y: u32, side_x: u32, side_y: u32, colors: u32, copies: u32) -> u32 {
-    let copy = nearest_palette(x, y, side_x, side_y);
+    let corner = nearest_palette(x, y, side_x, side_y);
+    let copy = palette_copy(corner, copies, side_x, side_y);
     if colors > 8u {
-        return classify_absolute(rgb, copy, colors, copies);
+        return classify_absolute(rgb, copy, colors);
     }
     let value = vec3<f32>(f32(rgb.x), f32(rgb.y), f32(rgb.z));
     let threshold = vec3<f32>(

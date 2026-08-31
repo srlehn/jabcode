@@ -11,7 +11,6 @@ const RESULT_HEADER_WORDS: u32 = 64u;
 const RESULT_PALETTE_WORDS: u32 = 384u;
 const RESULT_PAYLOAD: u32 = RESULT_HEADER_WORDS + RESULT_PALETTE_WORDS;
 const RESULT_WORDS: u32 = 5705u;
-const RESULT_BATCH_SLOTS: u32 = 36u;
 const MAX_PALETTE_BYTES: u32 = 1536u;
 const MAX_PAYLOAD_BITS: u32 = 168200u;
 
@@ -52,6 +51,7 @@ const RESULT_GEOMETRY: u32 = 35u;
 const RESULT_CORNER: u32 = 36u;
 const RESULT_DEGREES: u32 = 37u;
 const RESULT_PRINT: u32 = 38u;
+const RESULT_DOCKED_POSITION: u32 = 39u;
 const RESULT_PATTERNS: u32 = 40u;
 
 const SAMPLE_DEST_WIDTH: u32 = 25u;
@@ -83,6 +83,7 @@ const RECORD_VERSION_Y: u32 = 7u;
 const RECORD_ECL_X: u32 = 8u;
 const RECORD_ECL_Y: u32 = 9u;
 const RECORD_MASK: u32 = 10u;
+const RECORD_DOCKED_POSITION: u32 = 1697u;
 const RECORD_SYNDROME_1: u32 = 12u;
 const RECORD_SYNDROME_2: u32 = 13u;
 const RECORD_PART1_INITIAL: u32 = 14u;
@@ -119,17 +120,19 @@ const LDPC_BLOCKS: u32 = 4u;
 
 var<workgroup> failed: atomic<u32>;
 
-fn palette_bytes(colors: u32) -> u32 {
-    if colors < 4u || colors > 256u || (colors & (colors - 1u)) != 0u {
+fn palette_bytes(colors: u32, profile: u32) -> u32 {
+    let historical = profile >= 3u;
+    if colors < select(4u, 2u, historical) || colors > 256u || (colors & (colors - 1u)) != 0u {
         return 0u;
     }
-    return colors * select(2u, 4u, colors <= 8u) * 3u;
+    return colors * select(select(2u, 4u, colors <= 8u), 2u, historical) * 3u;
 }
 
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let lane = local.x;
-	let metadata_control = sample[SAMPLE_METADATA_CONTROL];
+    let metadata_control = sample[SAMPLE_METADATA_CONTROL];
+	let profile = metadata_control & METADATA_PROFILE_MASK;
 	let slot = min(
 		(metadata_control >> METADATA_SLOT_SHIFT) & 0xffu,
 		RESULT_BATCH_SLOTS - 1u,
@@ -137,7 +140,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	let base = slot * RESULT_WORDS;
 	let batch = (metadata_control & METADATA_BATCH_FLAG) != 0u;
     let colors = metadata[RECORD_COLORS];
-    let palette_len = palette_bytes(colors);
+    let palette_len = palette_bytes(colors, profile);
     let net_bits = payload[PAYLOAD_NET_BITS];
     let blocks = ldpc[LDPC_BLOCKS];
     let payload_valid = net_bits <= MAX_PAYLOAD_BITS && blocks <= 64u;
@@ -216,6 +219,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	result[base + RESULT_CORNER] = select(0u, control[CONTROL_CORNER], batch_valid);
 	result[base + RESULT_DEGREES] = select(0u, control[CONTROL_DEGREES], batch_valid);
 	result[base + RESULT_PRINT] = select(0u, control[CONTROL_PRINT], batch_valid);
+	result[base + RESULT_DOCKED_POSITION] = metadata[RECORD_DOCKED_POSITION];
 	if batch_valid {
 		for (var word = 0u; word < PATTERN_WORDS; word += 1u) {
 			result[base + RESULT_PATTERNS + word] = control[CONTROL_PATTERNS + word];

@@ -81,7 +81,7 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 			}
 			variants := []wire.Variant{wire.ISO23634}
 			d, batch, release, err := session.DecodeLevelCurrentBatch(
-				0, variants,
+				0, variants, []wire.Variant{wire.BSI},
 				finderFamiliesForCapabilities(wire.ISO23634.Mask()|wire.BSI.Mask()),
 				detect.IntensiveDetect, nil,
 			)
@@ -107,6 +107,19 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 				}
 				if !d.AdoptSecondFamilyBatch(batch.Second) {
 					t.Error("the detector refused a quad the batch published")
+				}
+				if tc.format == wire.EncodeBSI {
+					message, stage, _, _ := decodeGPUPrimaryBatch(
+						d,
+						batch.Second.Attempts,
+						nil,
+						wire.BSI.Mask(),
+						detect.FinderFamilyBSI,
+					)
+					if stage != readDecoded || string(messageTransmission(message)) != "resident second family" {
+						t.Fatalf("resident BSI attempts = %q stage=%d, want decoded payload",
+							messageTransmission(message), stage)
+					}
 				}
 			}
 			// The batch answers for two ladders, so one family locating does not
@@ -190,7 +203,7 @@ func TestResidentBatchHonoursTheCallersFamilySet(t *testing.T) {
 			}
 			current := wire.ISO23634.Mask()
 			_, batch, release, err := session.DecodeLevelCurrentBatch(
-				0, []wire.Variant{wire.ISO23634}, finderFamiliesForCapabilities(current),
+				0, []wire.Variant{wire.ISO23634}, nil, finderFamiliesForCapabilities(current),
 				detect.IntensiveDetect, nil,
 			)
 			if err != nil {

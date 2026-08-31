@@ -163,6 +163,50 @@ func TestGPUMetadataResidentRowMasks(t *testing.T) {
 	}
 }
 
+func TestGPUHistoricalMetadataResidentRowMasks(t *testing.T) {
+	lengths := [...]int{12, 14, 16, 18, 20, 24, 28, 32, 34, 36, 40, 42, 44, 48, 52, 60}
+	block := regexp.MustCompile(
+		`(?s)const HIST_ROWS = array<vec2<u32>, [0-9]+>\((.*?)\);`,
+	).FindStringSubmatch(metadataRowsHistoricalWGSL)
+	if len(block) != 2 {
+		t.Fatal("historical shader metadata masks are unavailable")
+	}
+	words := regexp.MustCompile(`0x([0-9a-f]+)u`).FindAllStringSubmatch(block[1], -1)
+	offset := 0
+	for _, length := range lengths {
+		layout, ok := ecc.ParityRows(2, 0, length, wire.BSI)
+		if !ok {
+			t.Fatalf("host metadata rows for length %d are unavailable", length)
+		}
+		for row := range layout.Height {
+			var want uint64
+			for _, column := range layout.Rows[row*layout.Degree : (row+1)*layout.Degree] {
+				if column != ecc.ParityRowPad {
+					want |= uint64(1) << column
+				}
+			}
+			for half := range 2 {
+				at := (offset+row)*2 + half
+				if at >= len(words) {
+					t.Fatalf("historical metadata masks stop at length %d row %d", length, row)
+				}
+				got, err := strconv.ParseUint(words[at][1], 16, 32)
+				if err != nil {
+					t.Fatalf("parse length %d row %d half %d: %v", length, row, half, err)
+				}
+				if uint32(got) != uint32(want>>uint(half*32)) {
+					t.Fatalf("length %d row %d half %d = %#x, want %#x",
+						length, row, half, got, uint32(want>>uint(half*32)))
+				}
+			}
+		}
+		offset += layout.Height
+	}
+	if offset*2 != len(words) {
+		t.Fatalf("historical metadata mask words = %d, want %d", len(words), offset*2)
+	}
+}
+
 // hostMetadataWalk runs the host's metadata strip over a sampled grid and
 // reports what the device stages report, so the two can be compared without the
 // test reimplementing either side.

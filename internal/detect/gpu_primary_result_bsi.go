@@ -7,13 +7,19 @@ import (
 	"math"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // gpuPrimaryResultBSIWords reserves the BSI-era family's traversal decision at
 // the end of the fixed result batch. That batch is the locate's only
 // host-facing transfer, so publishing the second family's selection into it is
 // what lets a BSI read reach its geometry without a readback of its own.
-const gpuPrimaryResultBSIWords = gpuFinderDecisionWords
+const (
+	// The historical primary route has no duplicate alignment-resample producer,
+	// so this family reserves only the 18 direct candidates it can populate.
+	gpuPrimaryResultSecondSlots = gpuPrimaryResultDirectSlots
+	gpuPrimaryResultBSIWords    = gpuFinderDecisionWords
+)
 
 // gpuFinderBSIResidentFamily is the BSI-era signature's resident traversal: it
 // seeks in red, and its chain stamps no source-RGB verdict, so the assembly
@@ -29,7 +35,10 @@ var gpuFinderBSIResidentFamily = gpuFinderResidentFamily{
 // one was weighed, and a decline here is incomplete evidence rather than an
 // answer, so a caller that skips the host sweep on the strength of it would
 // lose a compiled decoder family outright.
-func gpuPrimaryBatchSecondFamily(out []byte) (PrimaryBatchSecondFamily, error) {
+func gpuPrimaryBatchSecondFamily(
+	out []byte,
+	variants []wire.Variant,
+) (PrimaryBatchSecondFamily, error) {
 	var family PrimaryBatchSecondFamily
 	section := out[gpuPrimaryResultBSIStatus*4:]
 	word := func(index int) uint32 {
@@ -57,7 +66,25 @@ func gpuPrimaryBatchSecondFamily(out []byte) (PrimaryBatchSecondFamily, error) {
 	family.Corner = CornerSource(corner)
 	family.Weighed = declined == 0 &&
 		(family.Consistent || admitted == uint32(gpuFinderDiagnosticPassSet))
+	if len(variants) != 0 {
+		attempts, _, err := gpuPrimaryFamilyResults(
+			out,
+			variants,
+			gpuPrimaryResultFamilySlots,
+			gpuPrimaryResultSecondSlots,
+			gpuPrimaryResultBSIStatus,
+			gpuFinderDecisionDiagnostic,
+		)
+		if err != nil {
+			return PrimaryBatchSecondFamily{}, err
+		}
+		family.Attempts = attempts
+	}
 	if !family.Have {
+		if len(family.Attempts) != 0 {
+			return PrimaryBatchSecondFamily{}, fmt.Errorf(
+				"jabcode: GPU second family has payloads without a finder")
+		}
 		return family, nil
 	}
 	for pattern := range family.Patterns {

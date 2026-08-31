@@ -43,7 +43,7 @@ func TestSelectGPUPrimaryMessageAcceptsAgreementWithoutRanking(t *testing.T) {
 func TestEmptyGPUPrimaryBatchIsDecisiveNoFinders(t *testing.T) {
 	d := &detect.PrimaryDetector{}
 	message, stage, evidence, decisive := decodeGPUPrimaryBatch(
-		d, nil, nil, wire.ISO23634.Mask(),
+		d, nil, nil, wire.ISO23634.Mask(), detect.FinderFamilyCurrent,
 	)
 	if message != nil || stage != readNoFinders || evidence || !decisive {
 		t.Fatalf(
@@ -189,7 +189,7 @@ func TestDefaultGPUPrimaryFailureRetainsAlignmentFallback(t *testing.T) {
 	}
 	message, stage, evidence, decisive := decodeGPUPrimaryBatch(
 		&detect.PrimaryDetector{}, []detect.PrimaryBatchAttempt{attempt}, nil,
-		wire.ISO23634.Mask(),
+		wire.ISO23634.Mask(), detect.FinderFamilyCurrent,
 	)
 	if message != nil || stage != readSampled || !evidence || decisive {
 		t.Fatalf(

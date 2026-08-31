@@ -2,12 +2,17 @@
 
 package detect
 
+import "github.com/srlehn/jabcode/internal/wire"
+
 // This build has no BSI-era decoder, so the fixed result batch reserves nothing
 // for a second family and no second traversal is recorded.
-const gpuPrimaryResultBSIWords = 0
+const (
+	gpuPrimaryResultSecondSlots = 0
+	gpuPrimaryResultBSIWords    = 0
+)
 
 var gpuFinderBSIResidentFamily = gpuFinderResidentFamily{channel: -1}
 
-func gpuPrimaryBatchSecondFamily([]byte) (PrimaryBatchSecondFamily, error) {
+func gpuPrimaryBatchSecondFamily([]byte, []wire.Variant) (PrimaryBatchSecondFamily, error) {
 	return PrimaryBatchSecondFamily{}, nil
 }

@@ -217,9 +217,11 @@ func decodePyramidCapabilitiesWithGPU(
 		capabilities&currentFamilyCapabilities != 0 {
 		variants, count := currentObservationVariants(capabilities)
 		if count > 0 {
+			historical, historicalCount := historicalObservationVariants(capabilities)
 			phaseprobe.Mark("pyramid.primary_batch.start")
 			err := gpuSession.PrepareCurrentPyramidBatch(
-				variants[:count], finderFamiliesForCapabilities(capabilities),
+				variants[:count], historical[:historicalCount],
+				finderFamiliesForCapabilities(capabilities),
 				detect.IntensiveDetect,
 			)
 			phaseprobe.Markf("pyramid.primary_batch.end", "error=%v", err)
