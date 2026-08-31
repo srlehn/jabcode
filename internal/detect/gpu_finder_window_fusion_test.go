@@ -598,7 +598,7 @@ func TestGPUFinderWindowsMatchBoundaryWindows(t *testing.T) {
 	}
 	// Ballot support and a full-subgroup guarantee are separate capabilities and
 	// both are needed, so the gate is the same one production selection uses
-	// rather than a partitioning probe that a ballot-less device would pass.
+	// rather than a shader layout check a ballot-less device cannot build.
 	subgroups, err := kernels.subgroupKernelsUsable()
 	if err != nil {
 		t.Fatalf("device advertises ballot support but the ballot kernel did not build: %v", err)

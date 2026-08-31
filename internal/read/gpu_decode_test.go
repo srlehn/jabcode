@@ -312,30 +312,17 @@ func TestGPUDecodePyramidReusesSessionState(t *testing.T) {
 	// deltas below describe the images alone and preparation is visible rather
 	// than excused.
 	prepared := phaseprobe.SnapshotCounts()
-	// Preparation is allowed exactly one transfer and nothing else: the
-	// subgroup-layout probe, which asks the device a question about itself that
-	// no property query answers. The pivot catalog and the alignment tables are
-	// not here because they no longer cross on their own - the first frame upload
-	// carries them behind the pixels. Pinning the set is what stops another one
-	// being added quietly, or this one turning per image.
-	wantPrepared := map[string]int64{
-		"download.device_subgroup_probe": 1,
-	}
+	// Preparation may not cross the host boundary. The subgroup layout choice is
+	// made inside the finder dispatch, while the pivot catalog and alignment
+	// tables ride behind the first frame upload. Pinning the empty set prevents a
+	// device query or static table from quietly gaining its own transfer.
 	for label, count := range prepared {
 		if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") {
 			continue
 		}
-		want, allowed := wantPrepared[label]
-		if !allowed {
+		if count.Ops != 0 {
 			t.Fatalf("preparation crossed %s: %+v", label, count)
 		}
-		if count.Ops != want {
-			t.Fatalf("preparation crossed %s %d times, want %d", label, count.Ops, want)
-		}
-		delete(wantPrepared, label)
-	}
-	for label := range wantPrepared {
-		t.Fatalf("preparation never crossed %s", label)
 	}
 	before := prepared
 	for at, p := range pyramids {

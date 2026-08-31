@@ -43,12 +43,6 @@ type gpuDecodeKernels struct {
 	// portable kernel, so a fallback is never silent. See ballotFallbackError.
 	ballotFallback atomic.Pointer[error]
 
-	// The subgroup partitioning probe runs at most once per set; see
-	// subgroupLayoutUsable.
-	subgroupProbeOnce sync.Once
-	subgroupProbeOK   bool
-	subgroupProbeErr  error
-
 	// The pivot catalog and the alignment-pattern tables are image-independent,
 	// generator-static and read-only, so one device-wide copy serves every route
 	// context. Neither crosses in a transfer of its own: the first frame upload
@@ -449,13 +443,10 @@ const finderBallotOperations = vulki.SubgroupBasic | vulki.SubgroupBallot
 // only surviving windows and never materializing a boundary buffer. It is the
 // fastest form measured and the one the pipeline is designed around.
 //
-// RequireFullSubgroups is what makes its compaction sound rather than merely
-// observed to work: the ballot prefix derives a lane's subgroup index from the
-// local invocation index, which is meaningful only when the workgroup is split
-// into fully populated subgroups. Without the flag that is an assumption about
-// the driver; with it the implementation either guarantees it or refuses to
-// build the pipeline, and finderWindows takes the refusal as a signal to use
-// the portable twin.
+// RequireFullSubgroups bounds the subgroup count and keeps the ballot operation
+// available to every lane. The shader measures whether subgroup lanes are
+// linearly assigned inside each workgroup and runs its workgroup-scan path when
+// they are not. That device-side choice avoids a host-visible probe crossing.
 //
 // The size is never pinned. Without ALLOW_VARYING_SUBGROUP_SIZE, which vulki
 // does not set, the pipeline runs at the device's own SubgroupSize, so there is
@@ -531,32 +522,18 @@ func (set *gpuDecodeKernels) ballotFallbackError() error {
 	return nil
 }
 
-// subgroupKernelsUsable reports whether the ballot kernels may be used here.
-// Three conditions, none of which implies another:
+// subgroupKernelsUsable reports whether the adaptive ballot kernels may be used
+// here. Two conditions, neither of which implies the other:
 //
 //   - the device advertises the ballot operation class, full subgroups, and a
 //     size the shaders can be built for;
-//   - it partitions a workgroup into full subgroups indexed the way the kernels
-//     assume, which is measured rather than inferred from the pipeline flag,
-//     because Vulkan defines no relationship between SubgroupLocalInvocationId
-//     and LocalInvocationIndex;
 //   - the kernel itself builds.
 //
-// Everything here is cached, so the cost is paid once per device.
-//
-// Every capability limit is settled by the first condition, which reads limits
-// rather than building anything. That is what lets a build failure after it be
-// treated as a defect without exception: the device has already said it can do
-// this. The returned error is therefore never a capability limit, and is nil
-// both when the kernels are usable and when the device cannot run them.
+// The layout decision is deliberately absent: the shader measures it and
+// chooses its compaction path without crossing the host boundary. A build
+// failure after advertised support is a defect rather than a capability limit.
 func (set *gpuDecodeKernels) subgroupKernelsUsable() (bool, error) {
 	if !set.finderBallotUsable() {
-		return false, nil
-	}
-	switch layout, err := set.subgroupLayoutUsable(); {
-	case err != nil:
-		return false, err
-	case !layout:
 		return false, nil
 	}
 	if _, err := set.finderWindowsBallot(finderScanInterleaved); err != nil {

@@ -14,13 +14,10 @@
 // so the measurement isolates the compaction primitive rather than comparing
 // two differently written kernels.
 //
-// Portability condition the host must establish, not assume: the subgroup index
-// is derived as local_invocation_index / subgroup_size, which is meaningful only
-// when the workgroup is partitioned into full, linearly assigned subgroups.
-// RequireFullSubgroups gets the "full" half; Vulkan defines no relationship
-// between SubgroupLocalInvocationId and LocalInvocationIndex, so the "linearly
-// assigned" half is measured on the device before this kernel is selected. See
-// subgroupLayoutUsable.
+// This prototype is compiled only when the device advertises the subgroup
+// operations and full subgroups it needs. The production fused kernel also
+// validates the lane mapping inside each dispatch and selects its portable
+// compaction path on the device.
 
 
 @group(0) @binding(1) var<storage, read_write> boundaries: array<u32>;
@@ -33,6 +30,8 @@ const MAX_SUBGROUPS: u32 = WORKGROUP / 4u;
 
 var<workgroup> values: array<u32, WORKGROUP>;
 var<workgroup> subgroup_totals: array<u32, MAX_SUBGROUPS>;
+var<workgroup> scan_flags: array<u32, WORKGROUP>;
+var<workgroup> layout_linear: atomic<u32>;
 var<workgroup> emitted: u32;
 
 fn ballot_count(b: vec4<u32>) -> u32 {
@@ -55,6 +54,26 @@ fn ballot_prefix(b: vec4<u32>, id: u32) -> u32 {
     return total;
 }
 
+fn scan_inclusive(lane: u32) -> u32 {
+    var offset = 1u;
+    loop {
+        if offset >= WORKGROUP {
+            break;
+        }
+        var addend = 0u;
+        if lane >= offset {
+            addend = scan_flags[lane - offset];
+        }
+        workgroupBarrier();
+        if lane >= offset {
+            scan_flags[lane] = scan_flags[lane] + addend;
+        }
+        workgroupBarrier();
+        offset = offset * 2u;
+    }
+    return scan_flags[lane];
+}
+
 @compute @workgroup_size(WORKGROUP)
 fn main(
     @builtin(workgroup_id) group: vec3<u32>,
@@ -70,13 +89,16 @@ fn main(
     let origin = line_origin(line);
     let slot_base = (line * 3u + channel) * params.run_capacity;
     let clip = clip_line(origin);
-    let sg_index = lane / sg_size;
-    let sg_count = WORKGROUP / sg_size;
-
     if lane == 0u {
         emitted = 0u;
+        atomicStore(&layout_linear, 1u);
     }
     workgroupBarrier();
+    if sg_size < 4u || WORKGROUP % sg_size != 0u || sg_lane != lane % sg_size {
+        atomicStore(&layout_linear, 0u);
+    }
+    workgroupBarrier();
+    let use_ballot = atomicLoad(&layout_linear) != 0u;
     if clip.z == 0 {
         if lane == 0u {
             boundary_counts[line * 3u + channel] = 0u;
@@ -116,30 +138,37 @@ fn main(
             }
         }
 
-        // One ballot replaces the whole scan inside a subgroup: the prefix is a
-        // masked population count, and the subgroup's own total is the full one.
+        // The ballot stays unconditional so the operation remains in subgroup
+        // uniform control flow even when this workgroup selects the scan.
         let ballot = subgroupBallot(starts);
-        let within = ballot_prefix(ballot, sg_lane);
-        if sg_lane == 0u {
-            subgroup_totals[sg_index] = ballot_count(ballot);
-        }
-        workgroupBarrier();
-
-        // Only the handful of subgroup totals still needs a scan, and it is
-        // short enough to sum in place: eight entries on a 32-lane subgroup.
-        var before = 0u;
-        for (var s = 0u; s < sg_count; s++) {
-            if s < sg_index {
-                before = before + subgroup_totals[s];
-            }
-        }
+        var index = 0u;
         var block_total = 0u;
-        for (var s = 0u; s < sg_count; s++) {
-            block_total = block_total + subgroup_totals[s];
+        if use_ballot {
+            let sg_index = lane / sg_size;
+            let sg_count = WORKGROUP / sg_size;
+            let within = ballot_prefix(ballot, sg_lane);
+            if sg_lane == 0u {
+                subgroup_totals[sg_index] = ballot_count(ballot);
+            }
+            workgroupBarrier();
+            var before = 0u;
+            for (var s = 0u; s < sg_count; s++) {
+                if s < sg_index {
+                    before = before + subgroup_totals[s];
+                }
+                block_total = block_total + subgroup_totals[s];
+            }
+            index = before + within;
+        } else {
+            workgroupBarrier();
+            scan_flags[lane] = select(0u, 1u, starts);
+            workgroupBarrier();
+            index = scan_inclusive(lane) - 1u;
+            block_total = scan_flags[WORKGROUP - 1u];
         }
 
         if starts {
-            let slot = emitted + before + within;
+            let slot = emitted + index;
             if slot < params.run_capacity {
                 boundaries[slot_base + slot] = bitcast<u32>(i);
             }

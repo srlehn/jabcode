@@ -8,18 +8,18 @@ import (
 	"github.com/srlehn/vulki"
 )
 
-// The ballot kernels are selected from advertised capabilities plus a measured
-// partitioning probe. This reports what this adapter decided and holds the
-// decision to two rules: a device that passes selection must be able to
-// hand back a working kernel, and falling back for a reason that is not a
-// capability limit is a defect.
+// The adaptive ballot kernels are selected from advertised capabilities. Each
+// workgroup measures its own partitioning and selects the portable compaction
+// path on the device when the lanes are not linearly assigned. This reports the
+// host capability decision and holds it to two rules: a device that passes
+// selection must be able to hand back a working kernel, and falling back for a
+// reason that is not a capability limit is a defect.
 //
-// The probe itself lives in production code, not here, because Vulkan defines no
-// relationship between SubgroupLocalInvocationId and LocalInvocationIndex. A
-// probe that only tests would prove the assumption on the development adapter
-// and leave every other one to fail silently, emitting boundaries in the wrong
-// order with nothing to catch it.
-func TestGPUFullSubgroupPartitioning(t *testing.T) {
+// The mapping check lives in the production shader, not this test, because
+// Vulkan defines no relationship between SubgroupLocalInvocationId and
+// LocalInvocationIndex. Testing only the development adapter would leave every
+// other mapping to fail silently.
+func TestGPUAdaptiveSubgroupCompaction(t *testing.T) {
 	device, err := vulki.Open()
 	if err != nil {
 		t.Skipf("Vulkan unavailable: %v", err)
@@ -37,16 +37,12 @@ func TestGPUFullSubgroupPartitioning(t *testing.T) {
 	advertised := kernels.finderBallotUsable()
 	t.Logf("full subgroups %t, size pinnable %t",
 		limits.FullSubgroupsSupported, limits.RequiredSubgroupSizeSupported)
-	layout, err := kernels.subgroupLayoutUsable()
-	if err != nil {
-		t.Fatalf("subgroup partitioning probe failed: %v", err)
-	}
 	selected, err := kernels.subgroupKernelsUsable()
 	if err != nil {
 		t.Fatalf("device advertises ballot support but the ballot kernel did not build: %v", err)
 	}
-	t.Logf("ballot advertised = %t, partitioning usable = %t, kernels selected = %t",
-		advertised, layout, selected)
+	t.Logf("ballot advertised = %t, adaptive kernels selected = %t",
+		advertised, selected)
 	if !selected {
 		t.Log("this adapter runs the portable fused kernel by design")
 	}

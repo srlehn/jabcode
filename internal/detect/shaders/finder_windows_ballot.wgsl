@@ -1,47 +1,39 @@
-// Fused windows compacted by subgroup ballot: the measured fastest of the two,
-// and the route this pipeline is built on where the device supports it.
+// Fused windows compacted by subgroup ballot when the workgroup layout permits
+// it, with the portable workgroup scan selected inside the same dispatch when
+// it does not.
 //
 // The workgroup scan costs log2(WORKGROUP) rounds and two barriers per round to
 // answer one question: how many boundaries precede mine in this block. A
 // subgroup answers it in one ballot and one countOneBits with no barrier,
 // leaving only a scan across the handful of subgroups in the workgroup.
 //
-// It carries a portability condition the scan variant does not. The subgroup
-// index is derived as local_invocation_index / subgroup_size, which is only
-// meaningful when the workgroup is partitioned into full, linearly assigned
-// subgroups. RequireFullSubgroups guarantees the subgroups are full; neither
-// Vulkan nor the WGSL subgroups extension defines any relationship between
-// subgroup_invocation_id and local_invocation_index, so the assignment order is
-// measured on the device before this kernel is selected - see
-// subgroupLayoutUsable - and the scan variant exists for anything that fails it.
+// The fast path derives a subgroup index as local_invocation_index /
+// subgroup_size, which is meaningful only when the workgroup is partitioned
+// into full, linearly assigned subgroups. RequireFullSubgroups guarantees the
+// subgroups are full; neither Vulkan nor the WGSL subgroups extension defines
+// the assignment order. Every workgroup therefore measures that relationship
+// and uniformly chooses the workgroup scan when it does not hold. The choice
+// never crosses the host.
 //
-// Two spec conditions this kernel has to meet, both met by construction rather
-// than by a compiler happening to allow it:
-//
-//   - **subgroupBallot must be reached in uniform control flow.** WGSL raises
-//     the subgroup_uniformity diagnostic at error severity otherwise. The call
-//     sits at the top level of the block loop, whose bounds come from the
-//     workgroup id and the read-only parameter block, so every invocation in the
-//     workgroup runs the same iterations. Nothing here branches on a per-lane
-//     value before reaching it.
-//   - **subgroup_size is uniform** in the compute stage, which is what makes the
-//     sg_count loop below uniform as well.
-//
-// The same reasoning covers the workgroupBarrier calls in the shared code: they
-// are all at statement level in uniform control flow, never inside a per-lane
-// branch.
+// subgroupBallot must be reached in uniform control flow. The call sits above
+// the adaptive branch in the block loop, whose bounds come from the workgroup
+// id and the read-only parameter block. The layout flag is initialized and
+// settled across barriers before it controls a branch containing barriers, so
+// every invocation in the workgroup takes the same compaction path.
 
 const MAX_SUBGROUPS: u32 = WORKGROUP / 4u;
 
 var<workgroup> subgroup_totals: array<u32, MAX_SUBGROUPS>;
+var<workgroup> flags: array<u32, WORKGROUP>;
+var<workgroup> layout_linear: atomic<u32>;
 
 fn ballot_count(b: vec4<u32>) -> u32 {
     return countOneBits(b.x) + countOneBits(b.y) + countOneBits(b.z) + countOneBits(b.w);
 }
 
-// ballot_prefix counts set bits strictly below id. The shift is never 32, which
-// would be undefined: the middle branch only runs when id - base is 1..31, and
-// id == base contributes nothing.
+// ballot_prefix counts set bits strictly below id. The shift is never 32: the
+// middle branch only runs when id - base is 1..31, and id == base contributes
+// nothing.
 fn ballot_prefix(b: vec4<u32>, id: u32) -> u32 {
     var total = 0u;
     for (var w = 0u; w < 4u; w++) {
@@ -53,6 +45,28 @@ fn ballot_prefix(b: vec4<u32>, id: u32) -> u32 {
         }
     }
     return total;
+}
+
+// Hillis-Steele inclusive scan over flags. It is reached uniformly by a whole
+// workgroup only when the subgroup lane mapping is not linear.
+fn scan_inclusive(lane: u32) -> u32 {
+    var offset = 1u;
+    loop {
+        if offset >= WORKGROUP {
+            break;
+        }
+        var addend = 0u;
+        if lane >= offset {
+            addend = flags[lane - offset];
+        }
+        workgroupBarrier();
+        if lane >= offset {
+            flags[lane] = flags[lane] + addend;
+        }
+        workgroupBarrier();
+        offset = offset * 2u;
+    }
+    return flags[lane];
 }
 
 @compute @workgroup_size(WORKGROUP)
@@ -72,16 +86,20 @@ fn main(
     if clip.z == 0 {
         return;
     }
-    let sg_index = lane / sg_size;
-    let sg_count = WORKGROUP / sg_size;
     let key = line * 3u + channel;
     let span_start = clip.x;
     let span_end = clip.y;
 
     if lane == 0u {
         carry = 0u;
+        atomicStore(&layout_linear, 1u);
     }
     workgroupBarrier();
+    if sg_size < 4u || WORKGROUP % sg_size != 0u || sg_lane != lane % sg_size {
+        atomicStore(&layout_linear, 0u);
+    }
+    workgroupBarrier();
+    let use_ballot = atomicLoad(&layout_linear) != 0u;
 
     var block = span_start;
     loop {
@@ -91,22 +109,36 @@ fn main(
         let i = block + i32(lane);
         let starts = block_flag(origin, channel, i, span_start, i <= span_end, lane);
 
+        // The ballot is unconditional even when the portable result will be
+        // selected, which keeps the subgroup operation in uniform control flow.
         let ballot = subgroupBallot(starts);
-        let within = ballot_prefix(ballot, sg_lane);
-        if sg_lane == 0u {
-            subgroup_totals[sg_index] = ballot_count(ballot);
-        }
-        workgroupBarrier();
-        var before = 0u;
+        var index = 0u;
         var n = 0u;
-        for (var s = 0u; s < sg_count; s++) {
-            if s < sg_index {
-                before = before + subgroup_totals[s];
+        if use_ballot {
+            let sg_index = lane / sg_size;
+            let sg_count = WORKGROUP / sg_size;
+            let within = ballot_prefix(ballot, sg_lane);
+            if sg_lane == 0u {
+                subgroup_totals[sg_index] = ballot_count(ballot);
             }
-            n = n + subgroup_totals[s];
+            workgroupBarrier();
+            var before = 0u;
+            for (var s = 0u; s < sg_count; s++) {
+                if s < sg_index {
+                    before = before + subgroup_totals[s];
+                }
+                n = n + subgroup_totals[s];
+            }
+            index = before + within + 1u;
+        } else {
+            workgroupBarrier();
+            flags[lane] = select(0u, 1u, starts);
+            workgroupBarrier();
+            index = scan_inclusive(lane);
+            n = flags[WORKGROUP - 1u];
         }
         if starts {
-            bpos[5u + before + within] = bitcast<u32>(i);
+            bpos[5u + index - 1u] = bitcast<u32>(i);
         }
         workgroupBarrier();
 

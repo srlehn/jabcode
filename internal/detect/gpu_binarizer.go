@@ -57,9 +57,6 @@ var finderWindowsScanWGSL string
 //go:embed shaders/enable_subgroups.wgsl
 var enableSubgroupsWGSL string
 
-//go:embed shaders/subgroup_probe.wgsl
-var subgroupProbeWGSL string
-
 //go:embed shaders/finder_chain_bindings.wgsl
 var finderChainBindingsWGSL string
 
