@@ -383,6 +383,9 @@ type gpuDecodeWorkspace struct {
 	// primaryResults joins the fixed per-level batches before the sole
 	// host-facing result download. Each level owns one fixed section.
 	primaryResults *vulki.Buffer
+	// primarySuccess stays on the device. Once correction succeeds, later
+	// pyramid levels turn their image-sized dispatches into zero work.
+	primarySuccess *vulki.Buffer
 }
 
 func newGPUDecodeWorkspace(
@@ -399,6 +402,12 @@ func newGPUDecodeWorkspace(
 		_ = ladder.Close()
 		return nil, fmt.Errorf("jabcode: allocate GPU pyramid primary results: %w", err)
 	}
+	primarySuccess, err := device.NewBuffer(4)
+	if err != nil {
+		_ = primaryResults.Close()
+		_ = ladder.Close()
+		return nil, fmt.Errorf("jabcode: allocate GPU pyramid primary success: %w", err)
+	}
 	return &gpuDecodeWorkspace{
 		width: width, height: height, levelCount: levelCount,
 		kernels: kernels,
@@ -407,6 +416,7 @@ func newGPUDecodeWorkspace(
 			device, kernels, ladder, uint64(levelCount*gpuPrimaryResultBatchBytes),
 		),
 		primaryResults: primaryResults,
+		primarySuccess: primarySuccess,
 	}, nil
 }
 
@@ -424,9 +434,14 @@ func (workspace *gpuDecodeWorkspace) Close() error {
 	if workspace.primaryResults != nil {
 		primaryErr = workspace.primaryResults.Close()
 	}
+	var successErr error
+	if workspace.primarySuccess != nil {
+		successErr = workspace.primarySuccess.Close()
+	}
 	err := errors.Join(
 		contextErr,
 		primaryErr,
+		successErr,
 		workspace.ladder.Close(),
 	)
 	if workspace.ownsKernels {
@@ -477,6 +492,7 @@ type gpuRouteContext struct {
 // data map, deinterleaving permutation and parameters, the initial scan
 // record buffer and the initial chain outcome buffer.
 const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
+	4 + gpuPrimaryBinarizerIndirectBytes +
 	gpuBinarizerParamsSize + gpuFinderScanBufferBytes +
 	gpuFinderScanParamsSize + gpuFinderChainBufferBytes +
 	gpuFinderChainParamsSize + gpuCanvasParamsSize +
@@ -505,7 +521,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 //
 // The pivot catalog is not in this figure: it belongs to the device-wide kernel
 // set and every context binds the same one, so it is borrowed rather than owned.
-const gpuRouteContextBufferCount = 79 + gpuSampleRetainSlots
+const gpuRouteContextBufferCount = 81 + gpuSampleRetainSlots
 
 // gpuRouteContextAllocationAllowance covers per-buffer allocation-alignment
 // rounding in the driver, at the conventional 256-byte storage alignment.
@@ -1306,6 +1322,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		prepared[level] = gpuPreparedPrimaryLevel{ctx: ctx}
 		detector, err := ctx.bufferPrimaryBatchDetector(
 			retained.buffer, retained.width, retained.height, mode, nil,
+			workspace.primarySuccess, ordinal == 0,
 		)
 		if err != nil {
 			return fmt.Errorf("jabcode: prepare GPU primary level %d: %w", level, err)
@@ -1507,7 +1524,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	}()
 	detector, err = ctx.bufferPrimaryBatchDetector(
 		retained.buffer, retained.width, retained.height,
-		mode, quit,
+		mode, quit, nil, false,
 	)
 	if err != nil {
 		return nil, batch, nil, err
@@ -1640,7 +1657,7 @@ func (ctx *gpuRouteContext) bufferDetector(
 	trace *DetectorTrace,
 ) (*PrimaryDetector, error) {
 	return ctx.bufferDetectorWithControl(
-		input, width, height, mode, wanted, quit, trace, false,
+		input, width, height, mode, wanted, quit, trace, false, nil, false,
 	)
 }
 
@@ -1649,12 +1666,15 @@ func (ctx *gpuRouteContext) bufferPrimaryBatchDetector(
 	width, height int,
 	mode int,
 	quit func() bool,
+	pyramidSuccess *vulki.Buffer,
+	resetSuccess bool,
 ) (*PrimaryDetector, error) {
 	if mode != IntensiveDetect {
 		return nil, fmt.Errorf("jabcode: resident GPU primary batch requires intensive detection")
 	}
 	return ctx.bufferDetectorWithControl(
 		input, width, height, mode, FinderFamilyCurrent.Mask(), quit, nil, true,
+		pyramidSuccess, resetSuccess,
 	)
 }
 
@@ -1666,6 +1686,8 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 	quit func() bool,
 	trace *DetectorTrace,
 	primaryControl bool,
+	pyramidSuccess *vulki.Buffer,
+	resetSuccess bool,
 ) (*PrimaryDetector, error) {
 	ctx.resident.SetRowStride(finderRowStride(height, mode))
 	var channels [3]*core.Bitmap
@@ -1674,7 +1696,7 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 	var err error
 	if primaryControl {
 		channels, hits, materialize, err = ctx.resident.BinarizePrimaryBatch(
-			input, width, height,
+			input, width, height, pyramidSuccess, resetSuccess,
 		)
 	} else {
 		channels, hits, materialize, err = ctx.resident.Binarize(

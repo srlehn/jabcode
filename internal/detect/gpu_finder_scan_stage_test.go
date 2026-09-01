@@ -357,6 +357,9 @@ func newFinderScanStageHarness(
 	})
 	resident.mu.Lock()
 	t.Cleanup(resident.mu.Unlock)
+	if err := resident.primaryLevelSuccess.Upload(make([]byte, 4)); err != nil {
+		t.Fatalf("clear level success: %v", err)
+	}
 	if err := resident.ensureFinderFoldControlLocked(); err != nil {
 		t.Fatalf("finder fold control unavailable: %v", err)
 	}

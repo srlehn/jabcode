@@ -60,6 +60,7 @@ func (set *gpuDecodeKernels) secondaryBSIPrepare() (*vulki.Kernel, error) {
 			{Binding: 3, Access: vulki.BufferReadWrite},
 			{Binding: 4, Access: vulki.BufferReadWrite},
 			{Binding: 5, Access: vulki.BufferReadWrite},
+			{Binding: 6, Access: vulki.BufferReadWrite},
 		},
 	)
 }
@@ -170,6 +171,7 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 		vulki.BindBuffer(3, resident.sampleParams),
 		vulki.BindBuffer(4, resident.secondaryIndirect),
 		vulki.BindBuffer(5, resident.metadataRecord),
+		vulki.BindBuffer(6, resident.primaryLevelSuccess),
 	)
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU BSI secondary queue: %w", err)

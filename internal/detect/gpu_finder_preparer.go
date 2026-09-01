@@ -604,6 +604,7 @@ func (preparer *gpuFinderPassPreparer) ensureRetryControl() error {
 			vulki.BindBuffer(6, preparer.averageParams),
 			vulki.BindBuffer(7, lane.decisionIndirect),
 			vulki.BindBuffer(8, other.decision),
+			vulki.BindBuffer(9, resident.primaryLevelSuccess),
 		)
 		if err != nil {
 			return fmt.Errorf("jabcode: bind resident GPU retry control lane %d: %w", slot, err)

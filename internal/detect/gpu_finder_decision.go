@@ -960,6 +960,17 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if err := recorder.Barrier(resident.primaryResult); err != nil {
 		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary batch status: %w", err)
 	}
+	if resident.primaryPyramidSuccess != nil {
+		if err := recorder.Copy(
+			resident.primaryPyramidSuccess, 0,
+			resident.primaryLevelSuccess, 0, 4,
+		); err != nil {
+			return nil, fmt.Errorf("jabcode: publish resident GPU pyramid success: %w", err)
+		}
+		if err := recorder.Barrier(resident.primaryPyramidSuccess); err != nil {
+			return nil, fmt.Errorf("jabcode: synchronize resident GPU pyramid success: %w", err)
+		}
+	}
 	if quit != nil && quit() {
 		return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled before submission")
 	}

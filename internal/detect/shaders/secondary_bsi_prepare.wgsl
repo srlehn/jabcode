@@ -91,6 +91,7 @@ const STATE_FAILED: u32 = 2u;
 @group(0) @binding(3) var<storage, read_write> sample: array<u32>;
 @group(0) @binding(4) var<storage, read_write> indirect: array<u32>;
 @group(0) @binding(5) var<storage, read_write> record: array<u32>;
+@group(0) @binding(6) var<storage, read_write> level_success: array<atomic<u32>>;
 
 fn control_at(field: u32) -> u32 {
     return CONTROL_BASE + field;
@@ -263,6 +264,7 @@ fn main() {
     loop {
         if host >= next {
             result[root + RESULT_SECONDARY_STATE] = STATE_COMPLETE;
+            atomicStore(&level_success[0], 1u);
             return;
         }
         let base = host_base(host);

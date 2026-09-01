@@ -31,9 +31,10 @@ func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 	declined := gpuPrimaryBatchState{Decline: gpuFinderDeclineFoldDropped}
 	cases := []struct {
 		name string
-		// The live family's decision and the parked other family's.
+		// The live family's decision and the other family's decision.
 		live, other  gpuPrimaryBatchState
 		gate         uint32
+		success      uint32
 		wantPrepared bool
 		wantAdmitted bool
 	}{
@@ -42,6 +43,13 @@ func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 			gate:         1,
 			wantPrepared: true,
 			wantAdmitted: true,
+		},
+		{
+			name:         "an earlier pyramid level corrected a payload",
+			gate:         1,
+			success:      1,
+			wantPrepared: false,
+			wantAdmitted: false,
 		},
 		{
 			// The read may still need the other family, because a located quad
@@ -110,6 +118,7 @@ func TestRetryControlAdmitsOnTheActiveFamilysGate(t *testing.T) {
 			harness.setDecision(t, harness.decision, tc.live, settledPass)
 			harness.setDecision(t, harness.other, tc.other, 0)
 			harness.setGate(t, tc.gate)
+			harness.setSuccess(t, tc.success)
 			harness.run(t, gpuFinderRetryStageSelectAverage)
 			if got := harness.demanded(t); got != tc.wantPrepared {
 				t.Errorf("preparation demanded = %v, want %v", got, tc.wantPrepared)
@@ -133,7 +142,7 @@ type retryControlHarness struct {
 	selection, fold                   *vulki.Buffer
 	decision, other                   *vulki.Buffer
 	binarizer, scan, chain            *vulki.Buffer
-	control, gate                     *vulki.Buffer
+	control, gate, success            *vulki.Buffer
 	scanParamsWords, chainParamsWords int
 }
 
@@ -153,7 +162,7 @@ func newRetryControlHarness(t *testing.T) *retryControlHarness {
 		}
 		for _, buffer := range []*vulki.Buffer{
 			h.selection, h.fold, h.decision, h.other,
-			h.binarizer, h.scan, h.chain, h.control, h.gate,
+			h.binarizer, h.scan, h.chain, h.control, h.gate, h.success,
 		} {
 			if buffer != nil {
 				if err := buffer.Close(); err != nil {
@@ -184,6 +193,7 @@ func newRetryControlHarness(t *testing.T) *retryControlHarness {
 	h.chain = newBuffer(gpuFinderChainParamsSize / 4)
 	h.control = newBuffer(gpuFinderRetryControlWords)
 	h.gate = newBuffer(gpuFinderDecisionIndirectWords)
+	h.success = newBuffer(1)
 	h.kernel, err = kernels.finderRetryControl()
 	if err != nil {
 		t.Fatalf("compile retry control: %v", err)
@@ -198,6 +208,7 @@ func newRetryControlHarness(t *testing.T) *retryControlHarness {
 		vulki.BindBuffer(6, h.control),
 		vulki.BindBuffer(7, h.gate),
 		vulki.BindBuffer(8, h.other),
+		vulki.BindBuffer(9, h.success),
 	)
 	if err != nil {
 		t.Fatalf("bind retry control: %v", err)
@@ -235,6 +246,15 @@ func (h *retryControlHarness) setGate(t *testing.T, open uint32) {
 	}
 	if err := h.gate.Upload(words); err != nil {
 		t.Fatalf("upload gate: %v", err)
+	}
+}
+
+func (h *retryControlHarness) setSuccess(t *testing.T, value uint32) {
+	t.Helper()
+	word := make([]byte, 4)
+	binary.LittleEndian.PutUint32(word, value)
+	if err := h.success.Upload(word); err != nil {
+		t.Fatalf("upload level success: %v", err)
 	}
 }
 

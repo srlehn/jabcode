@@ -38,6 +38,7 @@ func TestGPUPrimaryResultStripsPreV2Descriptors(t *testing.T) {
 	result := newBuffer(resultWords)
 	sample := newBuffer(gpuSampleParamWords)
 	control := newBuffer(gpuPrimaryResultControlWords)
+	success := newBuffer(1)
 	bindings, err := kernel.NewBindings(
 		vulki.BindBuffer(0, metadata),
 		vulki.BindBuffer(1, payload),
@@ -46,6 +47,7 @@ func TestGPUPrimaryResultStripsPreV2Descriptors(t *testing.T) {
 		vulki.BindBuffer(4, result),
 		vulki.BindBuffer(5, sample),
 		vulki.BindBuffer(6, control),
+		vulki.BindBuffer(7, success),
 	)
 	if err != nil {
 		t.Fatalf("bind primary result kernel: %v", err)
@@ -54,7 +56,9 @@ func TestGPUPrimaryResultStripsPreV2Descriptors(t *testing.T) {
 		if err := bindings.Close(); err != nil {
 			t.Errorf("close result parser bindings: %v", err)
 		}
-		for _, buffer := range []*vulki.Buffer{metadata, payload, ldpc, net, result, sample, control} {
+		for _, buffer := range []*vulki.Buffer{
+			metadata, payload, ldpc, net, result, sample, control, success,
+		} {
 			if err := buffer.Close(); err != nil {
 				t.Errorf("close result parser buffer: %v", err)
 			}

@@ -75,9 +75,10 @@ const INDIRECT_PITCH_SELECT: u32 = 53u;
 @group(0) @binding(6) var<storage, read_write> average: array<u32>;
 @group(0) @binding(7) var<storage, read_write> pass_indirect: array<u32>;
 
-// The other family's parked decision. The retry control always runs while the
-// leading family is live, so this is the following family's.
+// The other family's decision. Preparation is shared, so either family's
+// outstanding demand can keep a pass active.
 @group(0) @binding(8) var<storage, read> second_decision: array<u32>;
+@group(0) @binding(9) var<storage, read> success: array<u32>;
 
 // wants_a_pass is one family's own ladder: it has no quad yet and has not
 // declined.
@@ -107,8 +108,9 @@ fn wants_a_pass(have: u32, declined: u32) -> bool {
 // what keeps the extra passes to the image preparation they share and the
 // traversal of the family that asked.
 fn preparation_demanded() -> bool {
-    return wants_a_pass(decision[DECISION_HAVE], decision[DECISION_DECLINED]) ||
-        wants_a_pass(second_decision[DECISION_HAVE], second_decision[DECISION_DECLINED]);
+    return success[0] == 0u &&
+        (wants_a_pass(decision[DECISION_HAVE], decision[DECISION_DECLINED]) ||
+            wants_a_pass(second_decision[DECISION_HAVE], second_decision[DECISION_DECLINED]));
 }
 
 fn write_dispatch(offset: u32, x: u32, y: u32) {

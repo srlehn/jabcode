@@ -131,6 +131,7 @@ const LDPC_BLOCKS: u32 = 4u;
 @group(0) @binding(4) var<storage, read_write> result: array<u32>;
 @group(0) @binding(5) var<storage, read> sample: array<u32>;
 @group(0) @binding(6) var<storage, read> control: array<u32>;
+@group(0) @binding(7) var<storage, read_write> level_success: array<atomic<u32>>;
 
 var<workgroup> failed: atomic<u32>;
 var<workgroup> stream_valid: atomic<u32>;
@@ -420,4 +421,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         status = PAYLOAD_FAILED;
     }
 	result[base + RESULT_PAYLOAD_STATUS] = status;
+	if status == PAYLOAD_OK && atomicLoad(&stream_docked) == 0u {
+		atomicStore(&level_success[0], 1u);
+	}
 }

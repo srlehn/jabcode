@@ -33,6 +33,7 @@ const MAX_LANES: u32 = 2u;
 // inactive rather than taking its place and its gate. The cursor is here rather
 // than on a lane because one direction basis serves both.
 @group(0) @binding(6) var<storage, read> lanes: array<u32>;
+@group(0) @binding(7) var<storage, read> success: array<u32>;
 
 fn direction_degrees(slot: u32) -> f32 {
     switch slot {
@@ -54,6 +55,9 @@ fn direction(angle: f32) -> vec3<f32> {
 }
 
 fn lane_active(index: u32) -> bool {
+    if success[0] != 0u {
+        return false;
+    }
     if (lanes[0] & (1u << index)) == 0u {
         return false;
     }

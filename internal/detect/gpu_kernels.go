@@ -665,6 +665,7 @@ func (set *gpuDecodeKernels) finderScanControl() (*vulki.Kernel, error) {
 			{Binding: 4, Access: vulki.BufferReadWrite},
 			{Binding: 5, Access: vulki.BufferReadWrite},
 			{Binding: 6, Access: vulki.BufferReadOnly},
+			{Binding: 7, Access: vulki.BufferReadOnly},
 		},
 	)
 }
@@ -696,6 +697,8 @@ func (set *gpuDecodeKernels) binarizerPrimaryControl() (*vulki.Kernel, error) {
 			{Binding: 0, Access: vulki.BufferReadWrite},
 			{Binding: 1, Access: vulki.BufferReadWrite},
 			{Binding: 2, Access: vulki.BufferReadWrite},
+			{Binding: 3, Access: vulki.BufferReadOnly},
+			{Binding: 4, Access: vulki.BufferReadWrite},
 		},
 	)
 }
@@ -830,6 +833,7 @@ func (set *gpuDecodeKernels) finderRetryControl() (*vulki.Kernel, error) {
 		{Binding: 6, Access: vulki.BufferReadWrite},
 		{Binding: 7, Access: vulki.BufferReadWrite},
 		{Binding: 8, Access: vulki.BufferReadOnly},
+		{Binding: 9, Access: vulki.BufferReadOnly},
 	}
 	return set.kernel("finder retry control", finderRetryControlWGSL, layout)
 }
@@ -1054,6 +1058,7 @@ var gpuKernelLayoutPrimaryResult = []vulki.BindingLayout{
 	{Binding: 4, Access: vulki.BufferReadWrite},
 	{Binding: 5, Access: vulki.BufferReadOnly},
 	{Binding: 6, Access: vulki.BufferReadOnly},
+	{Binding: 7, Access: vulki.BufferReadWrite},
 }
 
 func (set *gpuDecodeKernels) payloadMap() (*vulki.Kernel, error) {

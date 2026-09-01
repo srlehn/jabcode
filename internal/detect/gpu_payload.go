@@ -463,7 +463,7 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU primary result packer: %w", err)
 	}
-	if err := recorder.Barrier(resident.primaryResult); err != nil {
+	if err := recorder.Barrier(resident.primaryResult, resident.primaryLevelSuccess); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU primary result: %w", err)
 	}
 	return nil

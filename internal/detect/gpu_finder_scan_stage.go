@@ -120,6 +120,7 @@ func (resident *gpuResidentBinarizer) ensureFinderScanStageLocked(
 			vulki.BindBuffer(4, resident.binarizer.dirParams),
 			vulki.BindBuffer(5, args),
 			vulki.BindBuffer(6, descriptor),
+			vulki.BindBuffer(7, resident.primaryLevelSuccess),
 		)
 	}
 	if stage.row, err = bind(slots[0].rowIndirect, slots[1].rowIndirect); err != nil {

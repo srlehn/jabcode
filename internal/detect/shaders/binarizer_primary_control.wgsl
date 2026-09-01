@@ -22,9 +22,34 @@ const CHAIN_COLOR_SOURCE: u32 = 2u;
 const CHAIN_ROW_STRIDE_SHIFT: u32 = 8u;
 const CHAIN_COMPACT_CAPACITY: u32 = 33268u;
 
+const CANVAS_WORKGROUP_WIDTH: u32 = 8u;
+const CANVAS_WORKGROUP_HEIGHT: u32 = 8u;
+const PACK_WORKGROUP: u32 = 64u;
+const SCAN_WORKGROUP: u32 = 64u;
+const CHAIN_WORKGROUP: u32 = 64u;
+
+const INDIRECT_CANVAS: u32 = 0u;
+const INDIRECT_BLOCKS: u32 = 3u;
+const INDIRECT_PACK: u32 = 6u;
+const INDIRECT_SCAN: u32 = 9u;
+const INDIRECT_CHAIN: u32 = 12u;
+const INDIRECT_BOUNDS: u32 = 15u;
+
 @group(0) @binding(0) var<storage, read_write> binarizer: array<u32>;
 @group(0) @binding(1) var<storage, read_write> scan: array<u32>;
 @group(0) @binding(2) var<storage, read_write> chain: array<u32>;
+@group(0) @binding(3) var<storage, read> success: array<u32>;
+@group(0) @binding(4) var<storage, read_write> indirect: array<u32>;
+
+fn ceil_div(value: u32, divisor: u32) -> u32 {
+    return (value + divisor - 1u) / divisor;
+}
+
+fn command(offset: u32, x: u32, y: u32) {
+    indirect[offset] = x;
+    indirect[offset + 1u] = y;
+    indirect[offset + 2u] = 1u;
+}
 
 @compute @workgroup_size(1)
 fn main() {
@@ -51,4 +76,31 @@ fn main() {
     chain[5] = CHAIN_CLASSIFY_BSI;
     chain[6] = CHAIN_CROSS_COLOR_BITS;
     chain[7] = CHAIN_COMPACT_CAPACITY;
+
+    let active = success[0] == 0u;
+    let pixels = width * height;
+    let canvas_x = select(0u, ceil_div(width, CANVAS_WORKGROUP_WIDTH), active);
+    let canvas_y = select(1u, ceil_div(height, CANVAS_WORKGROUP_HEIGHT), active);
+    command(INDIRECT_CANVAS, canvas_x, canvas_y);
+    command(
+        INDIRECT_BLOCKS,
+        select(0u, binarizer[BIN_BLOCKS_X], active),
+        select(1u, binarizer[BIN_BLOCKS_Y], active),
+    );
+    command(
+        INDIRECT_PACK,
+        select(0u, ceil_div(ceil_div(pixels, 8u), PACK_WORKGROUP), active),
+        1u,
+    );
+    command(
+        INDIRECT_SCAN,
+        select(0u, ceil_div(height, SCAN_WORKGROUP), active),
+        1u,
+    );
+    command(
+        INDIRECT_CHAIN,
+        select(0u, ceil_div(capacity, CHAIN_WORKGROUP), active),
+        1u,
+    );
+    command(INDIRECT_BOUNDS, select(0u, 1u, active), 1u);
 }

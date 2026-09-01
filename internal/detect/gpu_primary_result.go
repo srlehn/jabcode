@@ -547,6 +547,7 @@ func (resident *gpuResidentBinarizer) initializePrimaryResult() error {
 		vulki.BindBuffer(4, resident.primaryResult),
 		vulki.BindBuffer(5, resident.sampleParams),
 		vulki.BindBuffer(6, resident.primaryResultControl),
+		vulki.BindBuffer(7, resident.primaryLevelSuccess),
 	)
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU primary result: %w", err)
