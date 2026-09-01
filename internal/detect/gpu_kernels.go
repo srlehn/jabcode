@@ -697,8 +697,6 @@ func (set *gpuDecodeKernels) binarizerPrimaryControl() (*vulki.Kernel, error) {
 			{Binding: 0, Access: vulki.BufferReadWrite},
 			{Binding: 1, Access: vulki.BufferReadWrite},
 			{Binding: 2, Access: vulki.BufferReadWrite},
-			{Binding: 3, Access: vulki.BufferReadOnly},
-			{Binding: 4, Access: vulki.BufferReadWrite},
 		},
 	)
 }

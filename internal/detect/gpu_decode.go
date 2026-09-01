@@ -384,7 +384,7 @@ type gpuDecodeWorkspace struct {
 	// host-facing result download. Each level owns one fixed section.
 	primaryResults *vulki.Buffer
 	// primarySuccess stays on the device. Once correction succeeds, later
-	// pyramid levels turn their image-sized dispatches into zero work.
+	// pyramid levels suppress their finder retry scans.
 	primarySuccess *vulki.Buffer
 }
 
@@ -492,7 +492,7 @@ type gpuRouteContext struct {
 // data map, deinterleaving permutation and parameters, the initial scan
 // record buffer and the initial chain outcome buffer.
 const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
-	4 + gpuPrimaryBinarizerIndirectBytes +
+	4 +
 	gpuBinarizerParamsSize + gpuFinderScanBufferBytes +
 	gpuFinderScanParamsSize + gpuFinderChainBufferBytes +
 	gpuFinderChainParamsSize + gpuCanvasParamsSize +
@@ -521,7 +521,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 //
 // The pivot catalog is not in this figure: it belongs to the device-wide kernel
 // set and every context binds the same one, so it is borrowed rather than owned.
-const gpuRouteContextBufferCount = 81 + gpuSampleRetainSlots
+const gpuRouteContextBufferCount = 80 + gpuSampleRetainSlots
 
 // gpuRouteContextAllocationAllowance covers per-buffer allocation-alignment
 // rounding in the driver, at the conventional 256-byte storage alignment.

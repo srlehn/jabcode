@@ -257,15 +257,16 @@ folds on the device, so an estimate returns only line sums and the summed lags;
 until those kernels warm, or on any device failure, the estimate falls back to
 folding the samples on the host.
 
-The primary result packer publishes a device-only success word when the
-existing correction path produces `PayloadOK` and the symbol has no unresolved
-docked child. The resident historical queue publishes the same word only after
-all of its docked symbols have reached `PayloadOK`. Each following pyramid
-level reads that word while deriving its dispatch controls; a success changes
-the histogram, balance, threshold, classification, mask packing and row-finder
-dispatches to zero work. No message parser or extra verification pass is added
-to the device path, and the corrected bits still return in the existing fixed
-result batch.
+The pyramid first submits only the current physical family. The primary result
+packer publishes a device-only success word when the existing correction path
+produces `PayloadOK` and the symbol has no unresolved docked child. Later
+current-family levels use that word to suppress finder retry scans. If no
+current-family message decodes, the normal
+family-specific fallback runs the compiled historical families automatically;
+their large resident primary and recursive-secondary graphs are never recorded
+on a successful ISO path. No message parser, integrity field or verification
+pass is added, and the corrected bits still return in the existing fixed result
+batch.
 
 **The transfers that remain are violations of the transfer contract, not
 permitted behaviour.** The contract for the device decode route is one

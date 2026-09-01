@@ -796,9 +796,8 @@ func decodeBitmapFindingGPUCapabilities(
 	if detail == nil && capabilities&currentFamilyCapabilities != 0 {
 		variants, variantCount := currentObservationVariants(capabilities)
 		if variantCount > 0 {
-			historical, historicalCount := historicalObservationVariants(capabilities)
 			d, batch, release, batchErr := session.DecodeLevelCurrentBatch(
-				level, variants[:variantCount], historical[:historicalCount], wantedFinders,
+				level, variants[:variantCount], nil, detect.FinderFamilyCurrent.Mask(),
 				detect.IntensiveDetect, quit,
 			)
 			// A declined batch is a fixed result, not an invitation to relocate
@@ -825,9 +824,10 @@ func decodeBitmapFindingGPUCapabilities(
 			// or not: narrowing takes the family away from the level's own
 			// locate, so nothing else will report them.
 			priorStage, priorEvidence = stage, evidence
-			// The second family reads from the same batch and is judged on its
-			// own: whatever the current family reached above neither authorizes
-			// nor suppresses it, and its own decline ends only itself.
+			// A caller may supply a combined batch, but the pyramid fast path
+			// deliberately leaves the second family empty. Historical families
+			// then retain the ordinary fallback below without burdening a
+			// successful current-family read.
 			if bsiData, bsiStage, bsiEvidence, tried := decodeGPUSecondFamilyBatch(
 				d, batch, wantedFinders, f, capabilities,
 			); tried {
