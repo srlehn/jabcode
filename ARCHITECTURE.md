@@ -260,8 +260,11 @@ folding the samples on the host.
 The pyramid first submits only the current physical family. The primary result
 packer publishes a device-only success word when the existing correction path
 produces `PayloadOK` and the symbol has no unresolved docked child. Later
-current-family levels use that word to suppress finder retry scans. If no
-current-family message decodes, the normal
+current-family levels use that word to zero their histogram, balance,
+binarization, row-chain and finder-retry dispatches. A current-only batch scans
+only the current family's seek channel, and its final transfer omits the
+historical primary and recursive-secondary sections that its graph could not
+have populated. If no current-family message decodes, the normal
 family-specific fallback runs the compiled historical families automatically;
 their large resident primary and recursive-secondary graphs are never recorded
 on a successful ISO path. No message parser, integrity field or verification

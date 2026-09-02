@@ -40,7 +40,9 @@ const (
 	gpuPrimaryResultSecondaryBase   = gpuPrimaryResultBatchCoreWords
 	gpuPrimaryResultBatchWords      = gpuPrimaryResultSecondaryBase +
 		gpuSecondaryResultSlots*gpuPrimaryResultWords
-	gpuPrimaryResultBatchBytes = gpuPrimaryResultBatchWords * 4
+	gpuPrimaryResultBatchBytes   = gpuPrimaryResultBatchWords * 4
+	gpuPrimaryResultCurrentBytes = (gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords) * 4
+	gpuPrimaryResultSecondBytes  = gpuPrimaryResultBatchCoreWords * 4
 
 	gpuPrimaryResultMetaStatus            = 2
 	gpuPrimaryResultPayloadStatus         = 3
@@ -357,6 +359,19 @@ func gpuPrimaryResultSlotBytes(out []byte, slot int) ([]byte, bool) {
 	return out[start:end], true
 }
 
+// gpuPrimaryBatchTransferBytes omits result sections the recorded graph could
+// not have populated. Current-only batches otherwise moved every recursive
+// historical slot even though those bytes had been cleared to zero.
+func gpuPrimaryBatchTransferBytes(second bool, secondVariants []wire.Variant) int {
+	if len(secondVariants) != 0 {
+		return gpuPrimaryResultBatchBytes
+	}
+	if second {
+		return gpuPrimaryResultSecondBytes
+	}
+	return gpuPrimaryResultCurrentBytes
+}
+
 func gpuPrimaryBatchResults(
 	out []byte,
 	variants []wire.Variant,
@@ -380,12 +395,16 @@ func gpuPrimaryFamilyResults(
 	diagnosticWord int,
 ) ([]PrimaryBatchAttempt, gpuPrimaryBatchState, error) {
 	state := gpuPrimaryBatchState{Pass: -1}
+	requiredWords := max(
+		(firstSlot+slotCount)*gpuPrimaryResultWords,
+		statusWord+max(gpuFinderDecisionDeclined+1, diagnosticWord+1),
+	)
 	if len(variants) < 1 || len(variants) > 2 ||
 		firstSlot < 0 || slotCount < gpuPrimaryResultDirectSlots ||
 		slotCount > gpuPrimaryResultFamilySlots ||
 		firstSlot+slotCount > gpuPrimaryResultBatchSlots ||
 		statusWord < gpuPrimaryResultBatchSlots*gpuPrimaryResultWords ||
-		len(out) < gpuPrimaryResultBatchWords*4 {
+		len(out) < requiredWords*4 {
 		return nil, state, fmt.Errorf("jabcode: GPU primary result batch shape is invalid")
 	}
 	status := out[statusWord*4:]

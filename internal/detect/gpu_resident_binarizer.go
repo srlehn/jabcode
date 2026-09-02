@@ -21,6 +21,16 @@ const (
 	gpuRGBBoundsBytes    = 8 * 4
 )
 
+const (
+	gpuPrimaryBinarizerIndirectCanvas = iota * 12
+	gpuPrimaryBinarizerIndirectBlocks
+	gpuPrimaryBinarizerIndirectPack
+	gpuPrimaryBinarizerIndirectScan
+	gpuPrimaryBinarizerIndirectChain
+	gpuPrimaryBinarizerIndirectBounds
+	gpuPrimaryBinarizerIndirectBytes
+)
+
 type gpuResidentInputBindings struct {
 	histogram *vulki.BindingSet
 	balance   *vulki.BindingSet
@@ -90,15 +100,16 @@ type gpuResidentBinarizer struct {
 	ldpcMatrixCache   *vulki.Buffer
 	ldpcCatalog       *vulki.Buffer
 
-	payloadParams           *vulki.Buffer
-	payloadMap              *vulki.Buffer
-	payloadPermutation      *vulki.Buffer
-	payloadPermutationCache *vulki.Buffer
-	primaryResult           *vulki.Buffer
-	primaryResultControl    *vulki.Buffer
-	secondaryIndirect       *vulki.Buffer
-	primaryLevelSuccess     *vulki.Buffer
-	primaryPyramidSuccess   *vulki.Buffer
+	payloadParams            *vulki.Buffer
+	payloadMap               *vulki.Buffer
+	payloadPermutation       *vulki.Buffer
+	payloadPermutationCache  *vulki.Buffer
+	primaryResult            *vulki.Buffer
+	primaryResultControl     *vulki.Buffer
+	secondaryIndirect        *vulki.Buffer
+	primaryLevelSuccess      *vulki.Buffer
+	primaryBinarizerIndirect *vulki.Buffer
+	primaryPyramidSuccess    *vulki.Buffer
 
 	metadataParams  *vulki.Buffer
 	metadataStatic  *vulki.Buffer
@@ -359,6 +370,12 @@ func (resident *gpuResidentBinarizer) initialize() error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate resident GPU primary level success: %w", err)
 	}
+	resident.primaryBinarizerIndirect, err = resident.device.NewBuffer(
+		gpuPrimaryBinarizerIndirectBytes,
+	)
+	if err != nil {
+		return fmt.Errorf("jabcode: allocate resident GPU primary binarizer dispatches: %w", err)
+	}
 	resident.histogramKernel, err = resident.kernels.histogramRGB()
 	if err != nil {
 		return err
@@ -530,6 +547,7 @@ func (resident *gpuResidentBinarizer) Binarize(
 func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 	recorder *vulki.Recorder,
 	width, height, scanCapacity int,
+	scanChannels uint32,
 	pyramidSuccess *vulki.Buffer,
 	resetSuccess bool,
 ) error {
@@ -542,6 +560,8 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 			vulki.BindBuffer(0, resident.binarizer.params),
 			vulki.BindBuffer(1, resident.binarizer.scanParams),
 			vulki.BindBuffer(2, resident.binarizer.chainParams),
+			vulki.BindBuffer(3, resident.primaryLevelSuccess),
+			vulki.BindBuffer(4, resident.primaryBinarizerIndirect),
 		)
 		if err != nil {
 			return fmt.Errorf("jabcode: bind resident GPU primary binarizer control: %w", err)
@@ -581,7 +601,7 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 		{offset: gpuBinarizerScanCapacityOffset, value: uint32(scanCapacity)},
 		// Every later pass's row scan is derived from this block by a control
 		// kernel, so the families the batch weighs are named once here.
-		{offset: gpuBinarizerScanChannelsOffset, value: finderBatchScanChannels},
+		{offset: gpuBinarizerScanChannelsOffset, value: scanChannels},
 	}
 	for _, input := range inputs {
 		if err := recorder.Fill(
@@ -604,6 +624,7 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 		resident.binarizer.params,
 		resident.binarizer.scanParams,
 		resident.binarizer.chainParams,
+		resident.primaryBinarizerIndirect,
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU primary binarizer control: %w", err)
 	}
@@ -616,11 +637,12 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 func (resident *gpuResidentBinarizer) BinarizePrimaryBatch(
 	input *vulki.Buffer,
 	width, height int,
+	scanChannels uint32,
 	pyramidSuccess *vulki.Buffer,
 	resetSuccess bool,
 ) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
 	return resident.binarize(
-		input, width, height, nil, false, finderBatchScanChannels, true,
+		input, width, height, nil, false, scanChannels, true,
 		pyramidSuccess, resetSuccess,
 	)
 }
@@ -658,6 +680,9 @@ func (resident *gpuResidentBinarizer) binarize(
 	params, blocksX, blocksY := gpuResidentBinarizerParams(
 		width, height, blkThs, printLevels, resident.rowStride,
 	)
+	binary.LittleEndian.PutUint32(
+		params[gpuBinarizerScanChannelsOffset:], scanChannels,
+	)
 	preparedBindings, err := resident.preparedBindingsFor(resident.balanced)
 	if err != nil {
 		return empty, nil, nil, err
@@ -682,7 +707,8 @@ func (resident *gpuResidentBinarizer) binarize(
 		if err := recorder.Barrier(resident.binarizer.seedHistogram); err != nil {
 			return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU seed histogram reset: %w", err)
 		}
-		if blkThs != nil || printLevels || scanChannels != finderBatchScanChannels ||
+		if blkThs != nil || printLevels || scanChannels == 0 ||
+			scanChannels&^finderScanChannelMask(true, bsiFamilyFinderEnabled) != 0 ||
 			resident.rowStride != 1 {
 			return empty, nil, nil, fmt.Errorf(
 				"jabcode: resident GPU primary control requires the ordinary batch pass",
@@ -690,6 +716,7 @@ func (resident *gpuResidentBinarizer) binarize(
 		}
 		if err := resident.recordPrimaryBinarizerControlLocked(
 			recorder, width, height, resident.binarizer.scanCapacity,
+			scanChannels,
 			pyramidSuccess, resetSuccess,
 		); err != nil {
 			return empty, nil, nil, err
@@ -700,32 +727,79 @@ func (resident *gpuResidentBinarizer) binarize(
 		return empty, nil, nil, fmt.Errorf("jabcode: update resident GPU binarizer parameters: %w", err)
 	}
 	pixelGroups := gpuCanvasWorkgroups(width, height)
-	if err := recorder.Dispatch(resident.histogramKernel, bindings.histogram, pixelGroups); err != nil {
+	var dispatchHistogram error
+	if primaryControl {
+		dispatchHistogram = recorder.DispatchIndirect(
+			resident.histogramKernel, bindings.histogram,
+			resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectCanvas,
+		)
+	} else {
+		dispatchHistogram = recorder.Dispatch(
+			resident.histogramKernel, bindings.histogram, pixelGroups,
+		)
+	}
+	if err := dispatchHistogram; err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: dispatch resident GPU RGB histogram: %w", err)
 	}
 	if err := recorder.Barrier(resident.histogram); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU RGB histogram: %w", err)
 	}
-	if err := recorder.Dispatch(
-		resident.boundsKernel,
-		resident.boundsBindings,
-		vulki.Workgroups{X: 1, Y: 1, Z: 1},
-	); err != nil {
+	var dispatchBounds error
+	if primaryControl {
+		dispatchBounds = recorder.DispatchIndirect(
+			resident.boundsKernel, resident.boundsBindings,
+			resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectBounds,
+		)
+	} else {
+		dispatchBounds = recorder.Dispatch(
+			resident.boundsKernel,
+			resident.boundsBindings,
+			vulki.Workgroups{X: 1, Y: 1, Z: 1},
+		)
+	}
+	if err := dispatchBounds; err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: dispatch resident GPU histogram bounds: %w", err)
 	}
 	if err := recorder.Barrier(resident.bounds); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU histogram bounds: %w", err)
 	}
-	if err := recorder.Dispatch(resident.balanceKernel, bindings.balance, pixelGroups); err != nil {
+	var dispatchBalance error
+	if primaryControl {
+		dispatchBalance = recorder.DispatchIndirect(
+			resident.balanceKernel, bindings.balance,
+			resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectCanvas,
+		)
+	} else {
+		dispatchBalance = recorder.Dispatch(
+			resident.balanceKernel, bindings.balance, pixelGroups,
+		)
+	}
+	if err := dispatchBalance; err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: dispatch resident GPU RGB balance: %w", err)
 	}
 	if err := recorder.Barrier(resident.balanced); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU RGB balance: %w", err)
 	}
-	chainChannels, err := resident.recordPreparedBinarizationLocked(
-		recorder, preparedBindings, width, height, blkThs, blocksX, blocksY,
-		scanChannels, printLevels, primaryControl,
-	)
+	var chainChannels uint32
+	if primaryControl {
+		chainChannels, err = resident.recordPreparedBinarizationIndirectLocked(
+			recorder, preparedBindings, scanChannels, printLevels,
+			resident.primaryBinarizerIndirect,
+			gpuBinarizerIndirectOffsets{
+				canvas: gpuPrimaryBinarizerIndirectCanvas,
+				blocks: gpuPrimaryBinarizerIndirectBlocks,
+				pack:   gpuPrimaryBinarizerIndirectPack,
+				scan:   gpuPrimaryBinarizerIndirectScan,
+				chain:  gpuPrimaryBinarizerIndirectChain,
+			},
+			true,
+		)
+	} else {
+		chainChannels, err = resident.recordPreparedBinarizationLocked(
+			recorder, preparedBindings, width, height, blkThs, blocksX, blocksY,
+			scanChannels, printLevels, false,
+		)
+	}
 	if err != nil {
 		return empty, nil, nil, err
 	}
@@ -780,6 +854,9 @@ func (resident *gpuResidentBinarizer) BinarizePrepared(
 	}
 	params, blocksX, blocksY := gpuResidentBinarizerParams(
 		width, height, blkThs, printLevels, resident.rowStride,
+	)
+	binary.LittleEndian.PutUint32(
+		params[gpuBinarizerScanChannelsOffset:], scanChannels,
 	)
 	preparedBindings, err := resident.preparedBindingsFor(input)
 	if err != nil {
@@ -1252,12 +1329,6 @@ func gpuResidentBinarizerParams(
 	}
 	binary.LittleEndian.PutUint32(params[20:], flags)
 	binary.LittleEndian.PutUint32(params[36:], uint32(max(rowStride, 1)))
-	// The device control kernels derive every later pass's row scan from this
-	// block, so the families the batch weighs have to be named here rather than
-	// baked into each of those shaders.
-	binary.LittleEndian.PutUint32(
-		params[gpuBinarizerScanChannelsOffset:], finderBatchScanChannels,
-	)
 	return params, blocksX, blocksY
 }
 
@@ -1438,7 +1509,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.payloadPermutationCache,
 		resident.primaryResult, resident.primaryResultControl,
 		resident.secondaryIndirect,
-		resident.primaryLevelSuccess,
+		resident.primaryLevelSuccess, resident.primaryBinarizerIndirect,
 		resident.metadataParams, resident.metadataStatic,
 		resident.metadataRecord, resident.metadataRows,
 		resident.offsetScores, resident.offsetParams,
@@ -1498,6 +1569,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.primaryResultControl = nil
 	resident.secondaryIndirect = nil
 	resident.primaryLevelSuccess = nil
+	resident.primaryBinarizerIndirect = nil
 	resident.primaryPyramidSuccess = nil
 	resident.metadataParams = nil
 	resident.metadataStatic = nil

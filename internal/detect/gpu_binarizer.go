@@ -1189,8 +1189,9 @@ func (b *gpuBinarizer) recordComputeWithClassifierIndirect(
 }
 
 // recordFinderScanIndirect keeps retry admission device-side through the row
-// scan and its current-family chain. The controls and dispatches were written
-// together, so this path needs no parameter upload or host count decision.
+// scan and every requested family chain. The controls and dispatches were
+// written together, so this path needs no parameter upload or host count
+// decision.
 func (b *gpuBinarizer) recordFinderScanIndirect(
 	recorder *vulki.Recorder,
 	channelMask uint32,
@@ -1225,6 +1226,13 @@ func (b *gpuBinarizer) recordFinderScanIndirect(
 			b.chain.kernel, b.chain.bindings, indirect, offsets.chain,
 		); err != nil {
 			return 0, fmt.Errorf("jabcode: dispatch indirect GPU finder chain: %w", err)
+		}
+	}
+	if chainChannels&(1<<bsiFamilySeekChannel) != 0 {
+		if err := recorder.DispatchIndirect(
+			b.chainBSI.kernel, b.chainBSI.bindings, indirect, offsets.chain,
+		); err != nil {
+			return 0, fmt.Errorf("jabcode: dispatch indirect GPU BSI finder chain: %w", err)
 		}
 	}
 	if err := recorder.Barrier(

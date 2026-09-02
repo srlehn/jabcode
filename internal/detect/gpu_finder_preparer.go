@@ -136,12 +136,13 @@ const (
 )
 
 type gpuFinderPassPreparer struct {
-	device   *vulki.Device
-	kernels  *gpuDecodeKernels
-	resident *gpuResidentBinarizer
-	width    int
-	height   int
-	trace    bool
+	device       *vulki.Device
+	kernels      *gpuDecodeKernels
+	resident     *gpuResidentBinarizer
+	width        int
+	height       int
+	trace        bool
+	scanChannels uint32
 
 	averageParams   *vulki.Buffer
 	averagePartials *vulki.Buffer
@@ -196,10 +197,15 @@ type gpuFinderPassPreparer struct {
 	descreenVBindings  *vulki.BindingSet
 }
 
-func (preparer *gpuFinderPassPreparer) setInput(width, height int, trace bool) {
+func (preparer *gpuFinderPassPreparer) setInput(
+	width, height int,
+	trace bool,
+	scanChannels uint32,
+) {
 	preparer.width = width
 	preparer.height = height
 	preparer.trace = trace
+	preparer.scanChannels = scanChannels
 	preparer.pitchScheduleReady = false
 }
 
@@ -717,7 +723,7 @@ func (preparer *gpuFinderPassPreparer) recordAverageBatchRetry(
 	_, err = resident.recordPreparedBinarizationIndirectLocked(
 		recorder,
 		bindings,
-		finderBatchScanChannels,
+		preparer.scanChannels,
 		false,
 		preparer.averageParams,
 		gpuFinderRetryDispatchOffsets,
@@ -1538,7 +1544,7 @@ func (preparer *gpuFinderPassPreparer) recordScheduledBatchRetry(
 	_, err = resident.recordPreparedBinarizationIndirectLocked(
 		recorder,
 		bindings,
-		finderBatchScanChannels,
+		preparer.scanChannels,
 		retry >= finderRetryPrintFirst,
 		preparer.pitchSchedule,
 		gpuPitchRetryDispatchOffsets,

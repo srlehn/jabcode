@@ -141,7 +141,7 @@ func TestGPUPrimaryBatchParsesOneActiveFixedSlot(t *testing.T) {
 }
 
 func TestGPUPrimaryBatchPreservesDeviceDecline(t *testing.T) {
-	out := make([]byte, gpuPrimaryResultBatchBytes)
+	out := make([]byte, gpuPrimaryResultCurrentBytes)
 	binary.LittleEndian.PutUint32(
 		out[(gpuPrimaryResultBatchStatus+gpuFinderDecisionDeclined)*4:],
 		gpuFinderDeclineAssemblyDeferred,
@@ -219,6 +219,14 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 		gpuPrimaryResultBatchWords != gpuPrimaryResultSecondaryBase+
 			gpuSecondaryResultSlots*gpuPrimaryResultWords {
 		t.Fatalf("primary batch status is outside the fixed result download")
+	}
+	if gpuPrimaryBatchTransferBytes(false, nil) != gpuPrimaryResultCurrentBytes ||
+		gpuPrimaryBatchTransferBytes(true, nil) != gpuPrimaryResultSecondBytes ||
+		gpuPrimaryBatchTransferBytes(true, []wire.Variant{wire.BSI}) !=
+			gpuPrimaryResultBatchBytes ||
+		gpuPrimaryResultCurrentBytes > gpuPrimaryResultSecondBytes ||
+		gpuPrimaryResultSecondBytes > gpuPrimaryResultBatchBytes {
+		t.Fatal("primary batch transfer sizes do not follow the recorded families")
 	}
 	// A build with no second family must not pay for one in every batch.
 	if gpuPrimaryResultBSIWords != 0 && !bsiFamilyFinderEnabled {

@@ -310,11 +310,6 @@ var bsiFamilyFinderCoreColors = [4]int{1, 2, 5, 6}
 // finderScanChannelMask maps the requested finder families to the channels
 // their row scans seed on: the current family seeks on green, the BSI-era
 // family on red.
-// finderBatchScanChannels is the channel mask the resident primary batch
-// binarizes and chains on. That batch weighs every compiled family in one
-// command graph, so its row chain has to cover every family's seek channel.
-var finderBatchScanChannels = finderScanChannelMask(true, bsiFamilyFinderEnabled)
-
 func finderScanChannelMask(wantCurrent, wantBSI bool) uint32 {
 	var mask uint32
 	if wantCurrent {

@@ -490,9 +490,10 @@ type gpuRouteContext struct {
 // search's per-tile scratch,
 // the LDPC corrector's parity rows, codeword and output, the payload chain's
 // data map, deinterleaving permutation and parameters, the initial scan
-// record buffer, the initial chain outcome buffer and the level-success word.
+// record buffer, the initial chain outcome buffer, the level-success word and
+// its binarizer dispatch block.
 const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
-	4 +
+	4 + gpuPrimaryBinarizerIndirectBytes +
 	gpuBinarizerParamsSize + gpuFinderScanBufferBytes +
 	gpuFinderScanParamsSize + gpuFinderChainBufferBytes +
 	gpuFinderChainParamsSize + gpuCanvasParamsSize +
@@ -521,7 +522,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 //
 // The pivot catalog is not in this figure: it belongs to the device-wide kernel
 // set and every context binds the same one, so it is borrowed rather than owned.
-const gpuRouteContextBufferCount = 80 + gpuSampleRetainSlots + gpuSecondaryBufferCount
+const gpuRouteContextBufferCount = 81 + gpuSampleRetainSlots + gpuSecondaryBufferCount
 
 // gpuRouteContextAllocationAllowance covers per-buffer allocation-alignment
 // rounding in the driver, at the conventional 256-byte storage alignment.
@@ -1300,6 +1301,8 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	}
 
 	prepared := make(map[int]gpuPreparedPrimaryLevel, workspace.levelCount)
+	second := bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI)
+	resultBytes := gpuPrimaryBatchTransferBytes(second, secondVariants)
 	hasWork := false
 	published := false
 	defer func() {
@@ -1322,6 +1325,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		prepared[level] = gpuPreparedPrimaryLevel{ctx: ctx}
 		detector, err := ctx.bufferPrimaryBatchDetector(
 			retained.buffer, retained.width, retained.height, mode, nil,
+			families,
 			workspace.primarySuccess, ordinal == 0,
 		)
 		if err != nil {
@@ -1329,7 +1333,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		}
 		if err := ctx.resident.foldLocateBatchResidentInto(
 			variants, secondVariants, families, nil, ctx.preparer, workspace.primaryResults,
-			uint64(level*gpuPrimaryResultBatchBytes),
+			uint64(level*resultBytes),
 		); err != nil {
 			return fmt.Errorf("jabcode: record GPU primary level %d: %w", level, err)
 		}
@@ -1338,7 +1342,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		prepared[level] = entry
 	}
 
-	out := make([]byte, workspace.levelCount*gpuPrimaryResultBatchBytes)
+	out := make([]byte, workspace.levelCount*resultBytes)
 	recorder, err := workspace.ladder.device.NewRecorder()
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU pyramid primary result recorder: %w", err)
@@ -1352,22 +1356,25 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		return fmt.Errorf("jabcode: download GPU pyramid primary results: %w", err)
 	}
 	for level := range workspace.levelCount {
-		start := level * gpuPrimaryResultBatchBytes
+		start := level * resultBytes
 		attempts, state, err := gpuPrimaryBatchResults(
-			out[start:start+gpuPrimaryResultBatchBytes], variants,
+			out[start:start+resultBytes], variants,
 		)
 		if err != nil {
 			return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
 		}
-		second, err := gpuPrimaryBatchSecondFamily(
-			out[start:start+gpuPrimaryResultBatchBytes], secondVariants,
-		)
-		if err != nil {
-			return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
+		var secondResult PrimaryBatchSecondFamily
+		if second {
+			secondResult, err = gpuPrimaryBatchSecondFamily(
+				out[start:start+resultBytes], secondVariants,
+			)
+			if err != nil {
+				return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
+			}
 		}
 		entry := prepared[level]
 		entry.attempts = attempts
-		entry.second = second
+		entry.second = secondResult
 		entry.state = state
 		payloads := 0
 		for _, attempt := range attempts {
@@ -1524,7 +1531,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	}()
 	detector, err = ctx.bufferPrimaryBatchDetector(
 		retained.buffer, retained.width, retained.height,
-		mode, quit, nil, false,
+		mode, quit, families, nil, false,
 	)
 	if err != nil {
 		return nil, batch, nil, err
@@ -1548,14 +1555,17 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 			level, state.Decline,
 		)
 	}
-	second, err := gpuPrimaryBatchSecondFamily(out, secondVariants)
-	if err != nil {
-		return nil, batch, nil, err
+	var secondResult PrimaryBatchSecondFamily
+	if bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI) {
+		secondResult, err = gpuPrimaryBatchSecondFamily(out, secondVariants)
+		if err != nil {
+			return nil, batch, nil, err
+		}
 	}
 	batch = PrimaryBatch{
 		Attempts: attempts,
 		Weighed:  state.weighedEveryPass(),
-		Second:   second,
+		Second:   secondResult,
 	}
 	held = true
 	var once sync.Once
@@ -1666,14 +1676,15 @@ func (ctx *gpuRouteContext) bufferPrimaryBatchDetector(
 	width, height int,
 	mode int,
 	quit func() bool,
+	families FinderFamilySet,
 	pyramidSuccess *vulki.Buffer,
 	resetSuccess bool,
 ) (*PrimaryDetector, error) {
-	if mode != IntensiveDetect {
+	if mode != IntensiveDetect || !families.Has(FinderFamilyCurrent) {
 		return nil, fmt.Errorf("jabcode: resident GPU primary batch requires intensive detection")
 	}
 	return ctx.bufferDetectorWithControl(
-		input, width, height, mode, FinderFamilyCurrent.Mask(), quit, nil, true,
+		input, width, height, mode, families, quit, nil, true,
 		pyramidSuccess, resetSuccess,
 	)
 }
@@ -1694,9 +1705,13 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 	var hits *finderPassRowHits
 	var materialize func() error
 	var err error
+	scanChannels := finderScanChannelMask(
+		wanted.Has(FinderFamilyCurrent),
+		wanted.Has(FinderFamilyBSI) && bsiFamilyFinderEnabled,
+	)
 	if primaryControl {
 		channels, hits, materialize, err = ctx.resident.BinarizePrimaryBatch(
-			input, width, height, pyramidSuccess, resetSuccess,
+			input, width, height, scanChannels, pyramidSuccess, resetSuccess,
 		)
 	} else {
 		channels, hits, materialize, err = ctx.resident.Binarize(
@@ -1705,16 +1720,13 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 			height,
 			nil,
 			false,
-			finderScanChannelMask(
-				wanted.Has(FinderFamilyCurrent),
-				wanted.Has(FinderFamilyBSI) && bsiFamilyFinderEnabled,
-			),
+			scanChannels,
 		)
 	}
 	if err != nil {
 		return nil, err
 	}
-	ctx.preparer.setInput(width, height, trace != nil)
+	ctx.preparer.setInput(width, height, trace != nil, scanChannels)
 	balanced := &core.Bitmap{
 		Width: width, Height: height, Channels: 4,
 	}

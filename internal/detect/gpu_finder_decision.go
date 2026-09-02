@@ -974,19 +974,20 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if quit != nil && quit() {
 		return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled before submission")
 	}
+	transferBytes := gpuPrimaryBatchTransferBytes(second, secondVariants)
 	var out []byte
 	if destination != nil {
 		if offset > destination.Size() ||
-			uint64(gpuPrimaryResultBatchBytes) > destination.Size()-offset {
+			uint64(transferBytes) > destination.Size()-offset {
 			return nil, fmt.Errorf("jabcode: GPU pyramid primary result section exceeds its buffer")
 		}
 		if err := recorder.Copy(
-			destination, offset, resident.primaryResult, 0, gpuPrimaryResultBatchBytes,
+			destination, offset, resident.primaryResult, 0, uint64(transferBytes),
 		); err != nil {
 			return nil, fmt.Errorf("jabcode: join resident GPU primary result batch: %w", err)
 		}
 	} else {
-		out = make([]byte, gpuPrimaryResultBatchBytes)
+		out = make([]byte, transferBytes)
 		phaseprobe.Count("download.primary_result_batch", len(out))
 		if err := recorder.Download(resident.primaryResult, 0, out); err != nil {
 			return nil, fmt.Errorf("jabcode: record resident GPU primary result batch download: %w", err)
