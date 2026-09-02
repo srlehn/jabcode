@@ -73,6 +73,9 @@ const PAYLOAD_EVIDENCE_FLAGS: u32 = 1723u;
 const PAYLOAD_LAYOUT: u32 = 1724u;
 const PAYLOAD_WORDS: u32 = 1725u;
 
+const LAYOUT_BSI: u32 = 1u;
+const LAYOUT_PRE_V2: u32 = 2u;
+
 const EVIDENCE_FIXED_PATTERN: u32 = 1u;
 const EVIDENCE_METADATA_DEFAULT: u32 = 2u;
 
@@ -188,7 +191,11 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     payload[PAYLOAD_GENERATOR] = params[PARAM_GENERATOR];
     payload[PAYLOAD_COPIES] = copies;
     payload[PAYLOAD_SYMBOL_TYPE] = 0u;
-    payload[PAYLOAD_LAYOUT] = select(0u, 1u, historical);
+    payload[PAYLOAD_LAYOUT] = select(
+        0u,
+        select(LAYOUT_PRE_V2, LAYOUT_BSI, profile == 3u),
+        historical,
+    );
     payload[PAYLOAD_GROSS_BITS] = 0u;
     payload[PAYLOAD_DATA_MODULES] = 0u;
     payload[PAYLOAD_NET_BITS] = 0u;

@@ -16,6 +16,7 @@ import (
 	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 //go:embed shaders/payload_map.wgsl
@@ -84,6 +85,13 @@ const gpuPayloadMaxColors = 256
 // gpuPayloadGeneratorLCG selects the C-family 64-bit generator for the
 // deinterleaving permutation; zero is the ISO one.
 const gpuPayloadGeneratorLCG = 1
+
+// Historical layouts share alignment geometry but reserve different palette
+// modules, so the payload map must distinguish BSI from pre-v2 C.
+const (
+	gpuPayloadLayoutBSI   = 1
+	gpuPayloadLayoutPreV2 = 2
+)
 
 // gpuPayloadMapWords is one entry per module of the largest legal symbol.
 const gpuPayloadMapWords = gpuSampleMaxSide * gpuSampleMaxSide
@@ -565,6 +573,12 @@ func gpuPayloadShapeOf(request core.PayloadRequest) (gpuPayloadShape, error) {
 	if !symbol.WireVariant.UsesISO23634Base() {
 		shape.generator = gpuPayloadGeneratorLCG
 		put(gpuPayloadParamGenerator, shape.generator)
+	}
+	switch symbol.WireVariant {
+	case wire.BSI:
+		put(gpuPayloadParamLayout, gpuPayloadLayoutBSI)
+	case wire.PreV2C:
+		put(gpuPayloadParamLayout, gpuPayloadLayoutPreV2)
 	}
 
 	vx, vy := spec.SizeToVersion(side.X)-1, spec.SizeToVersion(side.Y)-1

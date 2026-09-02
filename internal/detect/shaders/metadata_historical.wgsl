@@ -59,10 +59,6 @@ const EVIDENCE_INITIAL: u32 = 180288u;
 const EVIDENCE_CORRECTIONS: u32 = 180290u;
 const METADATA_START: vec2<i32> = vec2<i32>(6, 1);
 
-const BSI_PALETTE_POS = array<vec2<i32>, 8>(
-    vec2<i32>(4, 1), vec2<i32>(4, 2), vec2<i32>(5, 1), vec2<i32>(5, 2),
-    vec2<i32>(2, 4), vec2<i32>(2, 5), vec2<i32>(1, 4), vec2<i32>(1, 5),
-);
 const BSI_MAP_16 = array<u32, 16>(
     0u, 1u, 2u, 3u, 12u, 13u, 14u, 15u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u,
 );
@@ -182,6 +178,19 @@ fn physical_copy(corner: u32) -> u32 {
         return array<u32, 4>(0u, 1u, 1u, 0u)[corner];
     }
     return array<u32, 4>(0u, 0u, 1u, 1u)[corner];
+}
+
+fn bsi_palette_position(color: u32) -> vec2<i32> {
+    switch color {
+        case 0u: { return vec2<i32>(4, 1); }
+        case 1u: { return vec2<i32>(4, 2); }
+        case 2u: { return vec2<i32>(5, 1); }
+        case 3u: { return vec2<i32>(5, 2); }
+        case 4u: { return vec2<i32>(2, 4); }
+        case 5u: { return vec2<i32>(2, 5); }
+        case 6u: { return vec2<i32>(1, 4); }
+        default: { return vec2<i32>(1, 5); }
+    }
 }
 
 fn nearest_corner(x: u32, y: u32) -> u32 {
@@ -416,7 +425,7 @@ fn read_bsi_first_palette() -> bool {
     let width = i32(params[PARAM_SIDE_X]);
     let height = i32(params[PARAM_SIDE_Y]);
     for (var color = 0u; color < available; color += 1u) {
-        let first = BSI_PALETTE_POS[color];
+        let first = bsi_palette_position(color);
         let second = vec2<i32>(width - 1 - first.x, height - 7 + first.y);
         if !valid(first) || !valid(second) { return false; }
         put_palette(0u, color, colors, module_rgb(first));
@@ -585,7 +594,7 @@ fn finish_bsi_palette() -> bool {
     let width = i32(params[PARAM_SIDE_X]);
     let height = i32(params[PARAM_SIDE_Y]);
     for (var color = 8u; color < min(available, 16u); color += 1u) {
-        let base = BSI_PALETTE_POS[color - 8u];
+        let base = bsi_palette_position(color - 8u);
         var first = vec2<i32>(width - 7 + base.x, base.y);
         if width > height { first = vec2<i32>(6 - base.x, height - 7 + base.y); }
         var second = vec2<i32>(width - 1 - first.x, height - 7 + first.y);

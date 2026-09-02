@@ -37,6 +37,8 @@ const PARAM_WC: u32 = 1717u;
 const PARAM_WR: u32 = 1718u;
 const PARAM_LAYOUT: u32 = 1724u;
 
+const LAYOUT_BSI: u32 = 1u;
+
 const LDPC_PARAM_LENGTH: u32 = 0u;
 const LDPC_PARAM_NET: u32 = 3u;
 const LDPC_PARAM_BLOCKS: u32 = 4u;
@@ -221,6 +223,45 @@ fn reserve_metadata() {
     }
 }
 
+fn bsi_palette_base(color: u32) -> vec2<i32> {
+    switch color % 8u {
+        case 0u: { return vec2<i32>(4, 1); }
+        case 1u: { return vec2<i32>(4, 2); }
+        case 2u: { return vec2<i32>(5, 1); }
+        case 3u: { return vec2<i32>(5, 2); }
+        case 4u: { return vec2<i32>(2, 4); }
+        case 5u: { return vec2<i32>(2, 5); }
+        case 6u: { return vec2<i32>(1, 4); }
+        default: { return vec2<i32>(1, 5); }
+    }
+}
+
+// BSI carries its first sixteen palette entries outside the serial metadata
+// strip, so their modules are not included in PARAM_META_MODULES.
+fn reserve_bsi_primary_palette() {
+    if params[PARAM_SYMBOL_TYPE] != 0u || params[PARAM_LAYOUT] != LAYOUT_BSI {
+        return;
+    }
+    let width = i32(params[PARAM_SIDE_X]);
+    let height = i32(params[PARAM_SIDE_Y]);
+    for (var color = 0u; color < min(params[PARAM_COLOR_NUMBER], 16u); color += 1u) {
+        let base = bsi_palette_base(color);
+        var first = base;
+        if color >= 8u {
+            first = vec2<i32>(width - 7 + base.x, base.y);
+            if width > height {
+                first = vec2<i32>(6 - base.x, height - 7 + base.y);
+            }
+        }
+        var second = vec2<i32>(width - 1 - first.x, height - 7 + first.y);
+        if color >= 8u && width > height {
+            second.y = first.y - (height - 7);
+        }
+        reserve(first.x, first.y);
+        reserve(second.x, second.y);
+    }
+}
+
 fn secondary_palette_position(color: u32, available: u32) -> vec2<i32> {
     var index = color;
     if available > 8u && color >= available / 2u {
@@ -363,6 +404,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 
     if lane == 0u {
         reserve_metadata();
+        reserve_bsi_primary_palette();
         reserve_secondary_palette();
     }
     workgroupBarrier();
