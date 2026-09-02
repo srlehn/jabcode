@@ -1,4 +1,4 @@
-//go:build (!jabcode_bsi && !jabcode_legacy) || js
+//go:build !js && !jabcode_bsi && !jabcode_legacy
 
 package detect
 
