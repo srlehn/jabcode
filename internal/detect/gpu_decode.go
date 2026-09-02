@@ -490,7 +490,7 @@ type gpuRouteContext struct {
 // search's per-tile scratch,
 // the LDPC corrector's parity rows, codeword and output, the payload chain's
 // data map, deinterleaving permutation and parameters, the initial scan
-// record buffer and the initial chain outcome buffer.
+// record buffer, the initial chain outcome buffer and the level-success word.
 const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 	4 +
 	gpuBinarizerParamsSize + gpuFinderScanBufferBytes +
@@ -506,7 +506,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 	gpuAlignMaxCells*gpuAlignTiles*gpuAlignCellWords*4 +
 	gpuAlignRetryRetainedBytes +
 	gpuLDPCRetainedBytes + gpuPayloadRetainedBytes + gpuMetadataRetainedBytes +
-	gpuPrimaryResultRetainedBytes +
+	gpuPrimaryResultRetainedBytes + 4 +
 	gpuFinderFoldRetainedBytes + gpuRowSummaryBytes + gpuRowCompactBytes +
 	moduleSeedsBuckets*moduleSeedsChannels*4
 
@@ -521,7 +521,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 //
 // The pivot catalog is not in this figure: it belongs to the device-wide kernel
 // set and every context binds the same one, so it is borrowed rather than owned.
-const gpuRouteContextBufferCount = 80 + gpuSampleRetainSlots
+const gpuRouteContextBufferCount = 81 + gpuSampleRetainSlots
 
 // gpuRouteContextAllocationAllowance covers per-buffer allocation-alignment
 // rounding in the driver, at the conventional 256-byte storage alignment.
