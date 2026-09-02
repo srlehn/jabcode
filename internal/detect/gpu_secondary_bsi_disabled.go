@@ -9,6 +9,7 @@ import (
 )
 
 const gpuSecondaryRetainedBytes = 0
+const gpuSecondaryBufferCount = 0
 
 var (
 	secondaryBSIPrepareWGSL  string

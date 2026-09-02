@@ -15,6 +15,7 @@ const (
 	gpuSecondaryIndirectWords = 15
 	gpuSecondaryControlStage  = 44
 	gpuSecondaryRetainedBytes = gpuSecondaryIndirectWords * 4
+	gpuSecondaryBufferCount   = 1
 )
 
 //go:embed shaders/secondary_bsi_prepare.wgsl

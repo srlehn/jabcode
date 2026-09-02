@@ -6,7 +6,6 @@
 const RESULT_MAGIC: u32 = 0x4A414252u;
 const RESULT_VERSION: u32 = 3u;
 const RESULT_WORDS: u32 = 5726u;
-const RESULT_SLOTS: u32 = 54u;
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_VERSION_X: u32 = 7u;
 const RESULT_VERSION_Y: u32 = 8u;
@@ -345,7 +344,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 
     let metadata_control = sample[SAMPLE_METADATA_CONTROL];
     let slot = (metadata_control >> METADATA_SLOT_SHIFT) & 0xffu;
-    if slot >= RESULT_SLOTS {
+    if slot >= arrayLength(&result) / RESULT_WORDS {
         indirect[INDIRECT_STATE] = STATE_FAILED;
         return;
     }
