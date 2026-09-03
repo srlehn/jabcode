@@ -910,6 +910,27 @@ func decodeGPUPrimaryBatch(
 	}
 	stage = readSampled
 	evidence = true
+	// The prepared pyramid transfers only the device-selected attempt. It can
+	// be an alignment retry without its failed direct partner; LDPC success is
+	// the admission contract, so parse that result directly.
+	if len(attempts) == 1 && attempts[0].Result.PayloadOK {
+		candidate, ok := decodeGPUPrimaryMessageAttempt(d, attempts[0], capabilities)
+		if ok {
+			d.PublishPrimaryBatchAttempt(candidate.attempt, family)
+			if f != nil {
+				for i, pattern := range candidate.attempt.Patterns {
+					f.quad[i] = pattern.Center
+					f.sizes[i] = pattern.ModuleSize
+				}
+				f.side = candidate.attempt.Side
+				f.family = family
+				f.deg = candidate.attempt.Degrees
+				f.located = true
+				f.payload = cloneMessage(candidate.message)
+			}
+			return candidate.message, readDecoded, evidence, true
+		}
+	}
 	candidates := make([]gpuPrimaryMessageCandidate, 0, len(attempts))
 	alignment := make(map[int]detect.PrimaryBatchAttempt, len(attempts)/2)
 	for _, attempt := range attempts {

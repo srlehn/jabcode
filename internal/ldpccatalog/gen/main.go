@@ -1,5 +1,5 @@
 // Command gen writes the precomputed pivot transcripts a
-// jabcode_ldpc_catalog_blob build embeds. It is invoked through the go:generate
+// production build embeds. It is invoked through the go:generate
 // directive in ldpccatalog and should otherwise be left alone: what it produces
 // is checked in, and a rebuild is only interesting when the Gallager
 // construction or the sweep changes, in which case a byte difference is the

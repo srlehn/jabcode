@@ -10,7 +10,7 @@ import (
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-// The artifacts a jabcode_ldpc_catalog_blob build embeds come from this
+// The artifacts a production build embeds come from this
 // package's own generator, so an embedded catalog and a computed one cannot
 // drift. The directive lives here rather than beside the artifacts because
 // those files are excluded from an ordinary build.

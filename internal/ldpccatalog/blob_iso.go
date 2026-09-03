@@ -1,4 +1,4 @@
-//go:build jabcode_ldpc_catalog_blob
+//go:build !jabcatalog_runtime
 
 package ldpccatalog
 

@@ -380,8 +380,8 @@ type gpuDecodeWorkspace struct {
 	ownsKernels   bool
 	ladder        *gpuCanvasLadder
 	contexts      *gpuRouteContextPool
-	// primaryResults joins the fixed per-level batches before the sole
-	// host-facing result download. Each level owns one fixed section.
+	// primaryResults joins one winning attempt and the finder state from each
+	// level before the sole host-facing result download.
 	primaryResults *vulki.Buffer
 	// primarySuccess stays on the device. Once correction succeeds, later
 	// pyramid levels suppress their finder retry scans.
@@ -397,7 +397,7 @@ func newGPUDecodeWorkspace(
 	if err != nil {
 		return nil, err
 	}
-	primaryResults, err := device.NewBuffer(uint64(levelCount * gpuPrimaryResultBatchBytes))
+	primaryResults, err := device.NewBuffer(uint64(levelCount * gpuPrimaryCompactBytes))
 	if err != nil {
 		_ = ladder.Close()
 		return nil, fmt.Errorf("jabcode: allocate GPU pyramid primary results: %w", err)
@@ -413,7 +413,7 @@ func newGPUDecodeWorkspace(
 		kernels: kernels,
 		ladder:  ladder,
 		contexts: newGPURouteContextPool(
-			device, kernels, ladder, uint64(levelCount*gpuPrimaryResultBatchBytes),
+			device, kernels, ladder, uint64(levelCount*gpuPrimaryCompactBytes),
 		),
 		primaryResults: primaryResults,
 		primarySuccess: primarySuccess,
@@ -1278,8 +1278,8 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		return err
 	}
 	defer session.leave()
-	if len(variants) < 1 || len(variants) > 2 || len(secondVariants) > 2 ||
-		mode != IntensiveDetect {
+	if len(variants) < 1 || len(variants) > 2 || len(secondVariants) != 0 ||
+		families != FinderFamilyCurrent.Mask() || mode != IntensiveDetect {
 		return fmt.Errorf("jabcode: invalid GPU current pyramid batch request")
 	}
 	if workspace.primaryResults == nil {
@@ -1301,8 +1301,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	}
 
 	prepared := make(map[int]gpuPreparedPrimaryLevel, workspace.levelCount)
-	second := bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI)
-	resultBytes := gpuPrimaryBatchTransferBytes(second, secondVariants)
+	resultBytes := gpuPrimaryCompactBytes
 	hasWork := false
 	published := false
 	defer func() {
@@ -1323,20 +1322,27 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			return fmt.Errorf("jabcode: acquire GPU primary level %d context: %w", level, err)
 		}
 		prepared[level] = gpuPreparedPrimaryLevel{ctx: ctx}
+		phaseprobe.Markf("pyramid.primary_batch.binarize.start", "level=%d", level)
 		detector, err := ctx.bufferPrimaryBatchDetector(
 			retained.buffer, retained.width, retained.height, mode, nil,
 			families,
 			workspace.primarySuccess, ordinal == 0,
 		)
+		phaseprobe.Markf(
+			"pyramid.primary_batch.binarize.end", "level=%d error=%t", level, err != nil,
+		)
 		if err != nil {
 			return fmt.Errorf("jabcode: prepare GPU primary level %d: %w", level, err)
 		}
+		phaseprobe.Markf("pyramid.primary_batch.fold.start", "level=%d", level)
 		if err := ctx.resident.foldLocateBatchResidentInto(
 			variants, secondVariants, families, nil, ctx.preparer, workspace.primaryResults,
 			uint64(level*resultBytes),
 		); err != nil {
+			phaseprobe.Markf("pyramid.primary_batch.fold.end", "level=%d error=true", level)
 			return fmt.Errorf("jabcode: record GPU primary level %d: %w", level, err)
 		}
+		phaseprobe.Markf("pyramid.primary_batch.fold.end", "level=%d error=false", level)
 		entry := prepared[level]
 		entry.detector = detector
 		prepared[level] = entry
@@ -1352,34 +1358,32 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	if err := recorder.Download(workspace.primaryResults, 0, out); err != nil {
 		return fmt.Errorf("jabcode: record GPU pyramid primary result download: %w", err)
 	}
+	phaseprobe.Mark("pyramid.primary_batch.download.start")
 	if err := recorder.SubmitAndWait(); err != nil {
+		phaseprobe.Markf("pyramid.primary_batch.download.end", "error=true")
 		return fmt.Errorf("jabcode: download GPU pyramid primary results: %w", err)
 	}
+	phaseprobe.Markf("pyramid.primary_batch.download.end", "error=false")
 	for level := range workspace.levelCount {
 		start := level * resultBytes
-		attempts, state, err := gpuPrimaryBatchResults(
+		attempts, state, err := gpuPrimaryCompactResults(
 			out[start:start+resultBytes], variants,
 		)
 		if err != nil {
 			return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
 		}
-		var secondResult PrimaryBatchSecondFamily
-		if second {
-			secondResult, err = gpuPrimaryBatchSecondFamily(
-				out[start:start+resultBytes], secondVariants,
-			)
-			if err != nil {
-				return fmt.Errorf("jabcode: parse GPU primary level %d: %w", level, err)
-			}
-		}
 		entry := prepared[level]
 		entry.attempts = attempts
-		entry.second = secondResult
 		entry.state = state
 		payloads := 0
 		for _, attempt := range attempts {
 			if attempt.Result.PayloadOK {
 				payloads++
+				phaseprobe.Markf(
+					"pyramid.primary_batch.payload",
+					"level=%d slot=%d geometry=%d alignment=%t",
+					level, attempt.Slot, attempt.Geometry, attempt.AlignmentRetry,
+				)
 			}
 		}
 		phaseprobe.Markf(

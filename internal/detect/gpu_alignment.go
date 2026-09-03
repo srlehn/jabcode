@@ -281,14 +281,15 @@ func (resident *gpuResidentBinarizer) initializeResidentAlignmentRetry() error {
 }
 
 // recordResidentAlignmentRetry records one AP result beside its direct result.
-// The host cannot know whether the direct message parses until after the joined
-// download, so both candidates are completed while all geometry stays in
-// resident buffers, including the four search passes and the compact rectangle
-// table consumed by the module-parallel sampler.
+// Both samples are completed while all geometry stays in resident buffers,
+// including the four search passes and the compact rectangle table consumed by
+// the module-parallel sampler. A fixed batch retains the pair; a compact batch
+// publishes only the first LDPC-success result.
 func (resident *gpuResidentBinarizer) recordResidentAlignmentRetry(
 	recorder *vulki.Recorder,
 	variant wire.Variant,
 	directSlot int,
+	compact bool,
 ) error {
 	if resident.alignPrepareBindings == nil || resident.alignConfirmBindings == nil ||
 		resident.alignRectsBindings == nil ||
@@ -300,6 +301,9 @@ func (resident *gpuResidentBinarizer) recordResidentAlignmentRetry(
 	}
 	control := gpuMetadataProfile(variant)&gpuMetadataProfileMask |
 		uint32(directSlot)<<gpuMetadataResultSlotShift | gpuMetadataResultBatchFlag
+	if compact {
+		control |= gpuMetadataResultCompactFlag
+	}
 	if err := recorder.Fill(
 		resident.sampleParams,
 		uint64(gpuSampleParamMetadataProfile*4),

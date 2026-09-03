@@ -16,10 +16,10 @@
 // by an enumeration that would have to be re-proved whenever a symbol shape
 // changes.
 //
-// Complete coverage costs roughly 13 MB per generator, so an ordinary build
-// sweeps it on first use rather than embedding it into every dependant. A build
-// tagged jabcode_ldpc_catalog_blob embeds the checked-in artifacts instead and
-// spends the size to skip that sweep; the two carry the same bytes.
+// Complete coverage costs roughly 13 MB per generator. Production embeds the
+// checked-in artifacts because constructing one on first decode takes seconds;
+// the test-only jabcatalog_runtime build proves the generator carries the same
+// bytes without putting that startup cost in user-facing builds.
 package ldpccatalog
 
 import (
@@ -134,8 +134,8 @@ func (g Generator) Variant() wire.Variant {
 // nil when the build does not compile that generator's wire family.
 func Blob(g Generator) []byte { return blob(g) }
 
-// blob is the compiled-in or computed catalog for one generator, depending on
-// which of the two build variants this is.
+// blob is the compiled-in catalog, or the generated catalog in the test-only
+// runtime build.
 func blob(g Generator) []byte { return catalogBytes(g) }
 
 // Combined is every compiled catalog behind one prefix, as the device receives

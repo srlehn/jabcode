@@ -534,6 +534,8 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if len(secondVariants) > 2 {
 		return nil, fmt.Errorf("jabcode: resident GPU second family batch needs at most two wire variants")
 	}
+	compact := destination != nil && len(secondVariants) == 0 &&
+		families == FinderFamilyCurrent.Mask()
 	for _, variant := range secondVariants {
 		switch variant {
 		case wire.BSI, wire.PreV2C:
@@ -702,7 +704,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	// The batch is cleared before the passes rather than after them: the second
 	// family publishes its final decision into this batch before submission.
 	if err := recorder.Fill(
-		resident.primaryResult, 0, gpuPrimaryResultBatchWords*4, 0,
+		resident.primaryResult, 0, gpuPrimaryResultResidentWords*4, 0,
 	); err != nil {
 		return nil, fmt.Errorf("jabcode: clear resident GPU primary result batch: %w", err)
 	}
@@ -861,7 +863,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			}
 			slot := geometry*2 + variantSlot
 			if err := resident.recordMetadataWalkReady(
-				recorder, variant, slot, true, resident.finderGeometryIndirect,
+				recorder, variant, slot, true, compact, resident.finderGeometryIndirect,
 			); err != nil {
 				return nil, err
 			}
@@ -877,12 +879,14 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled while recording alignment retries")
 			}
 			directSlot := geometry*2 + variantSlot
-			if err := resident.recordResidentAlignmentRetry(recorder, variant, directSlot); err != nil {
+			if err := resident.recordResidentAlignmentRetry(
+				recorder, variant, directSlot, compact,
+			); err != nil {
 				return nil, err
 			}
 			alignmentSlot := gpuPrimaryResultDirectSlots + directSlot
 			if err := resident.recordMetadataWalkReady(
-				recorder, variant, alignmentSlot, true, resident.alignIndirect,
+				recorder, variant, alignmentSlot, true, compact, resident.alignIndirect,
 			); err != nil {
 				return nil, err
 			}
@@ -922,6 +926,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 					variant,
 					slot,
 					true,
+					false,
 					resident.finderGeometryIndirect,
 				); err != nil {
 					return nil, err
@@ -975,13 +980,31 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled before submission")
 	}
 	transferBytes := gpuPrimaryBatchTransferBytes(second, secondVariants)
+	if compact {
+		transferBytes = gpuPrimaryCompactBytes
+	}
 	var out []byte
 	if destination != nil {
 		if offset > destination.Size() ||
 			uint64(transferBytes) > destination.Size()-offset {
 			return nil, fmt.Errorf("jabcode: GPU pyramid primary result section exceeds its buffer")
 		}
-		if err := recorder.Copy(
+		if compact {
+			if err := recorder.Copy(
+				destination, offset,
+				resident.primaryResult, uint64(gpuPrimaryResultCompactBase*4),
+				uint64(gpuPrimaryResultWords*4),
+			); err != nil {
+				return nil, fmt.Errorf("jabcode: join compact resident GPU primary result: %w", err)
+			}
+			if err := recorder.Copy(
+				destination, offset+uint64(gpuPrimaryCompactStatus*4),
+				resident.primaryResult, uint64(gpuPrimaryResultBatchStatus*4),
+				uint64(gpuPrimaryBatchStateWords*4),
+			); err != nil {
+				return nil, fmt.Errorf("jabcode: join compact resident GPU primary state: %w", err)
+			}
+		} else if err := recorder.Copy(
 			destination, offset, resident.primaryResult, 0, uint64(transferBytes),
 		); err != nil {
 			return nil, fmt.Errorf("jabcode: join resident GPU primary result batch: %w", err)

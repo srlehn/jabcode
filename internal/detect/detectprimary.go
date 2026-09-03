@@ -112,10 +112,10 @@ type PrimaryBatchSecondFamily struct {
 }
 
 // PrimaryBatchAttempt is one evidence-bearing primary interpretation from the
-// resident row-first route. An alignment retry is paired with the direct slot
-// whose complete message parse must fail before the retry is considered. The
-// final message parser remains above detection: syntax can admit an attempt,
-// but it cannot rank two disagreeing payloads.
+// resident row-first route. A fixed batch pairs an alignment retry with its
+// direct slot. A compact current batch can return the alignment retry alone
+// after device correction rejected the direct sample. The final message parser
+// remains above detection.
 type PrimaryBatchAttempt struct {
 	Result         core.PrimaryDeviceResult
 	Variant        wire.Variant

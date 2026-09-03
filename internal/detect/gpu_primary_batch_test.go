@@ -156,6 +156,52 @@ func TestGPUPrimaryBatchPreservesDeviceDecline(t *testing.T) {
 	}
 }
 
+func TestGPUPrimaryCompactResultRetainsSelectedSlotAndState(t *testing.T) {
+	full := make([]byte, gpuPrimaryResultCurrentBytes)
+	put := func(index int, value uint32) {
+		binary.LittleEndian.PutUint32(full[index*4:], value)
+	}
+	put(0, gpuPrimaryResultMagic)
+	put(1, gpuPrimaryResultVersion)
+	put(gpuPrimaryResultMetaStatus, gpuMetadataStatusDefault)
+	put(gpuPrimaryResultPayloadStatus, gpuPrimaryPayloadOK)
+	put(gpuPrimaryResultMetaModules, 64)
+	put(gpuPrimaryResultNC, 1)
+	put(gpuPrimaryResultColors, 4)
+	put(gpuPrimaryResultPaletteLen, uint32(4*spec.PaletteCopies(4)*3))
+	put(gpuPrimaryResultNetBits, 1)
+	put(gpuPrimaryResultPayload, 1)
+	put(gpuPrimaryResultSideX, 21)
+	put(gpuPrimaryResultSideY, 21)
+	put(gpuPrimaryResultProfile, gpuMetadataProfileISO)
+	put(gpuPrimaryResultSlot, 0)
+	put(gpuPrimaryResultGeometry, 0)
+	put(gpuPrimaryResultCorner, uint32(CornerFound))
+	put(gpuPrimaryResultBatchStatus+gpuFinderDecisionHave, 1)
+	put(gpuPrimaryResultBatchStatus+gpuFinderDecisionConsistent, 1)
+	for pattern := range gpuFinderDecisionPatterns {
+		base := gpuPrimaryResultPatterns + pattern*gpuFinderFoldPatternWords
+		put(base, uint32(pattern))
+		put(base+2, math.Float32bits(float32(pattern+1)))
+		put(base+3, math.Float32bits(float32(pattern+2)))
+		put(base+4, math.Float32bits(3))
+		put(base+5, 1)
+	}
+
+	compact := make([]byte, gpuPrimaryCompactBytes)
+	copy(compact, full[:gpuPrimaryResultWords*4])
+	copy(compact[gpuPrimaryCompactStatus*4:],
+		full[gpuPrimaryResultBatchStatus*4:(gpuPrimaryResultBatchStatus+gpuPrimaryBatchStateWords)*4])
+	attempts, state, err := gpuPrimaryCompactResults(compact, []wire.Variant{wire.ISO23634})
+	if err != nil {
+		t.Fatalf("parse compact primary result: %v", err)
+	}
+	if len(attempts) != 1 || !attempts[0].Result.PayloadOK || !state.Have || !state.Consistent {
+		t.Fatalf("compact primary result = attempts=%d payload=%t state=%+v",
+			len(attempts), len(attempts) == 1 && attempts[0].Result.PayloadOK, state)
+	}
+}
+
 func TestGPUPrimaryBatchPreservesPassAdmissionWithoutFinder(t *testing.T) {
 	out := make([]byte, gpuPrimaryResultBatchBytes)
 	binary.LittleEndian.PutUint32(
@@ -217,7 +263,10 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 		gpuPrimaryResultBatchCoreWords != gpuPrimaryResultBSIStatus+gpuPrimaryResultBSIWords ||
 		gpuPrimaryResultSecondaryBase != gpuPrimaryResultBatchCoreWords ||
 		gpuPrimaryResultBatchWords != gpuPrimaryResultSecondaryBase+
-			gpuSecondaryResultSlots*gpuPrimaryResultWords {
+			gpuSecondaryResultSlots*gpuPrimaryResultWords ||
+		gpuPrimaryResultCompactBase != gpuPrimaryResultBatchWords ||
+		gpuPrimaryResultResidentWords != gpuPrimaryResultCompactBase+gpuPrimaryResultWords ||
+		gpuPrimaryCompactWords != gpuPrimaryResultWords+gpuPrimaryBatchStateWords {
 		t.Fatalf("primary batch status is outside the fixed result download")
 	}
 	if gpuPrimaryBatchTransferBytes(false, nil) != gpuPrimaryResultCurrentBytes ||
@@ -248,6 +297,8 @@ func TestGPUPrimaryResultBatchBoundMatchesShader(t *testing.T) {
 		"RESULT_SECONDARY_BASE":  gpuPrimaryResultSecondaryBase,
 		"RESULT_SECONDARY_SLOTS": gpuSecondaryResultSlots,
 		"CONTROL_SECONDARY_BASE": gpuSecondaryControlBase,
+		"RESULT_COMPACT_BASE":    gpuPrimaryResultCompactBase,
+		"RESULT_DIRECT_SLOTS":    gpuPrimaryResultDirectSlots,
 		"RESULT_PRINT":           gpuPrimaryResultPrint,
 	}
 	for name, want := range wants {

@@ -115,9 +115,9 @@ Everything else lives under `internal/`.
   interleaving, and the fixed-seed PRNG they share.
 - **`internal/ldpccatalog`** - the precomputed pivot transcripts the device
   parity-matrix reconstruction replays instead of running an elimination.
-  Swept on first use; `jabcode_ldpc_catalog_blob` embeds the checked-in
-  artifacts instead, trading roughly 13 MB per compiled generator for that
-  sweep.
+  Production embeds the checked-in artifacts, trading roughly 13 MB per
+  compiled generator for removing a multi-second first-decode sweep. A
+  test-only build regenerates them to prove equivalence.
 - **`internal/wire`** - decoder wire variants and their additive capability
   bitmask, plus the separate single-format encoder choice propagated through
   palette, encoding and correction.

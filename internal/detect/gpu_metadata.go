@@ -71,9 +71,10 @@ const (
 )
 
 const (
-	gpuMetadataProfileMask     = 0xff
-	gpuMetadataResultSlotShift = 8
-	gpuMetadataResultBatchFlag = 1 << 16
+	gpuMetadataProfileMask       = 0xff
+	gpuMetadataResultSlotShift   = 8
+	gpuMetadataResultBatchFlag   = 1 << 16
+	gpuMetadataResultCompactFlag = 1 << 18
 )
 
 const (
@@ -728,7 +729,7 @@ func (resident *gpuResidentBinarizer) recordMetadataWalk(
 	if err := resident.recordMetadataRows(recorder); err != nil {
 		return err
 	}
-	return resident.recordMetadataWalkReady(recorder, variant, 0, false, nil)
+	return resident.recordMetadataWalkReady(recorder, variant, 0, false, false, nil)
 }
 
 // recordMetadataWalkReady appends one interpretation after the immutable row
@@ -739,6 +740,7 @@ func (resident *gpuResidentBinarizer) recordMetadataWalkReady(
 	variant wire.Variant,
 	slot int,
 	batch bool,
+	compact bool,
 	active *vulki.Buffer,
 ) error {
 	if slot < 0 || slot >= gpuPrimaryResultBatchSlots {
@@ -748,6 +750,9 @@ func (resident *gpuResidentBinarizer) recordMetadataWalkReady(
 		uint32(slot)<<gpuMetadataResultSlotShift
 	if batch {
 		control |= gpuMetadataResultBatchFlag
+	}
+	if compact {
+		control |= gpuMetadataResultCompactFlag
 	}
 	if err := recorder.Fill(
 		resident.sampleParams,

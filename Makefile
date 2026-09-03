@@ -1,12 +1,9 @@
 BINARY := jabcode
 CMD    := ./cmd/jabcode
-# The CLI embeds the LDPC catalogs: this binary is the end product, so it takes
-# the size rather than sweeping the catalogs on first decode. The library
-# default is the other way round, for dependants that link it.
 WIRE_TAGS := jabcode_high_color,jabcode_bsi,jabcode_legacy,jabcode_non_iso_encode
-CATALOG_BLOB_TAGS := jabcode_ldpc_catalog_blob
-ALL_TAGS := $(WIRE_TAGS),$(CATALOG_BLOB_TAGS)
-CATALOG_PROOF_TAGS := jabcode_bsi,$(CATALOG_BLOB_TAGS),jabcatalog_equivalence
+ALL_TAGS := $(WIRE_TAGS)
+CATALOG_PROOF_TAGS := jabcode_bsi,jabcatalog_equivalence
+CATALOG_RUNTIME_TAG := jabcatalog_runtime
 GO_TOOL := $(if $(GO),$(GO),go)
 GOEXPERIMENT ?= simd
 
@@ -24,12 +21,11 @@ build:
 		-buildmode pie \
 		-o "$(BINARY)" "$(CMD)"
 
-# The baseline suites, wire families off and then on, both with the catalogs
-# embedded. Sweeping them on first use is deterministic setup rather than
-# coverage, and it costs about 42 s of the first wall and 77 s of the second.
+# Production embeds the LDPC catalogs, so the baseline suites exercise the
+# user-facing startup path without a first-decode catalog sweep.
 .PHONY: test
 test:
-	@"$(GO_TOOL)" test -count=1 -tags "$(CATALOG_BLOB_TAGS)" ./...
+	@"$(GO_TOOL)" test -count=1 ./...
 	@"$(GO_TOOL)" test -count=1 -tags "$(ALL_TAGS)" ./...
 
 # The slow catalog-coverage suite. It is `test` plus what embedding the
@@ -41,8 +37,8 @@ test:
 .PHONY: test-full
 test-full: test
 	@"$(GO_TOOL)" test -count=1 -tags "$(CATALOG_PROOF_TAGS)" ./internal/ldpccatalog
-	@"$(GO_TOOL)" test -count=1 ./...
-	@"$(GO_TOOL)" test -count=1 -tags "$(WIRE_TAGS)" ./...
+	@"$(GO_TOOL)" test -count=1 -tags "$(CATALOG_RUNTIME_TAG)" ./...
+	@"$(GO_TOOL)" test -count=1 -tags "$(WIRE_TAGS),$(CATALOG_RUNTIME_TAG)" ./...
 
 .PHONY: clean
 clean:

@@ -40,9 +40,14 @@ const (
 	gpuPrimaryResultSecondaryBase   = gpuPrimaryResultBatchCoreWords
 	gpuPrimaryResultBatchWords      = gpuPrimaryResultSecondaryBase +
 		gpuSecondaryResultSlots*gpuPrimaryResultWords
-	gpuPrimaryResultBatchBytes   = gpuPrimaryResultBatchWords * 4
-	gpuPrimaryResultCurrentBytes = (gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords) * 4
-	gpuPrimaryResultSecondBytes  = gpuPrimaryResultBatchCoreWords * 4
+	gpuPrimaryResultCompactBase   = gpuPrimaryResultBatchWords
+	gpuPrimaryResultResidentWords = gpuPrimaryResultCompactBase + gpuPrimaryResultWords
+	gpuPrimaryCompactStatus       = gpuPrimaryResultWords
+	gpuPrimaryCompactWords        = gpuPrimaryCompactStatus + gpuPrimaryBatchStateWords
+	gpuPrimaryCompactBytes        = gpuPrimaryCompactWords * 4
+	gpuPrimaryResultBatchBytes    = gpuPrimaryResultBatchWords * 4
+	gpuPrimaryResultCurrentBytes  = (gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords) * 4
+	gpuPrimaryResultSecondBytes   = gpuPrimaryResultBatchCoreWords * 4
 
 	gpuPrimaryResultMetaStatus            = 2
 	gpuPrimaryResultPayloadStatus         = 3
@@ -96,11 +101,13 @@ const gpuPrimaryBatchStateWords = gpuFinderDecisionPatterns
 
 func gpuPrimaryResultShaderSource() string {
 	return fmt.Sprintf(
-		"const RESULT_BATCH_SLOTS: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_SECONDARY_BASE: u32 = %du;\n",
+		"const RESULT_BATCH_SLOTS: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_SECONDARY_BASE: u32 = %du;\nconst RESULT_COMPACT_BASE: u32 = %du;\nconst RESULT_DIRECT_SLOTS: u32 = %du;\n",
 		gpuPrimaryResultBatchSlots,
 		gpuPrimaryResultSecondaryBase,
 		gpuSecondaryResultSlots,
 		gpuSecondaryControlBase,
+		gpuPrimaryResultCompactBase,
+		gpuPrimaryResultDirectSlots,
 	) + primaryResultWGSL
 }
 
@@ -134,7 +141,7 @@ const (
 	gpuPrimaryResultGeometryControlWords = 29
 	gpuPrimaryResultControlWords         = gpuPrimaryResultGeometryControlWords +
 		gpuSecondaryControlWords
-	gpuPrimaryResultRetainedBytes = (gpuPrimaryResultBatchWords+
+	gpuPrimaryResultRetainedBytes = (gpuPrimaryResultResidentWords+
 		gpuPrimaryResultControlWords)*4 + gpuSecondaryRetainedBytes
 
 	gpuPrimaryResultControlGeometry = 0
@@ -386,6 +393,34 @@ func gpuPrimaryBatchResults(
 	)
 }
 
+// gpuPrimaryCompactResults expands the device-selected current attempt only
+// far enough to reuse the fixed-batch validator. The transfer stays compact;
+// this temporary buffer exists solely to retain one parser for both paths.
+func gpuPrimaryCompactResults(
+	out []byte,
+	variants []wire.Variant,
+) ([]PrimaryBatchAttempt, gpuPrimaryBatchState, error) {
+	var state gpuPrimaryBatchState
+	if len(out) < gpuPrimaryCompactBytes {
+		return nil, state, fmt.Errorf("jabcode: compact GPU primary result is truncated")
+	}
+	expanded := make([]byte, gpuPrimaryResultCurrentBytes)
+	copy(
+		expanded[gpuPrimaryResultBatchStatus*4:],
+		out[gpuPrimaryCompactStatus*4:gpuPrimaryCompactBytes],
+	)
+	one := out[:gpuPrimaryResultWords*4]
+	if gpuPrimaryResultHeaderOK(one) {
+		slot, _ := gpuPrimaryResultWord(one, gpuPrimaryResultSlot)
+		if slot >= gpuPrimaryResultFamilySlots {
+			return nil, state, fmt.Errorf("jabcode: compact GPU primary result slot %d is invalid", slot)
+		}
+		start := int(slot) * gpuPrimaryResultWords * 4
+		copy(expanded[start:start+gpuPrimaryResultWords*4], one)
+	}
+	return gpuPrimaryBatchResults(expanded, variants)
+}
+
 func gpuPrimaryFamilyResults(
 	out []byte,
 	variants []wire.Variant,
@@ -546,7 +581,7 @@ func gpuPrimaryFamilyResults(
 
 func (resident *gpuResidentBinarizer) initializePrimaryResult() error {
 	var err error
-	resident.primaryResult, err = resident.device.NewBuffer(gpuPrimaryResultBatchWords * 4)
+	resident.primaryResult, err = resident.device.NewBuffer(gpuPrimaryResultResidentWords * 4)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate resident GPU primary result: %w", err)
 	}

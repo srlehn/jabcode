@@ -64,6 +64,7 @@ const METADATA_PROFILE_MASK: u32 = 0xffu;
 const METADATA_SLOT_SHIFT: u32 = 8u;
 const METADATA_BATCH_FLAG: u32 = 0x10000u;
 const METADATA_SECONDARY_FLAG: u32 = 0x20000u;
+const METADATA_COMPACT_FLAG: u32 = 0x40000u;
 const PROFILE_PRE_V2_C: u32 = 4u;
 const STATUS_DEFAULT: u32 = 1u;
 
@@ -334,9 +335,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     }
     workgroupBarrier();
 
-    if lane != 0u {
-        return;
-    }
+	if lane == 0u {
 	result[base + 0u] = RESULT_MAGIC;
 	result[base + 1u] = RESULT_VERSION;
 	result[base + RESULT_META_STATUS] = metadata[RECORD_STATUS];
@@ -423,5 +422,18 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	result[base + RESULT_PAYLOAD_STATUS] = status;
 	if status == PAYLOAD_OK && atomicLoad(&stream_docked) == 0u {
 		atomicStore(&level_success[0], 1u);
+	}
+	}
+	workgroupBarrier();
+
+	let compact = (metadata_control & METADATA_COMPACT_FLAG) != 0u;
+	let compact_ok = result[RESULT_COMPACT_BASE] == RESULT_MAGIC &&
+		result[RESULT_COMPACT_BASE + RESULT_PAYLOAD_STATUS] == PAYLOAD_OK;
+	let publish_compact = compact && !compact_ok &&
+		(result[base + RESULT_PAYLOAD_STATUS] == PAYLOAD_OK || requested_slot < RESULT_DIRECT_SLOTS);
+	if publish_compact {
+		for (var word = lane; word < RESULT_WORDS; word += WORKGROUP) {
+			result[RESULT_COMPACT_BASE + word] = result[base + word];
+		}
 	}
 }

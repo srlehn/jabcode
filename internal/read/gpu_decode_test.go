@@ -95,8 +95,8 @@ func TestGPUDecodePyramidLevelParity(t *testing.T) {
 	}
 }
 
-func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
-	payload := []byte("resident alignment result")
+func TestGPUResidentSelectedResultDecodes(t *testing.T) {
+	payload := []byte("resident selected result")
 	img, err := encode.Run(encode.Config{
 		Colors:         8,
 		ModuleSize:     12,
@@ -104,7 +104,7 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 		SymbolVersions: []image.Point{{X: 12, Y: 12}},
 	}, payload)
 	if err != nil {
-		t.Fatalf("encode GPU alignment-result symbol: %v", err)
+		t.Fatalf("encode GPU selected-result symbol: %v", err)
 	}
 	device, err := vulki.Open()
 	if err != nil {
@@ -114,7 +114,7 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 	session, err := detect.NewGPUDecodeSessionWithDevice(device, base, 1)
 	if err != nil {
 		_ = device.Close()
-		t.Fatalf("new GPU alignment-result session: %v", err)
+		t.Fatalf("new GPU selected-result session: %v", err)
 	}
 	t.Cleanup(func() {
 		phaseprobe.Disable()
@@ -126,16 +126,16 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 		}
 	})
 	if err := session.WaitReplayKernels(); err != nil {
-		t.Fatalf("compile GPU alignment-result kernels: %v", err)
+		t.Fatalf("compile GPU selected-result kernels: %v", err)
 	}
 
 	variants := []wire.Variant{wire.ISO23634}
-	families := finderFamiliesForCapabilities(compiledCapabilities())
+	families := detect.FinderFamilyCurrent.Mask()
 	phaseprobe.Enable()
 	if err := session.PrepareCurrentPyramidBatch(
 		variants, nil, families, detect.IntensiveDetect,
 	); err != nil {
-		t.Fatalf("prepare GPU alignment-result batch: %v", err)
+		t.Fatalf("prepare GPU selected-result batch: %v", err)
 	}
 	counts := phaseprobe.SnapshotCounts()
 	phaseprobe.Disable()
@@ -143,13 +143,13 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 		0, variants, nil, families, detect.IntensiveDetect, nil,
 	)
 	if err != nil {
-		t.Fatalf("consume GPU alignment-result batch: %v", err)
+		t.Fatalf("consume GPU selected-result batch: %v", err)
 	}
 	defer release()
 
 	decoded := false
 	for _, attempt := range batch.Attempts {
-		if !attempt.AlignmentRetry || !attempt.Result.Metadata.Defaulted {
+		if !attempt.Result.Metadata.Defaulted {
 			continue
 		}
 		if attempt.Side != image.Pt(spec.VersionToSize(12), spec.VersionToSize(12)) {
@@ -162,15 +162,15 @@ func TestGPUResidentAlignmentResultDecodes(t *testing.T) {
 		}
 	}
 	if !decoded {
-		t.Fatal("resident alignment result did not produce the encoded message")
+		t.Fatal("resident selected result did not produce the encoded message")
 	}
 	if got := counts["download.primary_result_batch"].Ops; got != 1 {
-		t.Fatalf("GPU alignment-result downloads = %d, want one result batch", got)
+		t.Fatalf("GPU selected-result downloads = %d, want one result batch", got)
 	}
 	for label, count := range counts {
 		if (strings.HasPrefix(label, "upload.") || strings.HasPrefix(label, "download.")) &&
 			label != "download.primary_result_batch" {
-			t.Fatalf("resident alignment result crossed host control %s: %+v", label, count)
+			t.Fatalf("resident selected result crossed host control %s: %+v", label, count)
 		}
 	}
 }
@@ -250,6 +250,10 @@ func TestGPUDecodePyramidCurrentTransferBudget(t *testing.T) {
 	}
 	if got := counts["download.primary_result_batch"].Ops; got != 1 {
 		t.Fatalf("GPU pyramid result downloads = %d, want 1", got)
+	}
+	if got, limit := counts["download.primary_result_batch"].Bytes,
+		int64(p.count()*24*1024); got > limit {
+		t.Fatalf("GPU pyramid result download = %d bytes, want at most %d", got, limit)
 	}
 }
 
