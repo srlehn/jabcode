@@ -195,7 +195,7 @@ func (ladder *gpuCanvasLadder) UploadAndBuild(bm *core.Bitmap) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU canvas build recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	// The device-wide static block rides behind the pixels rather than crossing
 	// on its own. Both name the base level, so the batch records one copy command
 	// carrying two regions, and neither slice is assembled or copied on the host
@@ -248,7 +248,7 @@ func (ladder *gpuCanvasLadder) UploadAndBuild(bm *core.Bitmap) error {
 		}
 	}
 	phaseprobe.Mark("pyramid.submit.start")
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		phaseprobe.Markf("pyramid.submit.end", "error=true")
 		return fmt.Errorf("jabcode: build GPU canvas ladder: %w", err)
 	}

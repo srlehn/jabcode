@@ -1353,13 +1353,13 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU pyramid primary result recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count("download.primary_result_batch", len(out))
 	if err := recorder.Download(workspace.primaryResults, 0, out); err != nil {
 		return fmt.Errorf("jabcode: record GPU pyramid primary result download: %w", err)
 	}
 	phaseprobe.Mark("pyramid.primary_batch.download.start")
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		phaseprobe.Markf("pyramid.primary_batch.download.end", "error=true")
 		return fmt.Errorf("jabcode: download GPU pyramid primary results: %w", err)
 	}

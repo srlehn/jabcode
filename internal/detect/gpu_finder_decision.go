@@ -680,7 +680,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create resident GPU finder decision recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	resident.poolsStale = true
 	resident.invalidateFinderPoolMirror()
 	resetPools := make([]*vulki.Buffer, 0, 2*len(lanes))
@@ -1016,7 +1016,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, fmt.Errorf("jabcode: record resident GPU primary result batch download: %w", err)
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		// A failed submission can have merged an unknown prefix of the batch.
 		// Do not let a later locate treat that partial union as valid evidence.
 		resident.poolsStale = true

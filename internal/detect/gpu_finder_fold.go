@@ -412,7 +412,7 @@ func (resident *gpuResidentBinarizer) FoldFinderCandidates(
 	if err != nil {
 		return result, fmt.Errorf("jabcode: create GPU finder fold recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 
 	padded := 1
 	for padded < len(candidates) {
@@ -743,7 +743,7 @@ func (resident *gpuResidentBinarizer) FoldFinderOutcomes(
 	if err != nil {
 		return result, fmt.Errorf("jabcode: create GPU finder assembly recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := resident.recordFinderOutcomes(
 		recorder, sources, frame, printPass, contextualTypes, nil,
 	); err != nil {
@@ -849,13 +849,13 @@ func (resident *gpuResidentBinarizer) clearSeedHistogramLocked() bool {
 	if err != nil {
 		return false
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Fill(
 		resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*moduleSeedsChannels*4, 0,
 	); err != nil {
 		return false
 	}
-	return recorder.SubmitAndWait() == nil
+	return submitAndWait(recorder) == nil
 }
 
 // downloadLocked runs one buffer read to completion. The caller holds the lock.
@@ -868,12 +868,12 @@ func (resident *gpuResidentBinarizer) downloadLocked(
 	if err != nil {
 		return false
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count(probe, len(into))
 	if err := recorder.Download(buffer, 0, into); err != nil {
 		return false
 	}
-	return recorder.SubmitAndWait() == nil
+	return submitAndWait(recorder) == nil
 }
 
 // invalidateFinderPoolMirror is called wherever the device pool changes. The
@@ -915,7 +915,7 @@ func (resident *gpuResidentBinarizer) ResetFinderPools() error {
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU finder pool reset recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	// Only the record is cleared. The entries past the count are unreachable,
 	// so wiping them would be a megabyte of writes to prove a bound already
 	// holds.
@@ -926,7 +926,7 @@ func (resident *gpuResidentBinarizer) ResetFinderPools() error {
 			return fmt.Errorf("jabcode: clear GPU finder pool: %w", err)
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return fmt.Errorf("jabcode: reset GPU finder pools: %w", err)
 	}
 	// The seed histogram spans a locate exactly as the pools do, so it empties
@@ -1210,7 +1210,7 @@ func (resident *gpuResidentBinarizer) materializeFinderFold(
 			}
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return result, fmt.Errorf("jabcode: run GPU finder fold: %w", err)
 	}
 	result, err := parseGPUFinderFold(record, patterns, weak)

@@ -168,7 +168,7 @@ func TestGPUPrimaryResultStripsPreV2Descriptors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create result parser recorder: %v", err)
 			}
-			defer recorder.Abort()
+			defer recorder.Close()
 			if err := recorder.Dispatch(kernel, bindings, vulki.Workgroups{X: 1, Y: 1, Z: 1}); err != nil {
 				t.Fatalf("dispatch result parser: %v", err)
 			}
@@ -183,7 +183,7 @@ func TestGPUPrimaryResultStripsPreV2Descriptors(t *testing.T) {
 			if err := recorder.Download(result, uint64(base*4), output); err != nil {
 				t.Fatalf("download result parser output: %v", err)
 			}
-			if err := recorder.SubmitAndWait(); err != nil {
+			if err := submitAndWait(recorder); err != nil {
 				t.Fatalf("run result parser: %v", err)
 			}
 

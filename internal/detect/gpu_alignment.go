@@ -498,7 +498,7 @@ func (resident *gpuResidentBinarizer) SearchAlignment(
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create GPU alignment recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 
 	if err := recordGPUUpdate(
 		recorder, "upload.alignment_seed", resident.alignCells, 0, gpuAlignmentSeed(grid),
@@ -545,7 +545,7 @@ func (resident *gpuResidentBinarizer) SearchAlignment(
 	if err := recorder.Download(resident.alignCells, 0, table); err != nil {
 		return nil, fmt.Errorf("jabcode: record GPU alignment download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: run GPU alignment search: %w", err)
 	}
 	return parseAlignmentCells(table, cells, grid.apType), nil
@@ -584,7 +584,7 @@ func (resident *gpuResidentBinarizer) SearchAlignmentPositions(
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create GPU alignment position recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 
 	// Nothing is seeded found here: every candidate is a question, and the grid
 	// search's corner seeding has no counterpart in a plain list.
@@ -629,7 +629,7 @@ func (resident *gpuResidentBinarizer) SearchAlignmentPositions(
 	if err := recorder.Download(resident.alignCells, 0, table); err != nil {
 		return nil, fmt.Errorf("jabcode: record GPU alignment position download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: run GPU alignment position search: %w", err)
 	}
 	return parseAlignmentCells(table, len(candidates), apType), nil

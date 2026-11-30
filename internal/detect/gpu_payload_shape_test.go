@@ -31,7 +31,7 @@ func (resident *gpuResidentBinarizer) mapPayloadShape(params []byte) ([]byte, []
 	if err != nil {
 		return nil, nil, err
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Update(resident.payloadParams, 0, params); err != nil {
 		return nil, nil, err
 	}
@@ -57,7 +57,7 @@ func (resident *gpuResidentBinarizer) mapPayloadShape(params []byte) ([]byte, []
 	if err := recorder.Download(resident.ldpcParams, 0, ldpc); err != nil {
 		return nil, nil, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, nil, err
 	}
 	return payload, ldpc, nil

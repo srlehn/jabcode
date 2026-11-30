@@ -115,7 +115,7 @@ func runFinderWindows(
 	if err != nil {
 		t.Fatalf("new recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Upload(masks, 0, packed); err != nil {
 		t.Fatalf("upload masks: %v", err)
 	}
@@ -128,7 +128,7 @@ func runFinderWindows(
 	if err := recorder.Dispatch(kernel, bindings, vulki.Workgroups{X: uint32(geom.lineCount), Y: 3, Z: 1}); err != nil {
 		t.Fatalf("dispatch fused windows: %v", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("run fused windows: %v", err)
 	}
 

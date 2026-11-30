@@ -301,11 +301,11 @@ func poisonGPULDPCRows(t *testing.T, resident *gpuResidentBinarizer) {
 	if err != nil {
 		t.Fatalf("create row poison recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Fill(resident.ldpcRows, 0, 2*gpuLDPCRowWords*4, 0xdeadbeef); err != nil {
 		t.Fatalf("poison the resident rows: %v", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("run the row poison: %v", err)
 	}
 }

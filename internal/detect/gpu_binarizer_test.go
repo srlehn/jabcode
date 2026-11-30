@@ -178,7 +178,7 @@ func BenchmarkGPUBinarizer(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					if err := recorder.SubmitAndWait(); err != nil {
+					if err := submitAndWait(recorder); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -215,10 +215,10 @@ func BenchmarkGPUBinarizer(b *testing.B) {
 						b.Fatal(err)
 					}
 					if err := recorder.Upload(binarizer.input, 0, bm.Pix); err != nil {
-						_ = recorder.Abort()
+						_ = recorder.Close()
 						b.Fatal(err)
 					}
-					if err := recorder.SubmitAndWait(); err != nil {
+					if err := submitAndWait(recorder); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -232,10 +232,10 @@ func BenchmarkGPUBinarizer(b *testing.B) {
 						b.Fatal(err)
 					}
 					if err := recorder.Download(binarizer.packedMasks, 0, download); err != nil {
-						_ = recorder.Abort()
+						_ = recorder.Close()
 						b.Fatal(err)
 					}
-					if err := recorder.SubmitAndWait(); err != nil {
+					if err := submitAndWait(recorder); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -249,14 +249,14 @@ func BenchmarkGPUBinarizer(b *testing.B) {
 						b.Fatal(err)
 					}
 					if err := recorder.Upload(binarizer.input, 0, bm.Pix); err != nil {
-						_ = recorder.Abort()
+						_ = recorder.Close()
 						b.Fatal(err)
 					}
 					if err := recorder.Download(binarizer.packedMasks, 0, download); err != nil {
-						_ = recorder.Abort()
+						_ = recorder.Close()
 						b.Fatal(err)
 					}
-					if err := recorder.SubmitAndWait(); err != nil {
+					if err := submitAndWait(recorder); err != nil {
 						b.Fatal(err)
 					}
 				}
@@ -272,10 +272,10 @@ func runBenchmarkGPUCompute(b *testing.B, binarizer *gpuBinarizer, size int) err
 		return err
 	}
 	if err := binarizer.recordCompute(recorder, size, size); err != nil {
-		_ = recorder.Abort()
+		_ = recorder.Close()
 		return err
 	}
-	return recorder.SubmitAndWait()
+	return submitAndWait(recorder)
 }
 
 func runBenchmarkGPUStage(
@@ -290,10 +290,10 @@ func runBenchmarkGPUStage(
 		return err
 	}
 	if err := recorder.Dispatch(stage.kernel, stage.bindings, groups); err != nil {
-		_ = recorder.Abort()
+		_ = recorder.Close()
 		return err
 	}
-	return recorder.SubmitAndWait()
+	return submitAndWait(recorder)
 }
 
 func gpuTestBitmap(width, height int) *core.Bitmap {

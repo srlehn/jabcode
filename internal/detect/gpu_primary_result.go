@@ -657,7 +657,7 @@ func (resident *gpuResidentBinarizer) DecodePrimary(
 	if err != nil {
 		return result, fmt.Errorf("jabcode: create GPU primary recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := resident.recordMetadataWalk(recorder, symbol.WireVariant); err != nil {
 		return result, err
 	}
@@ -670,7 +670,7 @@ func (resident *gpuResidentBinarizer) DecodePrimary(
 	if err := recorder.Download(resident.primaryResult, 0, out); err != nil {
 		return result, fmt.Errorf("jabcode: record GPU primary result download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		resident.permutationCacheDirty = true
 		resident.ldpcMatrixCacheDirty = true
 		return result, fmt.Errorf("jabcode: run fused GPU primary decode: %w", err)

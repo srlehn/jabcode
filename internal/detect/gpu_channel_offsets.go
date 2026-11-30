@@ -131,7 +131,7 @@ func (resident *gpuResidentBinarizer) SearchChannelOffsets(
 	if err != nil {
 		return delta, fmt.Errorf("jabcode: create GPU channel-offset recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recordGPUUpdate(
 		recorder, "upload.channel_offset_params", resident.offsetParams, 0, params[:],
 	); err != nil {
@@ -155,7 +155,7 @@ func (resident *gpuResidentBinarizer) SearchChannelOffsets(
 	if err := recorder.Download(resident.offsetScores, 0, scores); err != nil {
 		return delta, fmt.Errorf("jabcode: download GPU channel-offset scores: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return delta, fmt.Errorf("jabcode: run GPU channel-offset search: %w", err)
 	}
 

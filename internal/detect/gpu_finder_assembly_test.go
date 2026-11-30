@@ -150,7 +150,7 @@ func uploadOutcomes(t *testing.T, device *vulki.Device, slot int, packed []byte)
 	if err != nil {
 		t.Fatalf("create outcome recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	const updateChunk = 64 << 10
 	base := uint64(slot * gpuFinderDirectionalOutcomeBytes)
 	for at := 0; at < len(packed); at += updateChunk {
@@ -159,7 +159,7 @@ func uploadOutcomes(t *testing.T, device *vulki.Device, slot int, packed []byte)
 			t.Fatalf("update outcome buffer: %v", err)
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("upload outcomes: %v", err)
 	}
 	return buffer

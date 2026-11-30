@@ -649,14 +649,14 @@ func (b *gpuBinarizer) downloadFinderScanHeader() bool {
 	if err != nil {
 		return false
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count("download.row_scan_header", gpuFinderScanHeaderBytes)
 	if err := recorder.Download(
 		b.scanRecords, 0, b.hostScanRecords[:gpuFinderScanHeaderBytes],
 	); err != nil {
 		return false
 	}
-	return recorder.SubmitAndWait() == nil
+	return submitAndWait(recorder) == nil
 }
 
 // downloadFinderScan reads the submitted pass's scan records and chain
@@ -752,7 +752,7 @@ func (b *gpuBinarizer) downloadFinderScan(
 		poison()
 		return chainChannels
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count("download.row_scan_records", prefix)
 	if err := recorder.Download(b.scanRecords, 0, b.hostScanRecords[:prefix]); err != nil {
 		poison()
@@ -767,7 +767,7 @@ func (b *gpuBinarizer) downloadFinderScan(
 			return 0
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		poison()
 		return 0
 	}
@@ -787,12 +787,12 @@ func (b *gpuBinarizer) downloadRowSummary(chainChannels uint32) (uint32, error) 
 	if err != nil {
 		return 0, err
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count("download.row_summary", len(b.hostRowSummary))
 	if err := recorder.Download(b.rowSummary, 0, b.hostRowSummary); err != nil {
 		return 0, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return 0, err
 	}
 	// Only a channel whose chain actually ran has a fold to read; a scanned
@@ -830,7 +830,7 @@ func (b *gpuBinarizer) downloadRowCompacted(channel, count int) bool {
 	if err != nil {
 		return false
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	start := channel * gpuRowCompactCapacity * gpuRowCompactWords * 4
 	length := count * gpuRowCompactWords * 4
 	phaseprobe.Count("download.row_compacted", length)
@@ -839,7 +839,7 @@ func (b *gpuBinarizer) downloadRowCompacted(channel, count int) bool {
 	); err != nil {
 		return false
 	}
-	return recorder.SubmitAndWait() == nil
+	return submitAndWait(recorder) == nil
 }
 
 // scanRecordCount reads the record counter of the last downloaded finder
@@ -925,14 +925,14 @@ func (b *gpuBinarizer) rescanFinderScan(
 	if err != nil {
 		return 0, fmt.Errorf("jabcode: create GPU finder rescan recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	chainChannels, err := b.recordFinderScan(
 		recorder, width, height, channelMask, printLevels, rowStride, false,
 	)
 	if err != nil {
 		return 0, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return 0, fmt.Errorf("jabcode: run GPU finder rescan: %w", err)
 	}
 	return chainChannels, nil
@@ -1022,7 +1022,7 @@ func (b *gpuBinarizer) Binarize(bm *core.Bitmap, blkThs []float32, printLevels b
 	if err != nil {
 		return empty, fmt.Errorf("jabcode: create GPU binarizer recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count("upload.binarizer_input", len(bm.Pix))
 	if err := recorder.Upload(b.input, 0, bm.Pix); err != nil {
 		return empty, fmt.Errorf("jabcode: upload GPU binarizer image: %w", err)
@@ -1041,7 +1041,7 @@ func (b *gpuBinarizer) Binarize(bm *core.Bitmap, blkThs []float32, printLevels b
 	if err := recorder.Download(b.packedMasks, 0, packedMasks); err != nil {
 		return empty, fmt.Errorf("jabcode: download GPU binarizer masks: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return empty, fmt.Errorf("jabcode: run GPU binarizer: %w", err)
 	}
 	return unpackGPUBinarizerMasks(bm, packedMasks), nil

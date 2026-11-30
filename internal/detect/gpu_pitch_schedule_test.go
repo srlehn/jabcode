@@ -202,7 +202,7 @@ func TestGPUPitchScheduleReductionMatchesHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create pitch schedule recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Fill(control, 0, gpuPitchScheduleControlWords*4, math.MaxUint32); err != nil {
 		t.Fatalf("reset pitch control: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestGPUPitchScheduleReductionMatchesHost(t *testing.T) {
 	); err != nil {
 		t.Fatalf("download cleared seed histogram: %v", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("run pitch schedule reduction: %v", err)
 	}
 

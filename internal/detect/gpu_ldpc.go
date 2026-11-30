@@ -363,7 +363,7 @@ func (resident *gpuResidentBinarizer) CorrectLDPCHard(
 	if err != nil {
 		return nil, false, fmt.Errorf("jabcode: create GPU LDPC recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 
 	if err := gpuLDPCUploadRows(recorder, resident.ldpcRows, plan); err != nil {
 		return nil, false, err
@@ -404,7 +404,7 @@ func (resident *gpuResidentBinarizer) CorrectLDPCHard(
 	if err := recorder.Download(resident.ldpcNet, 0, out); err != nil {
 		return nil, false, fmt.Errorf("jabcode: record GPU LDPC download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, false, fmt.Errorf("jabcode: run GPU LDPC correction: %w", err)
 	}
 	return gpuLDPCResult(plan, out, plan.netWords())

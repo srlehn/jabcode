@@ -289,14 +289,14 @@ func runScanPrimitive(
 	if err != nil {
 		b.Fatalf("new recorder: %v", err)
 	}
-	defer upload.Abort()
+	defer upload.Close()
 	if err := upload.Upload(masks, 0, packed); err != nil {
 		b.Fatalf("upload masks: %v", err)
 	}
 	if err := upload.Update(paramBuf, 0, finderScanParams(width, height, 1<<1, capacity, planeWords, geom, 0)); err != nil {
 		b.Fatalf("upload params: %v", err)
 	}
-	if err := upload.SubmitAndWait(); err != nil {
+	if err := submitAndWait(upload); err != nil {
 		b.Fatalf("prepare %s: %v", tc.name, err)
 	}
 
@@ -306,7 +306,7 @@ func runScanPrimitive(
 		if err != nil {
 			b.Fatalf("new recorder: %v", err)
 		}
-		defer recorder.Abort()
+		defer recorder.Close()
 		// Counters accumulate, so the fused prototype needs them cleared per
 		// pass or its reported total multiplies by the iteration count. A
 		// device-side fill keeps that off the staging path, which matters here
@@ -330,14 +330,11 @@ func runScanPrimitive(
 				b.Fatalf("timestamp end: %v", err)
 			}
 		}
-		if err := recorder.SubmitAndWait(); err != nil {
+		spans, err := submitAndWaitTimed(recorder)
+		if err != nil {
 			b.Fatalf("run %s: %v", tc.name, err)
 		}
-		if !timed {
-			return 0
-		}
-		spans, err := recorder.Timestamps()
-		if err != nil || len(spans) == 0 {
+		if !timed || len(spans) == 0 {
 			return 0
 		}
 		return spans[0].Duration.Seconds()

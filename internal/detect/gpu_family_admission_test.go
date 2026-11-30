@@ -264,7 +264,7 @@ func (h *retryControlHarness) run(t *testing.T, stage uint32) {
 	if err != nil {
 		t.Fatalf("create recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Fill(h.control, gpuFinderRetryControlStage, 4, stage); err != nil {
 		t.Fatalf("select retry-control stage: %v", err)
 	}
@@ -279,7 +279,7 @@ func (h *retryControlHarness) run(t *testing.T, stage uint32) {
 	if err := recorder.Barrier(h.binarizer, h.decision, h.gate); err != nil {
 		t.Fatalf("synchronize retry control: %v", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("run retry control: %v", err)
 	}
 }
@@ -304,11 +304,11 @@ func (h *retryControlHarness) download(t *testing.T, buffer *vulki.Buffer, out [
 	if err != nil {
 		t.Fatalf("create download recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Download(buffer, 0, out); err != nil {
 		t.Fatalf("record download: %v", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("download: %v", err)
 	}
 }

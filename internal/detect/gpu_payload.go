@@ -278,7 +278,7 @@ func (resident *gpuResidentBinarizer) CorrectSymbolPayload(
 	if err != nil {
 		return nil, false, fmt.Errorf("jabcode: create GPU payload recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 
 	useResidentControl := resident.payloadControlReady &&
 		resident.payloadControlVariant == request.Symbol.WireVariant
@@ -297,7 +297,7 @@ func (resident *gpuResidentBinarizer) CorrectSymbolPayload(
 	if err := recorder.Download(resident.primaryResult, 0, out); err != nil {
 		return nil, false, fmt.Errorf("jabcode: record GPU payload download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		// A failed submission leaves the permutation buffer in an unknown
 		// state, so the next correction rebuilds it rather than trusting it.
 		resident.permutationCacheDirty = true

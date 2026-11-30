@@ -534,7 +534,7 @@ func (preparer *gpuFinderPassPreparer) averagePixelValue(
 	if err != nil {
 		return empty, fmt.Errorf("jabcode: create GPU finder-average recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := preparer.recordAverage(recorder, fps); err != nil {
 		return empty, err
 	}
@@ -542,7 +542,7 @@ func (preparer *gpuFinderPassPreparer) averagePixelValue(
 	if err := recorder.Download(preparer.averageResult, 0, preparer.averageBytes[:]); err != nil {
 		return empty, fmt.Errorf("jabcode: download GPU finder average: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return empty, fmt.Errorf("jabcode: run GPU finder-average kernel: %w", err)
 	}
 	var average [3]float32
@@ -804,7 +804,7 @@ func (preparer *gpuFinderPassPreparer) prepareAverage(
 		if err != nil {
 			return fmt.Errorf("jabcode: create resident GPU average retry recorder: %w", err)
 		}
-		defer recorder.Abort()
+		defer recorder.Close()
 		// The average reduction writes the three threshold words. Updating only
 		// the prefix preserves them until that dispatch replaces them in this
 		// same submission.
@@ -831,7 +831,7 @@ func (preparer *gpuFinderPassPreparer) prepareAverage(
 				return fmt.Errorf("jabcode: record GPU finder-average diagnostic download: %w", err)
 			}
 		}
-		if err := recorder.SubmitAndWait(); err != nil {
+		if err := submitAndWait(recorder); err != nil {
 			return fmt.Errorf("jabcode: run resident GPU average retry: %w", err)
 		}
 		pass.channels, pass.materialize = resident.lazyChannelsLocked(preparer.width, preparer.height)
@@ -923,7 +923,7 @@ func (preparer *gpuFinderPassPreparer) pitchResidentACF(minDim int) (rows, colum
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("jabcode: create GPU pitch-sum recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := preparer.recordPitchACF(recorder, maxLag); err != nil {
 		return nil, nil, 0, err
 	}
@@ -932,7 +932,7 @@ func (preparer *gpuFinderPassPreparer) pitchResidentACF(minDim int) (rows, colum
 	if err := recorder.Download(preparer.pitchLagACF, 0, acfBytes); err != nil {
 		return nil, nil, 0, fmt.Errorf("jabcode: download GPU pitch autocorrelation: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, nil, 0, fmt.Errorf("jabcode: run GPU pitch-lag submission: %w", err)
 	}
 	rows = make([]float64, maxLag+1)
@@ -1052,7 +1052,7 @@ func (preparer *gpuFinderPassPreparer) estimatePitchDownloaded(minDim int) (int,
 	if err != nil {
 		return 0, 0, fmt.Errorf("jabcode: create GPU pitch-sample recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	groups := uint32((sampleCount + 63) / 64)
 	if err := recorder.Dispatch(
 		preparer.pitchKernel,
@@ -1068,7 +1068,7 @@ func (preparer *gpuFinderPassPreparer) estimatePitchDownloaded(minDim int) (int,
 	if err := recorder.Download(preparer.pitchSamples, 0, samples); err != nil {
 		return 0, 0, fmt.Errorf("jabcode: download GPU pitch samples: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return 0, 0, fmt.Errorf("jabcode: run GPU pitch-sample kernel: %w", err)
 	}
 	rows, columns := decodeGPUPitchSamples(samples, preparer.width, preparer.height)
@@ -1161,7 +1161,7 @@ func (preparer *gpuFinderPassPreparer) prepareResidentRetry(
 		if err != nil {
 			return fmt.Errorf("jabcode: create resident GPU retry recorder: %w", err)
 		}
-		defer recorder.Abort()
+		defer recorder.Close()
 		if err := recorder.Fill(
 			resident.binarizer.params,
 			gpuBinarizerScanCapacityOffset,
@@ -1270,7 +1270,7 @@ func (preparer *gpuFinderPassPreparer) prepareResidentRetry(
 		if err != nil {
 			return err
 		}
-		if err := recorder.SubmitAndWait(); err != nil {
+		if err := submitAndWait(recorder); err != nil {
 			return fmt.Errorf("jabcode: run resident GPU retry: %w", err)
 		}
 		preparer.pitchScheduleReady = true
@@ -1615,7 +1615,7 @@ func (preparer *gpuFinderPassPreparer) descreen(rx, ry int) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU descreen recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recordGPUUpdate(
 		recorder, "upload.descreen_params", preparer.descreenParams, 0, params[:],
 	); err != nil {
@@ -1634,7 +1634,7 @@ func (preparer *gpuFinderPassPreparer) descreen(rx, ry int) error {
 	if err := recorder.Barrier(preparer.descreenFiltered); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU vertical descreen: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return fmt.Errorf("jabcode: run GPU descreen: %w", err)
 	}
 	return nil

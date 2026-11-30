@@ -190,7 +190,7 @@ func (b *gpuBinarizer) scanDirectionHits(
 	if err != nil {
 		return sweep, fmt.Errorf("jabcode: create GPU directional scan recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	params := directionalScanParams(width, height, uint32(1)<<uint(channel), geom)
 	if err := recordGPUUpdate(
 		recorder, "upload.directional_scan_params", b.dirParams, 0, params,
@@ -231,7 +231,7 @@ func (b *gpuBinarizer) downloadDirectionalRecords(
 	if err := recorder.Download(b.dirCounters, 0, counts); err != nil {
 		return sweep, fmt.Errorf("jabcode: record GPU directional scan counter download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return sweep, fmt.Errorf("jabcode: run GPU directional scan: %w", err)
 	}
 	// counters[0] is the required count and is never clamped, so an overflow is
@@ -245,13 +245,13 @@ func (b *gpuBinarizer) downloadDirectionalRecords(
 	if err != nil {
 		return sweep, fmt.Errorf("jabcode: create GPU directional record downloader: %w", err)
 	}
-	defer download.Abort()
+	defer download.Close()
 	raw := make([]byte, required*finderWindowRecordWords*4)
 	phaseprobe.Count("download.directional_records", len(raw))
 	if err := download.Download(b.dirRecords, 0, raw); err != nil {
 		return sweep, fmt.Errorf("jabcode: record GPU directional record download: %w", err)
 	}
-	if err := download.SubmitAndWait(); err != nil {
+	if err := submitAndWait(download); err != nil {
 		return sweep, fmt.Errorf("jabcode: download GPU directional scan records: %w", err)
 	}
 	sweep.hits = parseFinderDirectionalRecords(raw, geom, dir)
@@ -326,7 +326,7 @@ func (b *gpuBinarizer) chainDirectionalSweep(
 	if err := recorder.Download(b.dirChainOutcomes, 0, compact); err != nil {
 		return sweep, fmt.Errorf("jabcode: record GPU directional chain download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return sweep, fmt.Errorf("jabcode: run GPU directional sweep: %w", err)
 	}
 	compacted := int(binary.LittleEndian.Uint32(
@@ -391,7 +391,7 @@ func (b *gpuBinarizer) scanDirectionBatchHits(
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create GPU directional batch recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	geometries := make([]finderRunsGeometry, len(dirs))
 	for index, dir := range dirs {
 		geom := directionalSweepGeometry(width, height, dir, step)
@@ -403,7 +403,7 @@ func (b *gpuBinarizer) scanDirectionBatchHits(
 			return nil, err
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: run GPU directional batch: %w", err)
 	}
 
@@ -593,7 +593,7 @@ func (b *gpuBinarizer) downloadDirectionalTail(prefix []byte, compacted int) ([]
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create GPU directional tail downloader: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	full := make([]byte, compacted*gpuFinderChainOutcomeWords*4)
 	copy(full, prefix)
 	rest := full[len(prefix):]
@@ -601,7 +601,7 @@ func (b *gpuBinarizer) downloadDirectionalTail(prefix []byte, compacted int) ([]
 	if err := recorder.Download(b.dirChainOutcomes, uint64(len(prefix)), rest); err != nil {
 		return nil, fmt.Errorf("jabcode: record GPU directional tail download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: download GPU directional chain tail: %w", err)
 	}
 	return full, nil

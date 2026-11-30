@@ -574,7 +574,7 @@ func TestGPUSampleRetentionPublishesNothingMidCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create retention recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	retained, err := resident.retainSampledGrid(recorder)
 	if err != nil {
 		t.Fatalf("retain the sampled grid: %v", err)
@@ -657,7 +657,7 @@ func TestGPUSampleRetentionRollsBackOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retain the sampled grid: %v", err)
 	}
-	_ = recorder.Abort()
+	_ = recorder.Close()
 	resident.rollbackRetainedSample(&transaction)
 
 	if resident.sampledGrid != current {
@@ -716,7 +716,7 @@ func TestGPUSampleRetentionRollsBackOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create failing retention recorder: %v", err)
 	}
-	defer func() { _ = failing.Abort() }()
+	defer func() { _ = failing.Close() }()
 	if _, err := resident.retainSampledGrid(failing); err == nil {
 		t.Fatal("a retention whose copy cannot be recorded reported success")
 	}

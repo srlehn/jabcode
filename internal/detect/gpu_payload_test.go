@@ -36,7 +36,7 @@ func (resident *gpuResidentBinarizer) deinterleavePermutation(
 	if err != nil {
 		return nil, err
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Update(resident.payloadParams, 0, params[:]); err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (resident *gpuResidentBinarizer) deinterleavePermutation(
 	if err := recorder.Download(resident.payloadPermutation, 0, out); err != nil {
 		return nil, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, err
 	}
 	// The table just built is not the one any later correction expects.
@@ -465,7 +465,7 @@ func (resident *gpuResidentBinarizer) buildLDPCMatrix(
 	if err != nil {
 		return gpuLDPCBuild{}, err
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Update(resident.payloadParams, 0, payload[:]); err != nil {
 		return gpuLDPCBuild{}, err
 	}
@@ -514,20 +514,42 @@ func (resident *gpuResidentBinarizer) buildLDPCMatrix(
 	if err := recorder.Download(resident.ldpcMatrixCache, 0, build.cache); err != nil {
 		return gpuLDPCBuild{}, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	spans, err := submitAndWaitTimed(recorder)
+	if err != nil {
 		return gpuLDPCBuild{}, err
 	}
 	resident.ldpcMatrixCacheDirty = true
 	// An adapter without usable compute timestamps leaves the duration zero
 	// rather than failing the parity callers, who do not read it.
-	if spans, err := recorder.Timestamps(); err == nil {
-		for _, span := range spans {
-			if span.Label == gpuLDPCBuildSpan {
-				build.duration = span.Duration
-			}
+	for _, span := range spans {
+		if span.Label == gpuLDPCBuildSpan {
+			build.duration = span.Duration
 		}
 	}
 	return build, nil
+}
+
+// submitAndWaitTimed is submitAndWait for recordings that time spans. An
+// adapter without usable compute timestamps still completes the work, so it
+// yields no spans rather than an error.
+func submitAndWaitTimed(recorder *vulki.Recorder) ([]vulki.TimestampSpan, error) {
+	recording, err := recorder.Seal()
+	if err != nil {
+		return nil, err
+	}
+	defer recording.Close()
+	submission, err := recording.Submit()
+	if err != nil {
+		return nil, err
+	}
+	if err := submission.Wait(); err != nil {
+		return nil, err
+	}
+	spans, err := submission.Timestamps(recording)
+	if err != nil {
+		return nil, nil
+	}
+	return spans, nil
 }
 
 // gpuLDPCBuildSpan labels the device span covering only the builder dispatches,

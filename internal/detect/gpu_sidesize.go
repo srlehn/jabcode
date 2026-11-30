@@ -346,7 +346,7 @@ func (resident *gpuResidentBinarizer) LocalModuleCounts(
 	if err != nil {
 		return counts, fmt.Errorf("jabcode: create GPU module count recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recordGPUUpdate(
 		recorder, "upload.module_count_params", resident.moduleCountParams, 0, params[:],
 	); err != nil {
@@ -367,7 +367,7 @@ func (resident *gpuResidentBinarizer) LocalModuleCounts(
 	if err := recorder.Download(resident.moduleCountResult, 0, result); err != nil {
 		return counts, fmt.Errorf("jabcode: download GPU module counts: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return counts, fmt.Errorf("jabcode: run GPU module count: %w", err)
 	}
 	for i := range counts {

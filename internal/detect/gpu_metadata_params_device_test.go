@@ -93,7 +93,7 @@ func TestGPUMetadataParamsKernelMatchesHost(t *testing.T) {
 			if err := recorder.Download(params, 0, got); err != nil {
 				t.Fatalf("record metadata parameter download: %v", err)
 			}
-			if err := recorder.SubmitAndWait(); err != nil {
+			if err := submitAndWait(recorder); err != nil {
 				t.Fatalf("run metadata parameter kernel: %v", err)
 			}
 

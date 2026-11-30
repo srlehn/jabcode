@@ -22,3 +22,18 @@ func recordGPUUpdate(
 	phaseprobe.Count(label, len(data))
 	return recorder.Update(buffer, offset, data)
 }
+
+// submitAndWait runs a one-shot recording to completion, which is how every
+// stage here waits for the device before reading its results.
+func submitAndWait(recorder *vulki.Recorder) error {
+	recording, err := recorder.Seal()
+	if err != nil {
+		return err
+	}
+	defer recording.Close()
+	submission, err := recording.Submit()
+	if err != nil {
+		return err
+	}
+	return submission.Wait()
+}

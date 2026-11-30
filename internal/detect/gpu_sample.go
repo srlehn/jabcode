@@ -177,7 +177,7 @@ func (resident *gpuResidentBinarizer) sampleBlocks(
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create GPU sampler recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	// The grid buffer is about to be overwritten, so whatever the payload chain
 	// was allowed to classify stops being valid here rather than on success. The
 	// modules themselves move to a retained slot first, because the host may
@@ -229,7 +229,7 @@ func (resident *gpuResidentBinarizer) sampleBlocks(
 			return nil, fmt.Errorf("jabcode: synchronize GPU module grid: %w", err)
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		// A failed submission may have merged an unknown prefix of this
 		// recording, so the working buffer and the retained slot are both
 		// indeterminate. Restoring bookkeeping here would point a host stage at
@@ -486,13 +486,13 @@ func (resident *gpuResidentBinarizer) MaterializeGrid(
 	if err != nil {
 		return false
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	result := make([]byte, (1+matrix.Width*matrix.Height)*4)
 	phaseprobe.Count("download.module_grid."+string(reason), len(result))
 	if err := recorder.Download(source, 0, result); err != nil {
 		return false
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return false
 	}
 	// The grid words are packed in the balanced image's own channel order, so

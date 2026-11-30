@@ -71,7 +71,7 @@ func TestFinderScanStageKeepsLaneSlotsStable(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create recorder: %v", err)
 			}
-			defer recorder.Abort()
+			defer recorder.Close()
 			if err := stage.recordLanes(recorder, tc.lanes); err != nil {
 				t.Fatalf("record scan lanes: %v", err)
 			}
@@ -79,7 +79,7 @@ func TestFinderScanStageKeepsLaneSlotsStable(t *testing.T) {
 			if err := recorder.Download(descriptor, 0, raw); err != nil {
 				t.Fatalf("read back the descriptor: %v", err)
 			}
-			if err := recorder.SubmitAndWait(); err != nil {
+			if err := submitAndWait(recorder); err != nil {
 				t.Fatalf("submit: %v", err)
 			}
 			if got := binary.LittleEndian.Uint32(raw); got != tc.wantActive {
@@ -152,7 +152,7 @@ func TestFinderScanControlUsesEachLanesOwnGate(t *testing.T) {
 				if err != nil {
 					t.Fatalf("create scan-control recorder: %v", err)
 				}
-				defer recorder.Abort()
+				defer recorder.Close()
 				if err := stage.recordLanes(recorder, lanes); err != nil {
 					t.Fatalf("record lanes: %v", err)
 				}
@@ -183,7 +183,7 @@ func TestFinderScanControlUsesEachLanesOwnGate(t *testing.T) {
 				if err := recorder.Download(stage.args, 0, argBytes); err != nil {
 					t.Fatalf("download scan arguments: %v", err)
 				}
-				if err := recorder.SubmitAndWait(); err != nil {
+				if err := submitAndWait(recorder); err != nil {
 					t.Fatalf("run scan control: %v", err)
 				}
 				word := func(raw []byte, index int) uint32 {
@@ -240,7 +240,7 @@ func TestFinderDirectionalRegionsOverflowIndependently(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create overflow recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := stage.recordLanes(recorder, lanes); err != nil {
 		t.Fatalf("record lanes: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestFinderDirectionalRegionsOverflowIndependently(t *testing.T) {
 			t.Fatalf("download lane %d summary: %v", index, err)
 		}
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("run independent overflow controls: %v", err)
 	}
 	word := func(raw []byte, index int) uint32 {

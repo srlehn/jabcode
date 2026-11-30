@@ -80,7 +80,7 @@ func TestGPUDynamicTableIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create table index recorder: %v", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Dispatch(kernel, bindings, vulki.Workgroups{X: 1, Y: 1, Z: 1}); err != nil {
 		t.Fatalf("dispatch table index kernel: %v", err)
 	}
@@ -88,7 +88,7 @@ func TestGPUDynamicTableIndex(t *testing.T) {
 	if err := recorder.Download(buffer, 0, out); err != nil {
 		t.Fatalf("record table index download: %v", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		t.Fatalf("run table index kernel: %v", err)
 	}
 	want := [12]uint32{7, 8, 9, 10, 7, 8, 9, 10, 9, 9, 9, 9}

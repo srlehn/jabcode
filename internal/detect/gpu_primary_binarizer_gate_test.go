@@ -88,7 +88,7 @@ func TestGPUPrimaryBinarizerSuccessGatesWork(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create recorder: %v", err)
 		}
-		defer recorder.Abort()
+		defer recorder.Close()
 		if err := recorder.Dispatch(
 			kernel, bindings, vulki.Workgroups{X: 1, Y: 1, Z: 1},
 		); err != nil {
@@ -101,7 +101,7 @@ func TestGPUPrimaryBinarizerSuccessGatesWork(t *testing.T) {
 		if err := recorder.Download(indirect, 0, out); err != nil {
 			t.Fatalf("download indirect dispatches: %v", err)
 		}
-		if err := recorder.SubmitAndWait(); err != nil {
+		if err := submitAndWait(recorder); err != nil {
 			t.Fatalf("run primary binarizer control: %v", err)
 		}
 		return out

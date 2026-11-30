@@ -695,7 +695,7 @@ func (resident *gpuResidentBinarizer) WalkMetadata(
 	if err != nil {
 		return result, fmt.Errorf("jabcode: create GPU metadata recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 
 	if err := resident.recordMetadataWalk(recorder, variant); err != nil {
 		return result, err
@@ -706,7 +706,7 @@ func (resident *gpuResidentBinarizer) WalkMetadata(
 	if err := recorder.Download(resident.metadataRecord, 0, record); err != nil {
 		return result, fmt.Errorf("jabcode: record GPU metadata download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return result, fmt.Errorf("jabcode: run GPU metadata walk: %w", err)
 	}
 	resident.metadataRowsReady = true

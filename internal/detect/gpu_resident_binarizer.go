@@ -691,7 +691,7 @@ func (resident *gpuResidentBinarizer) binarize(
 	if err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: create resident GPU binarizer recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Fill(resident.histogram, 0, gpuRGBHistogramBytes, 0); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: clear resident GPU RGB histogram: %w", err)
 	}
@@ -803,7 +803,7 @@ func (resident *gpuResidentBinarizer) binarize(
 	if err != nil {
 		return empty, nil, nil, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: run resident GPU binarizer: %w", err)
 	}
 	if primaryControl && chainChannels&scanChannels != scanChannels {
@@ -866,7 +866,7 @@ func (resident *gpuResidentBinarizer) BinarizePrepared(
 	if err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: create resident GPU rebinarizer recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recordGPUUpdate(
 		recorder, "upload.binarizer_params", resident.binarizer.params, 0, params[:],
 	); err != nil {
@@ -879,7 +879,7 @@ func (resident *gpuResidentBinarizer) BinarizePrepared(
 	if err != nil {
 		return empty, nil, nil, err
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: run resident GPU rebinarizer: %w", err)
 	}
 	channels, materialize := resident.lazyChannelsLocked(width, height)
@@ -942,12 +942,12 @@ func (resident *gpuResidentBinarizer) packedMasksLocked(width, height int) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create resident GPU mask downloader: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	phaseprobe.Count("download.packed_masks", len(packedMasks))
 	if err := recorder.Download(resident.binarizer.packedMasks, 0, packedMasks); err != nil {
 		return nil, fmt.Errorf("jabcode: record resident GPU binarizer mask download: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: download resident GPU binarizer masks: %w", err)
 	}
 	resident.masksOnHost = true
@@ -977,13 +977,13 @@ func (resident *gpuResidentBinarizer) snapshotChannels(channels [3]*core.Bitmap)
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: create GPU mask preserve recorder: %w", err)
 	}
-	defer recorder.Abort()
+	defer recorder.Close()
 	if err := recorder.Copy(
 		resident.binarizer.preservedMasks, 0, resident.binarizer.packedMasks, 0, size,
 	); err != nil {
 		return nil, fmt.Errorf("jabcode: record GPU mask preservation: %w", err)
 	}
-	if err := recorder.SubmitAndWait(); err != nil {
+	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: preserve GPU masks: %w", err)
 	}
 
