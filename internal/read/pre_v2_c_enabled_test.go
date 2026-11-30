@@ -13,15 +13,20 @@ import (
 )
 
 func TestLegacyTagDecodesPreV2CReferenceJABCodes(t *testing.T) {
-	// Both fixtures were generated and round-tripped with the pre-v2.0 C
-	// reference implementation at commit 2ece74e. The multi-symbol fixture uses
-	// positions 0,3,2 and side versions 3x2,4x2,3x2.
+	// Every fixture was generated and round-tripped with the unmodified pre-v2.0
+	// C reference implementation at commit 2ece74e. The multi-symbol fixture uses
+	// positions 0,3,2 and side versions 3x2,4x2,3x2; the 16- and 256-color ones
+	// use side version 6x6. Pre-v2.0 C is the only Fraunhofer release whose
+	// high-color symbols its own reader decodes, so it is what keeps high-color
+	// decoding tied to an upstream writer.
 	tests := []struct {
 		fixture string
 		want    string
 	}{
 		{fixture: "legacy_c_reference_pre_v2_8c.png", want: "Legacy C-reference JAB Code primary fixture 0123456789"},
 		{fixture: "legacy_c_reference_pre_v2_multi.png", want: "Legacy C-reference JAB Code multi-symbol fixture 0123456789"},
+		{fixture: "legacy_c_reference_pre_v2_16c.png", want: "Legacy C-reference JAB Code 16-color fixture 0123456789"},
+		{fixture: "legacy_c_reference_pre_v2_256c.png", want: "Legacy C-reference JAB Code 256-color fixture 0123456789"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.fixture, func(t *testing.T) {
