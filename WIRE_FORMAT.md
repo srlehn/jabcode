@@ -148,12 +148,7 @@ so current-C interoperability is 4 and 8 colors only.
   decode), classified in absolute RGB. These higher modes are a
   non-interoperable, digital-only extension (see ARCHITECTURE.md); no other
   decoder reads them.
-- This port's current-C decoder also reads a high-color form of the port's own
-  making, not a Fraunhofer format: the current-C generator, interleaving, LDPC
-  and message controls with the two-copy Annex G palette layout, the v2.0
-  shuffle for slots below 8 and the identity above. Reading it needs
-  `jabcode_legacy` rather than `jabcode_high_color`. No Fraunhofer release
-  writes or reads it, so it is not a compatibility format.
+- Current C admits 4 and 8 colors only, on encode and decode alike.
 - ISO mode rejects encode modes above 8 and rejects their reserved `Nc` values
   on decode, following normative Table 6 rather than informative Annex G.
 - Go: `internal/tables.PrimaryPalettePlacement`,

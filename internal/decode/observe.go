@@ -5,7 +5,6 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/spec"
-	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // PrimaryObservation is the observation half of a primary-symbol read: the
@@ -206,7 +205,7 @@ func observePrimary(matrix *core.Bitmap, symbol *core.DecodedSymbol, trace *Prim
 		// re-observes in place), so the flag always describes THIS matrix.
 		symbol.Meta.DefaultMode = false
 	}
-	if symbol.WireVariant == wire.ISO23634 && symbol.Meta.NC != 1 && symbol.Meta.NC != 2 {
+	if symbol.WireVariant.LowColorOnly() && symbol.Meta.NC != 1 && symbol.Meta.NC != 2 {
 		trace.capture(symbol)
 		return nil, core.Failure
 	}

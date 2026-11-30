@@ -133,6 +133,9 @@ func (e *encoder) isDefaultMode() bool {
 // generate runs the encoding pipeline for a single primary symbol.
 func (e *encoder) generate(data []byte) error {
 	// Ports the single-symbol path of generateJABCode in encoder.c.
+	if e.format.Variant().LowColorOnly() && e.colors > 8 {
+		return fmt.Errorf("jabcode: %d colors: this wire format defines only 4 and 8", e.colors)
+	}
 	if e.format == wire.EncodeBSI {
 		return e.generateBSI(data)
 	}

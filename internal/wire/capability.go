@@ -31,6 +31,12 @@ func (v Variant) Valid() bool {
 // ISO-reserved color-mode range.
 func (v Variant) UsesISO23634Base() bool { return v == ISO23634 || v == ISOHighColor }
 
+// LowColorOnly reports whether the variant defines only the 4- and 8-color
+// modes. ISO/IEC 23634 reserves the others, and the current C reference can
+// neither write nor read them soundly, so a high-color symbol in either
+// variant would be a format no reference reader shares.
+func (v Variant) LowColorOnly() bool { return v == ISO23634 || v == CurrentC }
+
 // Capabilities is an additive bitmask of decoder variants.
 type Capabilities uint8
 

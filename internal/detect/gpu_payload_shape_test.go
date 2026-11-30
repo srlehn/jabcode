@@ -193,7 +193,7 @@ func gpuPayloadRenderVersion(
 	}
 	rendered, err := encode.Render(encode.Config{
 		Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1,
-		SymbolVersions: []image.Point{version},
+		SymbolVersions: []image.Point{version}, Format: gpuPayloadFormat(colors),
 	}, payload)
 	if err != nil {
 		t.Skipf("render %d-colour %v symbol: %v", colors, version, err)

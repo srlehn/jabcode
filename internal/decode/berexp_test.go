@@ -20,6 +20,7 @@ import (
 	"github.com/srlehn/jabcode/internal/palette"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/testutil"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // berLoadImage decodes a capture fixture (png/jpeg/webp).
@@ -90,7 +91,11 @@ type berTruth struct {
 // berGroundTruth re-encodes payload and derives mask/ECC metadata and the
 // complete dataMap by replaying the metadata walk on the true matrix bitmap.
 func berGroundTruth(t *testing.T, colors int, payload []byte, wantSide image.Point) berTruth {
-	r, err := encode.Render(encode.Config{Colors: colors, ModuleSize: 5, ECCLevel: 10, SymbolNumber: 1}, payload)
+	format := wire.EncodeISO23634
+	if colors > 8 {
+		format = wire.EncodeISOHighColor
+	}
+	r, err := encode.Render(encode.Config{Colors: colors, ModuleSize: 5, ECCLevel: 10, Format: format, SymbolNumber: 1}, payload)
 	if err != nil {
 		t.Fatalf("re-encode %dc: %v", colors, err)
 	}

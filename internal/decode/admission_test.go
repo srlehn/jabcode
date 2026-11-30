@@ -20,6 +20,11 @@ func admissionObserve(t *testing.T, colors, ecc, shift int) *PrimaryObservation 
 	t.Helper()
 	payload := bytes.Repeat([]byte("admission signal test payload "), 8)
 	format := wire.EncodeCurrentC
+	if colors > 8 {
+		// Current C defines no mode above eight; the ISO-derived high-color
+		// extension is the format that writes one.
+		format = wire.EncodeISOHighColor
+	}
 	r, err := encode.Render(encode.Config{Colors: colors, ModuleSize: 1, ECCLevel: ecc, Format: format, SymbolNumber: 1}, payload)
 	if err != nil {
 		t.Fatalf("render %dc: %v", colors, err)

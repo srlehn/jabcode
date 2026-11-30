@@ -683,8 +683,7 @@ a local one.
 - **Colour-mode scope.** ISO accepts only the normative 4- and 8-colour modes
   and rejects reserved `Nc` values. The tagged high-colour profile is the
   ISO-derived 16- through 256-colour extension. Legacy accepts current-C 4- and
-  8-colour symbols, pre-v2.0 C symbols up to 256 colours, and this port's own
-  current-C high-colour extension, which no Fraunhofer release reads; BSI has its
+  8-colour symbols only and pre-v2.0 C symbols up to 256 colours; BSI has its
   own specified 4- through 256-colour layouts. Validation happens before
   profile-specific tables are indexed, so malformed input returns an error
   rather than panicking.

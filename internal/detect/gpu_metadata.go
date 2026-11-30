@@ -501,15 +501,15 @@ func (resident *gpuResidentBinarizer) recordMetadataCorrection(
 // so the host states it here and the kernel reads it. A mode absent from the
 // list is declined, which is what makes admitting one a table entry.
 //
-// ISO admits four and eight colours and nothing else, and the host observation
-// rejects any other mode outright on that variant. A device answering where the
-// host rejects would decode symbols the untagged reader is not allowed to read,
-// so the conformance rule is applied here rather than left to the kernel.
+// ISO and current C admit four and eight colours and nothing else, and the host
+// observation rejects any other mode outright on those variants. A device
+// answering where the host rejects would decode symbols no reference reader
+// shares, so the rule is applied here rather than left to the kernel.
 //
 // 128 and 256 embed 64 representatives and the kernel reconstructs the rest, so
 // they cost the same walk with a wider placement table.
 func gpuMetadataDeviceColorModes(variant wire.Variant) []int {
-	if variant == wire.ISO23634 {
+	if variant.LowColorOnly() {
 		return []int{4, 8}
 	}
 	return []int{4, 8, 16, 32, 64, 128, 256}

@@ -192,10 +192,20 @@ func gpuPayloadVariant(colors int) wire.Variant {
 	return wire.ISO23634
 }
 
+// gpuPayloadFormat is the encoder format matching gpuPayloadVariant: ISO
+// defines no mode above eight, so those fixtures are written as high colour.
+func gpuPayloadFormat(colors int) wire.Encoding {
+	if colors > 8 {
+		return wire.EncodeISOHighColor
+	}
+	return wire.EncodeISO23634
+}
+
 func gpuPayloadRender(t *testing.T, colors, eccLevel int, payload []byte) gpuPayloadFixture {
 	t.Helper()
 	rendered, err := encode.Render(encode.Config{
 		Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1,
+		Format: gpuPayloadFormat(colors),
 	}, payload)
 	if err != nil {
 		t.Fatalf("render %d-colour symbol: %v", colors, err)
