@@ -683,7 +683,8 @@ a local one.
 - **Colour-mode scope.** ISO accepts only the normative 4- and 8-colour modes
   and rejects reserved `Nc` values. The tagged high-colour profile is the
   ISO-derived 16- through 256-colour extension. Legacy accepts current-C 4- and
-  8-colour symbols plus this port's historical extension fixtures; BSI has its
+  8-colour symbols, pre-v2.0 C symbols up to 256 colours, and this port's own
+  current-C high-colour extension, which no Fraunhofer release reads; BSI has its
   own specified 4- through 256-colour layouts. Validation happens before
   profile-specific tables are indexed, so malformed input returns an error
   rather than panicking.
@@ -709,8 +710,9 @@ enabled wire interpretation instead of inferring it from palette order alone.
 
 *More than 8 colours.* The normative standard keeps colour modes beyond 8 as
 reserved mode values; ISO/IEC 23634 Annex G (informative) specifies the
-16-256-colour palettes and their embedding. The C reference cannot handle these
-modes: its palette-placement table is sized for eight colours and indexes out of
+16-256-colour palettes and their embedding. Pre-v2.0 C handled these modes; the
+current C reference (v2.0 on) cannot, as `WIRE_FORMAT.md` details:
+its palette-placement table is sized for eight colours and indexes out of
 bounds beyond that (undefined behaviour); its normalized-RGB module classifier
 collapses colours that share a hue but differ in brightness, exactly the
 intermediate levels a larger palette introduces; and it embeds the palette in

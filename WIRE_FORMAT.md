@@ -94,19 +94,53 @@ construction.
 
 ## Color modes above 8
 
-The metadata `Nc` field can name modes for 16/32/64/128/256 colors, but the
-current C reference cannot read or write them soundly.
+The metadata `Nc` field can name modes for 16/32/64/128/256 colors. Pre-v2.0 C
+and BSI read and write them; the current C reference cannot do either soundly,
+so current-C interoperability is 4 and 8 colors only.
 
 - ISO/IEC 23634:2022 Table 6 defines only mode 1 (4 colors) and mode 2 (8
   colors); modes 0 and 3-7 are reserved (Annex G is informative only) `[ISO]`.
   Pre-ISO BSI TR-03137 defines modes 3-7 normatively as 16/32/64/128/256 colors
   `[BSI]` (Table 5).
-- C palette-placement tables hold 8 columns
-  (`master_palette_placement_index[4][8]`, `slave_palette_placement_index[8]`)
-  but both encoder and decoder iterate up to `min(color_number, 64)`, so modes
-  above 8 index out of bounds. `genColorPalette` (16-256) and
-  `interpolatePalette` (128/256) exist, but the table overflow makes the path
-  unsound.
+- **Pre-v2.0 C wrote and read 8 to 256 colors.** At `eb79b84` (2019-03-20,
+  "synchronized with the version on jabcode.org") and `2ece74e`, a primary
+  embeds two palette copies, every color up to 64 in the metadata region from
+  color 0, written as pairs `i, i+1, i, i+1`; a secondary places each pair in
+  opposite regions at coordinate index `i/2`; 128 and 256 embed 64
+  representatives and the reader interpolates the rest. The pre-v2.0 writer and
+  reader at `2ece74e` round-trip a primary symbol at each of 8, 16, 32, 64, 128
+  and 256 colors, and `jabcode_legacy` decodes those same symbols.
+- **Current C (v2.0, `d315eb9` on) keeps the high-color code but cannot use
+  it.** `genColorPalette`, the per-mode `fp*_core_color_index` and
+  `ap*_core_color_index` tables, palette sizing above 64 and
+  `interpolatePalette` are all present, and the layout is four palette copies
+  whose placement slots 0 and 1 sit in the finder or alignment cores. Those are
+  slots, not palette indices: in an 8-color primary, slots 0 and 1 of the four
+  copies carry palette indices (0, 3), (0, 6), (6, 0) and (3, 0). Five defects
+  stop it. v2.0.0 itself introduced three. (1)
+  `master_palette_placement_index[4][8]` and
+  `slave_palette_placement_index[8]` have eight entries, but encoder and
+  decoder index them up to `min(color_number, 64)`, past the end from slot 8,
+  and no upstream source defines entries from slot 8 on. (2) From 64 colors
+  the four primary copies need `4 * (64 - 2) = 248` palette positions, but
+  `getNextMetadataModuleInMaster` only reflects coordinates after count 172,
+  so its positions repeat from count 176. (3) From 64 colors a secondary needs
+  62 entries of `slave_palette_position`, which has 32. The normalized-RGB
+  rewrite of module decoding (`6e23bbb`, 2020-01-21) added two more; at
+  v2.0.0 `getPaletteThreshold` still had cases for 16 through 256 colors. (4)
+  `getPaletteThreshold` now sets thresholds for 4 and 8 colors only, so module
+  decoding above 8 reads uninitialized thresholds. (5) The normalized-RGB
+  classifier maps colors of one hue to one value: 16-color indices 4, 8 and 12
+  are three brightnesses of pure red and normalize alike. Defects 2 to 5 do
+  not depend on the placement order, so extending the tables alone would not
+  make current-C high color sound.
+- **Upstream restricted its writers to 4 and 8.** `9fe0241` (2020-07-23,
+  "updated supported color numbers") cut the `jabcodeWriter` check from 2, 4,
+  8 ... 256 to 4 and 8, touching only the CLI parser, its error text and its
+  help. The public generator at jabcode.org/create already offered only 4 and 8:
+  its page script in the Wayback Machine captures `20190917090021` and
+  `20210122205052` fills the color dropdown with exactly `[4, 8]`, and the
+  capture `20210217204613` shows radio buttons for the same two choices.
 - The tagged high-colour profile accepts 4, 8, 16, 32, 64, 128 and 256 colors,
   in a single symbol or a docked cascade alike. Its 4 and 8 modes match ISO;
   above 8 it follows ISO Annex G - two palette copies, every color embedded
@@ -114,10 +148,12 @@ current C reference cannot read or write them soundly.
   decode), classified in absolute RGB. These higher modes are a
   non-interoperable, digital-only extension (see ARCHITECTURE.md); no other
   decoder reads them.
-- Historical high-color symbols are a different wire format from the
-  ISO-derived one. They pair the current-C generator, interleaving, LDPC and
-  message controls with the historical high-color palette extension, so reading
-  them needs `jabcode_legacy` rather than `jabcode_high_color`.
+- This port's current-C decoder also reads a high-color form of the port's own
+  making, not a Fraunhofer format: the current-C generator, interleaving, LDPC
+  and message controls with the two-copy Annex G palette layout, the v2.0
+  shuffle for slots below 8 and the identity above. Reading it needs
+  `jabcode_legacy` rather than `jabcode_high_color`. No Fraunhofer release
+  writes or reads it, so it is not a compatibility format.
 - ISO mode rejects encode modes above 8 and rejects their reserved `Nc` values
   on decode, following normative Table 6 rather than informative Annex G.
 - Go: `internal/tables.PrimaryPalettePlacement`,
@@ -310,12 +346,13 @@ the finder patterns and the rest along the metadata/palette walk. In secondaries
 the first two come from alignment-pattern positions and the rest from fixed
 secondary palette positions. Go mirrors the C placement tables here.
 
-Above 8 colors Go follows ISO Annex G instead of the C tables (which overflow,
-see above): **two** palette copies, and all colors up to 64 embedded in the
-metadata region (the finder cores are not palette colors 0 and 1 in these
+Above 8 colors Go follows ISO Annex G instead of the current C tables (which
+overflow, see above): **two** palette copies, and all colors up to 64 embedded
+in the metadata region (the finder cores are not palette colors 0 and 1 in these
 modes); 128/256 embed those 64 representatives and interpolate the rest.
 Pre-ISO BSI TR-03137 embeds two palette copies as well (up to 128 reserved
-palette modules), a distinct format `[BSI]`.
+palette modules), a distinct format `[BSI]`, and so does pre-v2.0 C, in pairs
+`i, i+1, i, i+1` (see Color modes above 8).
 
 A secondary symbol's palette region is **four regions of 32 modules**, drawn in
 ISO/IEC 23634:2022 Figure G.2 `[ISO]` (Figure G.2 is the secondary; G.3 is the
