@@ -5,34 +5,28 @@ package main
 import (
 	"fmt"
 	"io"
-	"strings"
-
-	"github.com/spf13/pflag"
 
 	"github.com/srlehn/jabcode"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
-func addEncodeProfileFlag(fs *pflag.FlagSet, value *string) {
-	fs.StringVar(value, "profile", "iso", "encoder profile: iso, hc or bsi")
-}
+// encodeProfiles lists the profiles this build's encoder writes.
+var encodeProfiles = []wire.Variant{wire.ISO23634, wire.ISOHighColor, wire.CurrentC, wire.BSI}
 
-func encodeProfileOption(value string) (jabcode.Option, string, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "iso", "iso-23634", "iso23634":
-		return jabcode.WithProfile(jabcode.ProfileISO23634), "iso", nil
-	case "hc", "high-color", "high_color":
-		return jabcode.WithProfile(jabcode.ProfileHighColor), "hc", nil
-	case "bsi":
-		return jabcode.WithProfile(jabcode.ProfileBSI), "bsi", nil
+func encodeProfileOption(variant wire.Variant) jabcode.Option {
+	switch variant {
+	case wire.ISOHighColor:
+		return jabcode.WithProfile(jabcode.ProfileHighColor)
+	case wire.CurrentC:
+		return jabcode.WithProfile(jabcode.ProfileCurrentC)
+	case wire.BSI:
+		return jabcode.WithProfile(jabcode.ProfileBSI)
 	default:
-		return nil, "", fmt.Errorf("invalid encoder profile %q (want iso, hc or bsi)", value)
+		return jabcode.WithProfile(jabcode.ProfileISO23634)
 	}
 }
 
 func encodeColorsUsage(w io.Writer) {
-	fmt.Fprintln(w, "  -c, --colors n            module colors: 4, 8, 16, 32, 64, 128, 256")
-}
-
-func encodeProfileUsage(w io.Writer) {
-	fmt.Fprintln(w, "      --profile mode        encoder profile: iso (default), hc or bsi")
+	fmt.Fprintln(w, "  -c, --colors n            module colors: 4 or 8; hc and bsi also 16, 32, 64,")
+	fmt.Fprintln(w, "                            128 or 256")
 }

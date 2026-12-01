@@ -9,11 +9,11 @@ import (
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-// onlyFamilyNames is the `--only` vocabulary the CLI accepts, in the order it
-// lists it. The tests drive the capability masks that flag builds rather than
+// profileFamilyNames is the `--profile` vocabulary the CLI accepts, in the
+// order it lists it. The tests drive the capability masks that flag builds rather than
 // the flag parser, because the panic this pins was in the shared detector the
 // masks reach, not in the flag's own plumbing.
-var onlyFamilyNames = []struct {
+var profileFamilyNames = []struct {
 	name    string
 	variant wire.Variant
 }{
@@ -25,8 +25,8 @@ var onlyFamilyNames = []struct {
 }
 
 // TestDecodeRestrictedToOneFamily pins the exact outcome of the route behind
-// `jabcode decode --only <family>` on a known ISO symbol, for every family this
-// build compiled.
+// `jabcode decode --profile <family>` on a known ISO symbol, for every family
+// this build compiled.
 //
 // The outcome is pinned rather than allowed to be "a failure or the right
 // payload", because a restriction exists to stop a symbol being reported
@@ -50,7 +50,7 @@ func TestDecodeRestrictedToOneFamily(t *testing.T) {
 	}
 	compiled := CompiledCapabilities()
 
-	for _, family := range onlyFamilyNames {
+	for _, family := range profileFamilyNames {
 		if !compiled.Has(family.variant) {
 			continue
 		}
@@ -58,16 +58,16 @@ func TestDecodeRestrictedToOneFamily(t *testing.T) {
 			data, err := DecodeCapabilities(img, family.variant.Mask())
 			if !family.variant.UsesISO23634Base() {
 				if err == nil {
-					t.Fatalf("--only %s read an ISO symbol and returned %q, want a failure",
+					t.Fatalf("--profile %s read an ISO symbol and returned %q, want a failure",
 						family.name, data)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("--only %s failed on an ISO symbol: %v", family.name, err)
+				t.Fatalf("--profile %s failed on an ISO symbol: %v", family.name, err)
 			}
 			if !bytes.Equal(data, isoPayload(payload)) {
-				t.Fatalf("--only %s returned %q, want %q", family.name, data, isoPayload(payload))
+				t.Fatalf("--profile %s returned %q, want %q", family.name, data, isoPayload(payload))
 			}
 		})
 	}
@@ -91,20 +91,20 @@ func TestDecodeRestrictedToOneFamilyOnNoFinders(t *testing.T) {
 	}
 	compiled := CompiledCapabilities()
 
-	for _, family := range onlyFamilyNames {
+	for _, family := range profileFamilyNames {
 		if !compiled.Has(family.variant) {
 			continue
 		}
 		t.Run(family.name, func(t *testing.T) {
 			data, trace, err := DecodeWithTraceCapabilities(blank, family.variant.Mask())
 			if err == nil {
-				t.Fatalf("--only %s read a blank image and returned %q, want a failure",
+				t.Fatalf("--profile %s read a blank image and returned %q, want a failure",
 					family.name, data)
 			}
 			// Requiring the retry keeps this from passing at an earlier stage
 			// than the one the crash was in.
 			if !traceReachedAverageRetry(trace) {
-				t.Fatalf("--only %s never reached the avg-RGB retry", family.name)
+				t.Fatalf("--profile %s never reached the avg-RGB retry", family.name)
 			}
 		})
 	}

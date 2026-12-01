@@ -17,7 +17,7 @@ import (
 // restriction's own plumbing.
 //
 // The wanted set below is BSI alone, which is what the decode capabilities for
-// `--only bsi` and `--only pre-v2-c` produce and what the current-family batch
+// `--profile bsi` and `--profile pre-v2-c` produce and what the current-family batch
 // narrows to once it has weighed and rejected its own family. It reaches the
 // empty seed slice in every build: with the BSI family compiled the family
 // scans a current-family symbol and finds nothing, and without it the family is

@@ -14,8 +14,17 @@ func TestTaggedEncoderProfiles(t *testing.T) {
 	if got := ProfileHighColor.String(); got != "hc" {
 		t.Fatalf("ProfileHighColor.String() = %q", got)
 	}
+	if got := ProfileCurrentC.String(); got != "current-c" {
+		t.Fatalf("ProfileCurrentC.String() = %q", got)
+	}
 	if got := ProfileBSI.String(); got != "bsi" {
 		t.Fatalf("ProfileBSI.String() = %q", got)
+	}
+	if _, err := NewEncoder(
+		WithProfile(ProfileCurrentC),
+		WithColors(16),
+	).Encode([]byte("current-C stops at 8 colors")); err == nil {
+		t.Fatal("current-C encoder accepted 16 colors")
 	}
 	if _, err := NewEncoder(
 		WithProfile(ProfileHighColor),

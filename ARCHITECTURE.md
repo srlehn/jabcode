@@ -132,12 +132,15 @@ Everything else lives under `internal/`.
   `encode` reads payload bytes from stdin unless `--input` is set, `decode`
   writes payload bytes to stdout, and `decode --diag` writes the diagnostic
   report to stderr with optional annotated images under `--diag-out`.
-  Untagged encoding is always ISO; `jabcode_non_iso_encode` adds the encoder
-  `--profile iso|hc|bsi` selector. Decode always tries every compiled
-  capability;
-  its internal `--only` selector restricts the read to a comma-separated
-  subset of them, for oracle and debugging work. Independent verification of
-  the ISO Annex F range reduction remains open.
+  Both commands take one `--profile` vocabulary: `iso`, `hc`, `current-c`,
+  `bsi`, `pre-v2-c`. Encode takes one profile a compiled encoder writes;
+  untagged encoding is ISO only, and `jabcode_non_iso_encode` adds `hc`,
+  `current-c` and `bsi`. Decode always tries every compiled capability, and
+  its `--profile` list restricts the read to a subset of them, for oracle and
+  debugging work. The input side stays apart: encode reads payload text from
+  `--input` or stdin, decode reads one image path, and one flag name for a
+  literal and a path would read alike while behaving differently. Independent
+  verification of the ISO Annex F range reduction remains open.
 
 ## Bird's-eye view
 
@@ -822,7 +825,13 @@ in two deliberate ways:
   never-panic invariant above. The current-C and pre-v2.0 C variants retain the
   reader's ECI/FNC1 partial-message behavior without indexing outside the
   character-size table; the ISO variant interprets those controls as described
-  above. The wire format is unaffected.
+  above. The wire format is unaffected. One encoder read changes one module:
+  after choosing a non-default mask, C's `placeMasterMetadataPartII` reads
+  one bit past the primary metadata, from uninitialized heap memory, into the
+  data module after Part II at 4 colours or the last Part II padding bit at 8.
+  The port leaves that module as the masked data or zero padding, so the
+  reference writer's output can differ from the port's in that one module and
+  the reference reader corrects it.
 - **Primary-retry re-binarization stays primary-scoped.** When the primary
   symbol needs the second, finder-seeded binarization pass, C overwrites the
   shared channel bitmaps, so its secondary (slave) detection runs on the

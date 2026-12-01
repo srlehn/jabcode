@@ -19,6 +19,12 @@ const (
 	// ProfileHighColor extends the ISO format through 256 module colors. It is
 	// non-standard and intended primarily for lossless digital use.
 	ProfileHighColor
+	// ProfileCurrentC writes what the Fraunhofer reference writer has written
+	// since v2.0.0, module for module. The JAB Code readers in circulation
+	// descend from that library and read this format, not ISO output. It
+	// defines 4 and 8 colors only: the reference reader cannot read its own
+	// symbols above 8.
+	ProfileCurrentC
 	// ProfileBSI selects the BSI TR-03137-2 format, including its primary and
 	// docked-secondary metadata, palette and finder-pattern layouts.
 	ProfileBSI
@@ -30,6 +36,8 @@ func (p Profile) String() string {
 		return "iso"
 	case ProfileHighColor:
 		return "hc"
+	case ProfileCurrentC:
+		return "current-c"
 	case ProfileBSI:
 		return "bsi"
 	default:
@@ -43,6 +51,8 @@ func (p Profile) encoding() wire.Encoding {
 		return wire.EncodeISO23634
 	case ProfileHighColor:
 		return wire.EncodeISOHighColor
+	case ProfileCurrentC:
+		return wire.EncodeCurrentC
 	case ProfileBSI:
 		return wire.EncodeBSI
 	default:

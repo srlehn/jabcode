@@ -25,15 +25,17 @@ is from BSI TR-03137 Part 2.
 
 An untagged `Encoder` writes the ISO target and exports no format
 selector. `jabcode_non_iso_encode` adds the public `Profile` type,
-`ProfileISO23634`, `ProfileHighColor`, `ProfileBSI`, and `WithProfile`. It
-exposes ISO, the ISO-derived high-colour extension, and exact BSI primary and
-multi-symbol output. No encoder emits either historical C variant.
+`ProfileISO23634`, `ProfileHighColor`, `ProfileCurrentC`, `ProfileBSI`, and
+`WithProfile`. It exposes ISO, the ISO-derived high-colour extension, the
+current-C format at 4 and 8 colours, matching the Fraunhofer `jabcodeWriter`
+module for module, and exact BSI primary and multi-symbol output. No encoder
+emits pre-v2.0 C.
 
 Decoding is additive. The reader carries a capability bitmask with ISO always
 set; `jabcode_high_color` adds ISO high-colour, `jabcode_bsi` adds BSI, and
 `jabcode_legacy` adds both current-C and pre-v2.0 C. `Decode` and ordinary CLI
 decode try every compiled capability in fixed order. Forced single-variant
-decoding is internal and exposed only through the CLI `--only` debugging flag
+decoding is internal and exposed only through the CLI decode `--profile` flag
 and tests. Current-family image preparation, finder detection, and grid
 sampling are shared before ISO, high-colour, and current-C wire interpretations
 branch. ISO high-colour represents the common ISO base when enabled because

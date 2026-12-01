@@ -32,8 +32,9 @@ type OpaquePlan = jabenc.OpaquePlan
 
 // WithColors sets the number of module colors.
 //
-// The default ISO encoder accepts 4 or 8 colors. More-than-8-color output
-// requires jabcode_non_iso_encode and a non-ISO profile. Those denser modes
+// The default ISO encoder accepts 4 or 8 colors, as does the current-C
+// profile. More-than-8-color output requires jabcode_non_iso_encode and the
+// high-color or BSI profile. Those denser modes
 // have materially lower physical capture robustness; see jabenc.WithColors
 // for the measured limits.
 func WithColors(n int) Option {

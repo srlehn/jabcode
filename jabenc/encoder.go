@@ -61,9 +61,11 @@ type Option func(*Encoder)
 // WithColors sets the number of module colors (4, 8, 16, 32, 64, 128 or 256); the
 // default is 8.
 //
-// The default ISO format accepts the standard's 4- and 8-color modes. The
-// optional non-ISO encoder build accepts 16 through 256 as a non-interoperable
-// extension: the reference implementation's normalized-RGB classifier cannot
+// The default ISO format accepts the standard's 4- and 8-color modes, and so
+// does the tagged current-C profile, because the reference reader cannot read
+// its own symbols above 8. The tagged high-color profile accepts 16 through
+// 256 as a non-interoperable extension: the reference implementation's
+// normalized-RGB classifier cannot
 // separate the intermediate color levels these palettes introduce, and it
 // embeds the palette in four copies where the higher modes need the two-copy
 // layout of ISO/IEC 23634 Annex G to fit the metadata region. The extension

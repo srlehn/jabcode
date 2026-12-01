@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestEncodeUsageDescribesLiteralInput(t *testing.T) {
 	}
 }
 
-func TestParseDecodeOnlyName(t *testing.T) {
+func TestParseProfileName(t *testing.T) {
 	for _, tc := range []struct {
 		value   string
 		variant wire.Variant
@@ -44,40 +45,41 @@ func TestParseDecodeOnlyName(t *testing.T) {
 		{"bsi", wire.BSI},
 		{"pre-v2-c", wire.PreV2C},
 	} {
-		variant, err := parseDecodeOnlyName(tc.value)
-		if err != nil {
-			t.Errorf("parseDecodeOnlyName(%q): %v", tc.value, err)
+		variant, ok := parseProfileName(tc.value)
+		if !ok {
+			t.Errorf("parseProfileName(%q) rejected a profile", tc.value)
 			continue
 		}
 		if variant != tc.variant {
-			t.Errorf("parseDecodeOnlyName(%q) = %d, want %d", tc.value, variant, tc.variant)
+			t.Errorf("parseProfileName(%q) = %d, want %d", tc.value, variant, tc.variant)
 		}
 	}
 	for _, obsolete := range []string{"legacy", "c", "compat", "c-reference"} {
-		if _, err := parseDecodeOnlyName(obsolete); err == nil {
-			t.Errorf("parseDecodeOnlyName accepted obsolete alias %q", obsolete)
+		if _, ok := parseProfileName(obsolete); ok {
+			t.Errorf("parseProfileName accepted obsolete alias %q", obsolete)
 		}
 	}
-	if _, err := parseDecodeOnlyName("future"); err == nil {
-		t.Error("parseDecodeOnlyName accepted an unknown format")
+	if _, ok := parseProfileName("future"); ok {
+		t.Error("parseProfileName accepted an unknown profile")
 	}
 }
 
-// --only restricts rather than forces, so a subset has to be reachable and has
-// to be exactly the subset asked for. The names come from what this build
-// compiled, since the decoder families are additive build tags.
+// --profile restricts decoding rather than forcing it, so a subset has to be
+// reachable and has to be exactly the subset asked for. The names come from
+// what this build compiled, since the decoder families are additive build
+// tags.
 //
 // Every expectation here is an exact mask. A parser that ignored its argument
 // and returned the whole compiled set would satisfy any weaker relation - a
 // containment or a bit count - which is the shape the first version of this
 // test had.
-func TestParseDecodeOnlyBuildsASubsetMask(t *testing.T) {
-	names := compiledDecodeOnlyNames()
+func TestParseDecodeProfilesBuildsASubsetMask(t *testing.T) {
+	names := profileNames(compiledDecodeProfiles())
 	mask := func(name string) wire.Capabilities {
 		t.Helper()
-		variant, err := parseDecodeOnlyName(name)
-		if err != nil {
-			t.Fatalf("parseDecodeOnlyName(%q): %v", name, err)
+		variant, ok := parseProfileName(name)
+		if !ok {
+			t.Fatalf("parseProfileName(%q) rejected a compiled profile", name)
 		}
 		return variant.Mask()
 	}
@@ -86,12 +88,12 @@ func TestParseDecodeOnlyBuildsASubsetMask(t *testing.T) {
 	for _, name := range names {
 		want |= mask(name)
 	}
-	got, err := parseDecodeOnly(names)
+	got, err := parseDecodeProfiles(names)
 	if err != nil {
-		t.Fatalf("parseDecodeOnly(%v): %v", names, err)
+		t.Fatalf("parseDecodeProfiles(%v): %v", names, err)
 	}
 	if got != want {
-		t.Fatalf("parseDecodeOnly(%v) = %d, want %d", names, got, want)
+		t.Fatalf("parseDecodeProfiles(%v) = %d, want %d", names, got, want)
 	}
 
 	for _, n := range []int{1, 2} {
@@ -102,42 +104,63 @@ func TestParseDecodeOnlyBuildsASubsetMask(t *testing.T) {
 		for _, name := range names[:n] {
 			wantPrefix |= mask(name)
 		}
-		prefix, err := parseDecodeOnly(names[:n])
+		prefix, err := parseDecodeProfiles(names[:n])
 		if err != nil {
-			t.Fatalf("parseDecodeOnly(%v): %v", names[:n], err)
+			t.Fatalf("parseDecodeProfiles(%v): %v", names[:n], err)
 		}
 		if prefix != wantPrefix {
-			t.Fatalf("parseDecodeOnly(%v) = %d, want %d", names[:n], prefix, wantPrefix)
+			t.Fatalf("parseDecodeProfiles(%v) = %d, want %d", names[:n], prefix, wantPrefix)
 		}
 	}
 
-	if _, err := parseDecodeOnly(nil); err == nil {
-		t.Error("parseDecodeOnly accepted an empty list")
+	if _, err := parseDecodeProfiles(nil); err == nil {
+		t.Error("parseDecodeProfiles accepted an empty list")
 	}
 }
 
-// A request naming one compiled and one uncompiled format has to fail, not
+// A request naming one compiled and one uncompiled profile has to fail, not
 // quietly read through the compiled half. That is the failure a restriction
 // exists to prevent: the read would succeed through a decoder the caller was
 // trying to exclude, and nothing would say so.
-func TestParseDecodeOnlyRejectsAMixedRequest(t *testing.T) {
+func TestParseDecodeProfilesRejectsAMixedRequest(t *testing.T) {
 	compiled := read.CompiledCapabilities()
 	missing := ""
-	for _, choice := range decodeOnlyFormats {
-		if !compiled.Has(choice.variant) {
-			missing = choice.name
+	for _, profile := range profiles {
+		if !compiled.Has(profile.variant) {
+			missing = profile.name
 			break
 		}
 	}
 	if missing == "" {
-		t.Skip("every --only format is compiled into this build")
+		t.Skip("every profile's decoder is compiled into this build")
 	}
-	names := compiledDecodeOnlyNames()
+	names := profileNames(compiledDecodeProfiles())
 	if len(names) == 0 {
-		t.Fatal("no decoder format is compiled at all")
+		t.Fatal("no decoder profile is compiled at all")
 	}
-	if _, err := parseDecodeOnly([]string{names[0], missing}); err == nil {
-		t.Fatalf("parseDecodeOnly accepted uncompiled %q alongside %q", missing, names[0])
+	if _, err := parseDecodeProfiles([]string{names[0], missing}); err == nil {
+		t.Fatalf("parseDecodeProfiles accepted uncompiled %q alongside %q", missing, names[0])
+	}
+}
+
+// Encode shares decode's vocabulary but writes one format, so it must accept
+// exactly the profiles this build's encoder writes and refuse the rest by
+// name, including pre-v2-c, which only ever has a decoder.
+func TestParseEncodeProfile(t *testing.T) {
+	for _, profile := range profiles {
+		variant, err := parseEncodeProfile(profile.name)
+		if slices.Contains(encodeProfiles, profile.variant) {
+			if err != nil || variant != profile.variant {
+				t.Errorf("parseEncodeProfile(%q) = %d, %v; want %d", profile.name, variant, err, profile.variant)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("parseEncodeProfile(%q) accepted a profile no compiled encoder writes", profile.name)
+		}
+	}
+	if _, err := parseEncodeProfile("iso,hc"); err == nil {
+		t.Error("parseEncodeProfile accepted a list")
 	}
 }
 

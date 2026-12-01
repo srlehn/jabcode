@@ -199,17 +199,23 @@ jabcode encode --symbols 0:4x4:0,2:4x4:0 --output cascade.png < payload.bin
   oracle, so strict-conformance verification is not yet complete.
 - Decoder build tags are additive. Untagged `Decode` accepts ISO only;
   `jabcode_high_color`, `jabcode_bsi`, and `jabcode_legacy` add their compiled
-  routes to the same automatic read. The CLI-only `--only` flag restricts the
-  read to a comma-separated subset of them, for debugging and conformance work.
+  routes to the same automatic read. The CLI decode `--profile` flag restricts
+  the read to a comma-separated subset of them, for debugging and conformance
+  work; encode takes the same names, one at a time.
 - `jabcode_high_color` adds decoding of the non-standard ISO-derived 16-
   through 256-color modes. `jabcode_non_iso_encode` adds the public encoder
-  profile selector with `hc` and `bsi` output. Use the corresponding decoder
-  tag as well when the same binary must read what it writes. Physical
+  profile selector with `hc`, `current-c` and `bsi` output. Use the
+  corresponding decoder tag as well when the same binary must read what it
+  writes. Physical
   robustness decreases with color density: capture limits range from
   camera-grade 16/32 colors to scanner-grade 128 colors, while 256 colors
   remain pixel-exact only. See `WithColors` for details.
-- `jabcode_legacy` adds read-only current and pre-v2.0 C-reference formats,
-  including docked multi-symbol codes. No legacy encoder is exposed.
+- `jabcode_legacy` adds the current and pre-v2.0 C-reference formats,
+  including docked multi-symbol codes. `ProfileCurrentC` and CLI
+  `--profile current-c` write the current format at 4 and 8 colors, matching
+  the Fraunhofer `jabcodeWriter` module for module; the readers in circulation
+  descend from that library and read it, not ISO output. No pre-v2.0 encoder
+  is exposed.
 - `jabcode_bsi` adds exact BSI TR-03137 primary and recursively docked-secondary
   decoding. `jabcode_non_iso_encode` exposes `ProfileBSI` and CLI
   `--profile bsi` for single- and multi-symbol output. BSI supports its

@@ -6,19 +6,17 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/spf13/pflag"
-
 	"github.com/srlehn/jabcode"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
-func addEncodeProfileFlag(*pflag.FlagSet, *string) {}
+// encodeProfiles lists the profiles this build's encoder writes.
+var encodeProfiles = []wire.Variant{wire.ISO23634}
 
-func encodeProfileOption(string) (jabcode.Option, string, error) {
-	return nil, "", nil
-}
+// encodeProfileOption has nothing to select: the untagged encoder is ISO only
+// and does not export a profile option.
+func encodeProfileOption(wire.Variant) jabcode.Option { return nil }
 
 func encodeColorsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  -c, --colors n            module colors: 4 or 8")
 }
-
-func encodeProfileUsage(io.Writer) {}

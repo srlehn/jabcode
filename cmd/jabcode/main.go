@@ -99,7 +99,7 @@ func runEncode(args []string) error {
 	fs.IntVarP(&moduleSize, "module-size", "m", 12, "module size in pixels")
 	fs.IntVarP(&eccLevel, "ecc-level", "e", 0, "error correction level, 0 selects the default")
 	fs.StringVarP(&symbols, "symbols", "s", "", "multi-symbol spec: pos:WxH:ecc[,pos:WxH:ecc...]")
-	addEncodeProfileFlag(fs, &profileName)
+	fs.StringVar(&profileName, profileFlagName, "iso", "output profile")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			encodeUsage(os.Stdout)
@@ -117,7 +117,7 @@ func runEncode(args []string) error {
 	if err != nil {
 		return err
 	}
-	profileOption, profileMode, err := encodeProfileOption(profileName)
+	profile, err := parseEncodeProfile(profileName)
 	if err != nil {
 		return usageError(fmt.Sprintf("encode: %v", err))
 	}
@@ -126,7 +126,7 @@ func runEncode(args []string) error {
 		jabcode.WithModuleSize(moduleSize),
 		jabcode.WithECCLevel(eccLevel),
 	}
-	if profileOption != nil {
+	if profileOption := encodeProfileOption(profile); profileOption != nil {
 		opts = append(opts, profileOption)
 	}
 	if symbols != "" {
@@ -137,10 +137,10 @@ func runEncode(args []string) error {
 		opts = append(opts, jabcode.WithSymbols(pos, vers, ecc))
 	}
 	if colors > 8 {
-		switch profileMode {
-		case "hc":
+		switch profile {
+		case wire.ISOHighColor:
 			fmt.Fprintf(os.Stderr, "warning: %d-color symbols use the non-standard high-color extension; use 4 or 8 for ISO/IEC 23634 interoperability.\n", colors)
-		case "bsi":
+		case wire.BSI:
 			fmt.Fprintf(os.Stderr, "warning: %d-color BSI symbols are intended for lossless or scanner-grade use; prefer 4 or 8 for camera scanning.\n", colors)
 		}
 	}
@@ -165,12 +165,26 @@ func encodeUsage(w io.Writer) {
 	fmt.Fprintln(w, "flags:")
 	fmt.Fprintln(w, "  -i, --input string        literal input text; omit it to read stdin")
 	fmt.Fprintln(w, "  -o, --output file         output PNG file, or - for stdout")
+	fmt.Fprintf(w, "      --profile name        write this profile: %s\n", profileChoices(encodeProfiles))
+	fmt.Fprintln(w, "                            default: iso")
 	encodeColorsUsage(w)
 	fmt.Fprintln(w, "  -m, --module-size px      module size in pixels, default 12")
 	fmt.Fprintln(w, "  -e, --ecc-level n         error correction level, 0 selects the default")
 	fmt.Fprintln(w, "  -s, --symbols spec        pos:WxH:ecc[,pos:WxH:ecc...]")
-	encodeProfileUsage(w)
 	fmt.Fprintln(w, "  -h, --help                show help")
+}
+
+// parseEncodeProfile takes exactly one profile, because an encoder writes one
+// format; the names are the ones decode takes.
+func parseEncodeProfile(value string) (wire.Variant, error) {
+	variant, ok := parseProfileName(value)
+	if !ok {
+		return 0, fmt.Errorf("invalid profile %q (compiled encoders: %s)", value, profileChoices(encodeProfiles))
+	}
+	if !slices.Contains(encodeProfiles, variant) {
+		return 0, fmt.Errorf("no compiled encoder writes profile %q (compiled encoders: %s)", value, profileChoices(encodeProfiles))
+	}
+	return variant, nil
 }
 
 func encodeInput(literal string, hasLiteral bool) ([]byte, error) {
@@ -263,7 +277,7 @@ func runDecode(args []string) error {
 	var wantRoute bool
 	var diagOut string
 	var diagTypes []string
-	var onlyNames []string
+	var profileValues []string
 	var noGPU bool
 	var wantTiming bool
 
@@ -275,7 +289,7 @@ func runDecode(args []string) error {
 	fs.StringVarP(&diagOut, "diag-out", "D", "", "diagnostic image output directory, implies --diag")
 	fs.StringSliceVar(&diagTypes, "diag-types", nil,
 		"comma-separated diagnostic image types to write, default all: "+strings.Join(diag.DiagImageTypes, ","))
-	fs.StringSliceVar(&onlyNames, "only", nil, "restrict decoding to these compiled formats")
+	fs.StringSliceVar(&profileValues, profileFlagName, nil, "restrict decoding to these compiled profiles")
 	// Hidden: pinning the read to the CPU route is for comparing the two routes
 	// by hand, not something a caller should reach for. It is a flag rather than
 	// an environment variable so a run's own command line records which route it
@@ -315,10 +329,10 @@ func runDecode(args []string) error {
 	}
 	detect.SetGPURoutesDisabled(noGPU)
 	capabilities := read.CompiledCapabilities()
-	explicitOnly := fs.Changed("only")
+	explicitOnly := fs.Changed(profileFlagName)
 	var err error
 	if explicitOnly {
-		capabilities, err = parseDecodeOnly(onlyNames)
+		capabilities, err = parseDecodeProfiles(profileValues)
 		if err != nil {
 			return usageError(fmt.Sprintf("decode: %v", err))
 		}
@@ -367,71 +381,59 @@ func decodeUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "flags:")
 	fmt.Fprintln(w, "  -o, --output file       output payload file, or - for stdout")
+	fmt.Fprintf(w, "      --profile list      restrict decoding to these profiles: %s\n", profileChoices(compiledDecodeProfiles()))
+	commaSeparated := "comma-separated"
+	if example := decodeProfileExample(); example != "" {
+		commaSeparated += ", e.g. " + example
+	}
+	fmt.Fprintf(w, "                          %s\n", commaSeparated)
+	fmt.Fprintln(w, "                          default: try every compiled decoder")
+	fmt.Fprintln(w, "                          ISO/IEC 23634 support in this port is experimental")
 	fmt.Fprintln(w, "  -r, --route             write the winning search route to stderr")
 	fmt.Fprintln(w, "  -d, --diag              write diagnostics to stderr")
 	fmt.Fprintln(w, "  -D, --diag-out dir      write diagnostic images, implies --diag")
 	fmt.Fprintln(w, "      --timing            write coarse decode phase timings to stderr")
 	fmt.Fprintln(w, "      --diag-types list   comma-separated image types to write, default all:")
-	fmt.Fprintf(w, "                           %s\n", strings.Join(diag.DiagImageTypes, ","))
-	fmt.Fprintf(w, "      --only list         restrict decoding to these formats: %s\n", decodeOnlyChoices())
-	commaSeparated := "comma-separated"
-	if example := decodeOnlyExample(); example != "" {
-		commaSeparated += ", e.g. " + example
-	}
-	fmt.Fprintf(w, "                           %s\n", commaSeparated)
-	fmt.Fprintln(w, "                           default: try every compiled decoder")
-	fmt.Fprintln(w, "                           ISO/IEC 23634 support in this port is experimental")
+	fmt.Fprintf(w, "                          %s\n", strings.Join(diag.DiagImageTypes, ","))
 	fmt.Fprintln(w, "  -h, --help              show help")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "image formats: PNG, JPEG, HEIC, AVIF, TIFF, WebP VP8 and WebP VP8L")
 }
 
-// parseDecodeOnly turns the --only names into one additive capability mask.
-// The decoder has always taken a mask; restricting to a single format was a
-// limit of this flag alone, and it made a subset like current-c,hc unreachable.
+// parseDecodeProfiles turns the --profile names into one additive capability
+// mask. The decoder has always taken a mask, so a subset like current-c,hc has
+// to be reachable.
 //
 // Each name is checked against the build separately. A mask that silently
-// dropped an uncompiled format would leave the read succeeding through a
+// dropped an uncompiled profile would leave the read succeeding through a
 // different decoder than the one asked for, which is exactly what a restriction
 // exists to prevent.
-func parseDecodeOnly(values []string) (wire.Capabilities, error) {
+func parseDecodeProfiles(values []string) (wire.Capabilities, error) {
 	compiled := read.CompiledCapabilities()
+	choices := profileChoices(compiledDecodeProfiles())
 	var capabilities wire.Capabilities
 	for _, value := range values {
-		variant, err := parseDecodeOnlyName(value)
-		if err != nil {
-			return 0, err
+		variant, ok := parseProfileName(value)
+		if !ok {
+			return 0, fmt.Errorf("invalid profile %q (compiled decoders: %s)", value, choices)
 		}
 		if !compiled.Has(variant) {
-			return 0, fmt.Errorf("format %q was not compiled into this build", value)
+			return 0, fmt.Errorf("profile %q was not compiled into this build", value)
 		}
 		capabilities |= variant.Mask()
 	}
 	if capabilities == 0 {
-		return 0, fmt.Errorf("no format named (compiled choices: %s)", decodeOnlyChoices())
+		return 0, fmt.Errorf("no profile named (compiled decoders: %s)", choices)
 	}
 	return capabilities, nil
 }
 
-func parseDecodeOnlyName(value string) (wire.Variant, error) {
-	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "iso", "iso-23634", "iso23634":
-		return wire.ISO23634, nil
-	case "hc", "high-color", "high_color":
-		return wire.ISOHighColor, nil
-	case "current-c", "current_c":
-		return wire.CurrentC, nil
-	case "bsi":
-		return wire.BSI, nil
-	case "pre-v2-c", "pre_v2_c":
-		return wire.PreV2C, nil
-	default:
-		return 0, fmt.Errorf("invalid format %q (compiled choices: %s)", value, decodeOnlyChoices())
-	}
-}
+// profileFlagName is shared by encode and decode so that one name set selects
+// a wire format in either direction.
+const profileFlagName = "profile"
 
-// decodeOnlyFormats is the --only vocabulary in the order help lists it.
-var decodeOnlyFormats = []struct {
+// profiles is the --profile vocabulary in the order help lists it.
+var profiles = []struct {
 	name    string
 	variant wire.Variant
 }{
@@ -442,31 +444,58 @@ var decodeOnlyFormats = []struct {
 	{"pre-v2-c", wire.PreV2C},
 }
 
-func compiledDecodeOnlyNames() []string {
+func parseProfileName(value string) (wire.Variant, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "iso", "iso-23634", "iso23634":
+		return wire.ISO23634, true
+	case "hc", "high-color", "high_color":
+		return wire.ISOHighColor, true
+	case "current-c", "current_c":
+		return wire.CurrentC, true
+	case "bsi":
+		return wire.BSI, true
+	case "pre-v2-c", "pre_v2_c":
+		return wire.PreV2C, true
+	default:
+		return 0, false
+	}
+}
+
+func compiledDecodeProfiles() []wire.Variant {
 	capabilities := read.CompiledCapabilities()
-	names := make([]string, 0, len(decodeOnlyFormats))
-	for _, choice := range decodeOnlyFormats {
-		if capabilities.Has(choice.variant) {
-			names = append(names, choice.name)
+	var variants []wire.Variant
+	for _, profile := range profiles {
+		if capabilities.Has(profile.variant) {
+			variants = append(variants, profile.variant)
+		}
+	}
+	return variants
+}
+
+func profileNames(variants []wire.Variant) []string {
+	var names []string
+	for _, profile := range profiles {
+		if slices.Contains(variants, profile.variant) {
+			names = append(names, profile.name)
 		}
 	}
 	return names
 }
 
-func decodeOnlyChoices() string {
-	return strings.Join(compiledDecodeOnlyNames(), ", ")
+func profileChoices(variants []wire.Variant) string {
+	return strings.Join(profileNames(variants), ", ")
 }
 
-// decodeOnlyExample builds the help line's worked example out of what this
+// decodeProfileExample builds the help line's worked example out of what this
 // build actually compiled. The decoder families are additive build tags, so an
-// untagged build has one format and no subset to demonstrate, and a fixed
-// example would name formats that build would reject if anyone ran it.
-func decodeOnlyExample() string {
-	names := compiledDecodeOnlyNames()
+// untagged build has one profile and no subset to demonstrate, and a fixed
+// example would name profiles that build would reject if anyone ran it.
+func decodeProfileExample() string {
+	names := profileNames(compiledDecodeProfiles())
 	if len(names) < 2 {
 		return ""
 	}
-	return "--only " + names[0] + "," + names[1]
+	return "--" + profileFlagName + " " + names[0] + "," + names[1]
 }
 
 func readImage(path string) (image.Image, error) {

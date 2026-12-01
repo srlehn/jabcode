@@ -1,0 +1,1 @@
+Three docked current-C symbols: one primary and two secondaries, each with its own ECC level.

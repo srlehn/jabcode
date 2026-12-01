@@ -1,0 +1,26 @@
+# Golden vectors for the current-C encoder profile. Each PNG is the
+# unmodified Fraunhofer jabcodeWriter's output at module size 1 for one row.
+#
+# name payload colors ecc positions versions
+# ecc, positions and versions list one entry per symbol, primary first;
+# "-" leaves positions or versions to the writer.
+upper_4c   upper.txt   4 0     -     -
+upper_8c   upper.txt   8 0     -     -
+lower_4c   lower.txt   4 0     -     -
+lower_8c   lower.txt   8 0     -     -
+numeric_4c numeric.txt 4 0     -     -
+numeric_8c numeric.txt 8 0     -     -
+punct_4c   punct.txt   4 0     -     -
+punct_8c   punct.txt   8 0     -     -
+mixed_4c   mixed.txt   4 0     -     -
+mixed_8c   mixed.txt   8 0     -     -
+alnum_4c   alnum.txt   4 0     -     -
+alnum_8c   alnum.txt   8 0     -     -
+byte_4c    byte.txt    4 0     -     -
+byte_8c    byte.txt    8 0     -     -
+long_4c    long.txt    4 7     -     -
+long_8c    long.txt    8 7     -     -
+rect_4c    lower.txt   4 5     0     4x2
+rect_8c    lower.txt   8 5     0     4x2
+multi_4c   multi.txt   4 3,4,0 0,3,2 3x2,4x2,3x2
+multi_8c   multi.txt   8 3,4,0 0,3,2 3x2,4x2,3x2
