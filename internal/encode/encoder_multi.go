@@ -455,6 +455,9 @@ func (e *encoder) symbolStart(k int, cp *codeParamsMulti) (startx, starty int) {
 // writes the whole code for penalty evaluation; otherwise it masks in place.
 func (e *encoder) maskSymbolsMulti(maskType int, masked []int, cp *codeParamsMulti) {
 	// Ports maskSymbols in mask.c.
+	if masked == nil || cp == nil {
+		e.mask = maskType
+	}
 	for k := 0; k < e.symbolNumber; k++ {
 		startx, starty := 0, 0
 		if masked != nil && cp != nil {

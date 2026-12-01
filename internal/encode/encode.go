@@ -68,6 +68,7 @@ type encoder struct {
 	palette []byte
 	symbols []symbol
 	bitmap  *image.Paletted
+	mask    int
 }
 
 // symbol is the internal per-symbol working state.
@@ -84,13 +85,14 @@ type symbol struct {
 }
 
 // Rendered is an encoded JAB Code together with the primary symbol's ground truth:
-// its module matrix, side size and RGB palette. Detector diagnostics and the
+// its module matrix, side size, RGB palette and mask. Detector diagnostics and the
 // regression harness score against these.
 type Rendered struct {
 	Image    image.Image
 	Matrix   []byte // primary symbol module color indices, row-major, SideSize.X wide
 	SideSize image.Point
 	Palette  []byte // packed RGB triples
+	Mask     int    // mask reference applied to the data modules
 }
 
 // Run encodes data into a JAB Code image using the resolved configuration cfg.
@@ -120,7 +122,7 @@ func Render(cfg Config, data []byte) (Rendered, error) {
 		return Rendered{}, err
 	}
 	s := &e.symbols[0]
-	return Rendered{Image: e.bitmap, Matrix: s.matrix, SideSize: s.sideSize, Palette: e.palette}, nil
+	return Rendered{Image: e.bitmap, Matrix: s.matrix, SideSize: s.sideSize, Palette: e.palette, Mask: e.mask}, nil
 }
 
 // isDefaultMode reports whether the primary symbol can be encoded without

@@ -278,6 +278,9 @@ func (e *encoder) placeData(s *symbol, ecc []byte) {
 
 // maskSymbol XORs the mask pattern into the data modules of a symbol.
 func (e *encoder) maskSymbol(index, maskType int) {
+	if index == 0 {
+		e.mask = maskType
+	}
 	s := &e.symbols[index]
 	w, h := s.sideSize.X, s.sideSize.Y
 	for y := range h {

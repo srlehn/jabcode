@@ -211,14 +211,21 @@ func (e *Encoder) validate() error {
 // format adds 16/32/64/128/256 as described by WithColors, in a docked cascade
 // as well as a single symbol.
 func (e *Encoder) Encode(data []byte) (image.Image, error) {
+	r, err := e.render(data)
+	return r.Image, err
+}
+
+// render is Encode returning the primary symbol's ground truth as well, for
+// tests that need to know what the encoder chose, such as its mask.
+func (e *Encoder) render(data []byte) (encode.Rendered, error) {
 	if len(data) == 0 {
-		return nil, errors.New("jabcode: no input data")
+		return encode.Rendered{}, errors.New("jabcode: no input data")
 	}
 	if err := e.validate(); err != nil {
-		return nil, err
+		return encode.Rendered{}, err
 	}
 
-	return encode.Run(encode.Config{
+	return encode.Render(encode.Config{
 		Colors:          e.colors,
 		ModuleSize:      e.moduleSize,
 		ECCLevel:        e.eccLevel,
