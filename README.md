@@ -213,9 +213,10 @@ jabcode encode --symbols 0:4x4:0,2:4x4:0 --output cascade.png < payload.bin
 - `jabcode_legacy` adds the current and pre-v2.0 C-reference formats,
   including docked multi-symbol codes. `ProfileCurrentC` and CLI
   `--profile current-c` write the current format at 4 and 8 colors, matching
-  the Fraunhofer `jabcodeWriter` module for module; the readers in circulation
-  descend from that library and read it, not ISO output. No pre-v2.0 encoder
-  is exposed.
+  the Fraunhofer `jabcodeWriter` module for module except one module the
+  writer fills from uninitialized memory (see `ARCHITECTURE.md`, "Known
+  divergences from the C reference"); the readers in circulation descend from
+  that library and read it, not ISO output. No pre-v2.0 encoder is exposed.
 - `jabcode_bsi` adds exact BSI TR-03137 primary and recursively docked-secondary
   decoding. `jabcode_non_iso_encode` exposes `ProfileBSI` and CLI
   `--profile bsi` for single- and multi-symbol output. BSI supports its
