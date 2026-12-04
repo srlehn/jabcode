@@ -939,11 +939,14 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				); err != nil {
 					return nil, err
 				}
-				if variant == wire.BSI || variant == wire.PreV2C {
-					if err := resident.recordSecondaryBSIRoot(recorder, slot, variant); err != nil {
-						return nil, err
-					}
-				}
+			}
+		}
+		for variantSlot, variant := range secondVariants {
+			if err := resident.recordSecondaryBSIRoot(
+				recorder, gpuPrimaryResultFamilySlots+variantSlot,
+				gpuFinderDecisionMaxAlts+1, variant,
+			); err != nil {
+				return nil, err
 			}
 		}
 	}

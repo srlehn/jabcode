@@ -1098,8 +1098,11 @@ func decodeResidentSymbols(
 				return nil, false
 			}
 			secondary := secondaries[next-1]
+			// HostPosition is the secondary's own side facing its host, which
+			// is opposite the side the host docks it on: top and bottom,
+			// left and right.
 			if secondary.Index != next || secondary.HostIndex != host ||
-				secondary.HostPosition != position ||
+				secondary.HostPosition != position^1 ||
 				secondary.WireVariant != primary.WireVariant ||
 				!spec.ValidSideSize(secondary.SideSize.X) ||
 				!spec.ValidSideSize(secondary.SideSize.Y) || len(secondary.Data) == 0 {

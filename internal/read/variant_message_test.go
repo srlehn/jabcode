@@ -115,7 +115,7 @@ func TestDecodeResidentSymbolsRequiresCompleteBreadthFirstTree(t *testing.T) {
 			WireVariant:  wire.ISO23634,
 			Index:        1,
 			HostIndex:    0,
-			HostPosition: 0,
+			HostPosition: 1, // docked on top, so its bottom faces the host
 			SideSize:     image.Pt(21, 21),
 			Meta:         core.Metadata{DockedPosition: 0x01},
 			Data:         append([]byte(nil), bits[5:10]...),
@@ -124,7 +124,7 @@ func TestDecodeResidentSymbolsRequiresCompleteBreadthFirstTree(t *testing.T) {
 			WireVariant:  wire.ISO23634,
 			Index:        2,
 			HostIndex:    1,
-			HostPosition: 3,
+			HostPosition: 2, // docked right, so its left faces the host
 			SideSize:     image.Pt(21, 21),
 			Data:         append([]byte(nil), bits[10:]...),
 		},

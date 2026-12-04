@@ -13,9 +13,14 @@ import (
 
 const (
 	gpuSecondaryIndirectWords = 15
+	gpuSecondaryControlRoot   = 1
 	gpuSecondaryControlStage  = 44
+	gpuSecondaryControlSearch = 110
 	gpuSecondaryRetainedBytes = gpuSecondaryIndirectWords * 4
 	gpuSecondaryBufferCount   = 1
+	// gpuSecondaryRootStride is the slot distance between two geometry
+	// alternatives of one variant in the primary result batch.
+	gpuSecondaryRootStride = gpuPrimaryResultDirectSlots / (gpuFinderDecisionMaxAlts + 1)
 )
 
 //go:embed shaders/secondary_bsi_prepare.wgsl
@@ -41,12 +46,13 @@ var secondaryBSIFinalizeWGSL string
 
 func gpuSecondaryBSIShaderSource(body string) string {
 	return fmt.Sprintf(
-		"const RESULT_WORDS: u32 = %du;\nconst RESULT_DESCRIPTOR: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\n",
+		"const RESULT_WORDS: u32 = %du;\nconst RESULT_DESCRIPTOR: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\nconst ROOT_STRIDE: u32 = %du;\n",
 		gpuPrimaryResultWords,
 		gpuPrimaryResultDescriptor,
 		gpuPrimaryResultSecondaryBase,
 		gpuSecondaryResultSlots,
 		gpuSecondaryControlBase,
+		gpuSecondaryRootStride,
 	) + body
 }
 
@@ -269,13 +275,19 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 	return nil
 }
 
+// recordSecondaryBSIRoot records one variant's docked-secondary queue. The
+// device runs it for the first admitted root among roots slots from
+// firstSlot, gpuSecondaryRootStride apart, in the order the host tries them;
+// the other roots keep no secondaries.
 func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 	recorder *vulki.Recorder,
-	rootSlot int,
+	firstSlot int,
+	roots int,
 	variant wire.Variant,
 ) error {
-	if rootSlot < 0 || rootSlot >= gpuPrimaryResultBatchSlots {
-		return fmt.Errorf("jabcode: GPU BSI secondary root slot %d is out of range", rootSlot)
+	lastSlot := firstSlot + (roots-1)*gpuSecondaryRootStride
+	if roots < 1 || firstSlot < 0 || lastSlot >= gpuPrimaryResultBatchSlots {
+		return fmt.Errorf("jabcode: GPU BSI secondary roots %d+%d are out of range", firstSlot, roots)
 	}
 	if variant != wire.BSI && variant != wire.PreV2C {
 		return fmt.Errorf("jabcode: GPU historical secondary variant %d is unsupported", variant)
@@ -288,12 +300,29 @@ func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 	); err != nil {
 		return fmt.Errorf("jabcode: clear resident GPU BSI secondary root: %w", err)
 	}
-	if err := recorder.Fill(
-		resident.primaryResultControl, uint64((base+1)*4), 4, uint32(rootSlot),
+	if err := recorder.FillRegions(
+		vulki.FillRegion{
+			Buffer: resident.primaryResultControl,
+			Offset: uint64((base + gpuSecondaryControlRoot) * 4), Size: 4, Value: uint32(firstSlot),
+		},
+		vulki.FillRegion{
+			Buffer: resident.primaryResultControl,
+			Offset: uint64((base + gpuSecondaryControlSearch) * 4), Size: 4, Value: uint32(roots),
+		},
 	); err != nil {
-		return fmt.Errorf("jabcode: select resident GPU BSI secondary root: %w", err)
+		return fmt.Errorf("jabcode: select resident GPU BSI secondary roots: %w", err)
 	}
-	if err := recorder.Barrier(resident.primaryResultControl, resident.primaryResult); err != nil {
+	// The queue samples the level's frame, whose size the sampler block holds
+	// only after a geometry that located something; the last geometry before
+	// the queue need not have.
+	if err := recorder.Copy(
+		resident.sampleParams, 0, resident.binarizer.params, 0, 2*4,
+	); err != nil {
+		return fmt.Errorf("jabcode: seed resident GPU BSI secondary frame: %w", err)
+	}
+	if err := recorder.Barrier(
+		resident.primaryResultControl, resident.primaryResult, resident.sampleParams,
+	); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary root: %w", err)
 	}
 

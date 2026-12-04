@@ -26,34 +26,53 @@ import (
 // left to it would sweep and read back per direction, which is what publishing
 // the second family into this batch exists to replace.
 func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
+	single := encode.Config{
+		SymbolNumber:   1,
+		SymbolVersions: []image.Point{{X: 8, Y: 8}},
+	}
+	// The docked case is the one that runs the secondary queue past its root.
+	docked := encode.Config{
+		SymbolNumber:    2,
+		SymbolPositions: []int{0, 4},
+		SymbolVersions:  []image.Point{image.Pt(3, 2), image.Pt(5, 2)},
+		SymbolECCLevels: []int{0, 0},
+	}
 	cases := []struct {
 		name        string
 		format      wire.Encoding
+		symbols     encode.Config
 		wantSecond  bool
 		wantAttempt bool
 	}{
 		{
 			name:        "a BSI symbol reaches the second slot alone",
 			format:      wire.EncodeBSI,
+			symbols:     single,
+			wantSecond:  true,
+			wantAttempt: false,
+		},
+		{
+			name:        "a docked BSI symbol reaches the second slot with its secondary",
+			format:      wire.EncodeBSI,
+			symbols:     docked,
 			wantSecond:  true,
 			wantAttempt: false,
 		},
 		{
 			name:        "a current-family symbol reaches the attempts alone",
 			format:      wire.EncodeISO23634,
+			symbols:     single,
 			wantSecond:  false,
 			wantAttempt: true,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			img, err := encode.Run(encode.Config{
-				Colors:         8,
-				ModuleSize:     12,
-				Format:         tc.format,
-				SymbolNumber:   1,
-				SymbolVersions: []image.Point{{X: 8, Y: 8}},
-			}, []byte("resident second family"))
+			config := tc.symbols
+			config.Colors = 8
+			config.ModuleSize = 12
+			config.Format = tc.format
+			img, err := encode.Run(config, []byte("resident second family"))
 			if err != nil {
 				t.Fatalf("encode the batch symbol: %v", err)
 			}

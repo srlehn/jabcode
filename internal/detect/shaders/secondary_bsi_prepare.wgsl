@@ -60,6 +60,7 @@ const CONTROL_ACTIVE: u32 = 15u;
 const CONTROL_PATTERNS: u32 = 16u;
 const CONTROL_UNIT: u32 = 40u;
 const CONTROL_MAP: u32 = 48u;
+const CONTROL_ROOT_SEARCH: u32 = 110u;
 
 const PARAM_WIDTH: u32 = 0u;
 const PARAM_HEIGHT: u32 = 1u;
@@ -67,6 +68,7 @@ const PARAM_NAPX: u32 = 2u;
 const PARAM_NAPY: u32 = 3u;
 const PARAM_MODE: u32 = 4u;
 const PARAM_EXPLICIT: u32 = 50u;
+const EXPLICIT_HISTORICAL: u32 = 2u;
 const PARAM_POSITION: u32 = 51u;
 const POSITION_WORDS: u32 = 11u;
 
@@ -114,6 +116,33 @@ fn host_base(index: u32) -> u32 {
         return 0xffffffffu;
     }
     return secondary_base(mapped - 1u);
+}
+
+fn root_admitted(base: u32) -> bool {
+    let profile = result[base + RESULT_PROFILE];
+    let metadata_status = result[base + RESULT_META_STATUS];
+    return result[base] == RESULT_MAGIC && result[base + 1u] == RESULT_VERSION &&
+        (profile == PROFILE_BSI || profile == PROFILE_PRE_V2_C) &&
+        (metadata_status == STATUS_OK ||
+            (profile == PROFILE_PRE_V2_C && metadata_status == STATUS_DEFAULT)) &&
+        result[base + RESULT_PAYLOAD_STATUS] == PAYLOAD_OK;
+}
+
+// One queue serves every geometry alternative of a variant: its first
+// iteration resolves the search to the first admitted root, in the slot order
+// the host tries candidates in. Without one the search stays on its first
+// slot, which the admission check below then fails.
+fn select_root() {
+    let count = control[control_at(CONTROL_ROOT_SEARCH)];
+    control[control_at(CONTROL_ROOT_SEARCH)] = 0u;
+    let first = control[control_at(CONTROL_ROOT_SLOT)];
+    for (var k = 0u; k < count; k += 1u) {
+        let slot = first + k * ROOT_STRIDE;
+        if root_admitted(primary_base(slot)) {
+            control[control_at(CONTROL_ROOT_SLOT)] = slot;
+            return;
+        }
+    }
 }
 
 fn fail(root: u32) {
@@ -185,11 +214,13 @@ fn write_candidate(
             align[at + 8u + channel] = 0u;
         }
     } else {
+        // A BSI alignment-pattern core is palette colour 0 of the copy for that
+        // pattern, whatever the pattern's type.
         let copy = physical_copy(result[base + RESULT_SIDE_X], result[base + RESULT_SIDE_Y], pattern);
         let colors = result[base + RESULT_COLORS];
         for (var channel = 0u; channel < 3u; channel += 1u) {
             align[at + 8u + channel] = select(
-                0u, 1u, palette_byte(base, copy, pattern, colors, channel) > 100u,
+                0u, 1u, palette_byte(base, copy, 0u, colors, channel) > 100u,
             );
         }
     }
@@ -236,6 +267,9 @@ fn main() {
     align[PARAM_NAPY] = 0u;
     control[control_at(CONTROL_ACTIVE)] = 0u;
 
+    if control[control_at(CONTROL_INDEX)] == 0u {
+        select_root();
+    }
     let root = primary_base(control[control_at(CONTROL_ROOT_SLOT)]);
     let state = result[root + RESULT_SECONDARY_STATE];
     if state == STATE_COMPLETE || state == STATE_FAILED {
@@ -245,12 +279,7 @@ fn main() {
         control[control_at(CONTROL_POOL_START)] = control[control_at(CONTROL_POOL_COUNT)];
     }
     let profile = result[root + RESULT_PROFILE];
-    let metadata_status = result[root + RESULT_META_STATUS];
-    if result[root] != RESULT_MAGIC || result[root + 1u] != RESULT_VERSION ||
-        (profile != PROFILE_BSI && profile != PROFILE_PRE_V2_C) ||
-        (metadata_status != STATUS_OK &&
-            !(profile == PROFILE_PRE_V2_C && metadata_status == STATUS_DEFAULT)) ||
-        result[root + RESULT_PAYLOAD_STATUS] != PAYLOAD_OK {
+    if !root_admitted(root) {
         fail(root);
         return;
     }
@@ -365,7 +394,7 @@ fn main() {
     align[PARAM_NAPX] = 2u;
     align[PARAM_NAPY] = 1u;
     align[PARAM_MODE] = 0u;
-    align[PARAM_EXPLICIT] = 1u;
+    align[PARAM_EXPLICIT] = EXPLICIT_HISTORICAL;
     control[control_at(CONTROL_NEAR_0)] = near.x;
     control[control_at(CONTROL_NEAR_1)] = near.y;
     control[control_at(CONTROL_FAR_0)] = far.x;

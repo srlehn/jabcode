@@ -34,6 +34,7 @@ const PARAM_NAPX: u32 = 2u;
 const PARAM_NAPY: u32 = 3u;
 const PARAM_MODE: u32 = 4u;
 const PARAM_EXPLICIT: u32 = 50u;
+const EXPLICIT_HISTORICAL: u32 = 2u;
 const PARAM_POSITION: u32 = 51u;
 const POSITION_WORDS: u32 = 11u;
 
@@ -118,11 +119,13 @@ fn write_candidate(index: u32, centre: vec2<f32>, module: f32, u: vec2<f32>, v: 
             align[at + 8u + channel] = 0u;
         }
     } else {
+        // A BSI alignment-pattern core is palette colour 0 of the copy for that
+        // pattern, whatever the pattern's type.
         let copy = physical_copy(result[base + RESULT_SIDE_X], result[base + RESULT_SIDE_Y], pattern);
         let colors = result[base + RESULT_COLORS];
         for (var channel = 0u; channel < 3u; channel += 1u) {
             align[at + 8u + channel] = select(0u, 1u,
-                palette_byte(base, copy, pattern, colors, channel) > 100u);
+                palette_byte(base, copy, 0u, colors, channel) > 100u);
         }
     }
 }
@@ -174,7 +177,7 @@ fn main() {
     align[PARAM_NAPX] = 2u;
     align[PARAM_NAPY] = 1u;
     align[PARAM_MODE] = 0u;
-    align[PARAM_EXPLICIT] = 1u;
+    align[PARAM_EXPLICIT] = EXPLICIT_HISTORICAL;
     write_command(INDIRECT_PREDICT, 64u);
     write_command(INDIRECT_REDUCE, 2u);
     write_command(INDIRECT_FINISH, 1u);

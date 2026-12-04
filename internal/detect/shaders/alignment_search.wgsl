@@ -56,8 +56,12 @@ const PARAM_AP_POS_Y: u32 = 28u;
 const PARAM_TRANSFORM: u32 = 37u;
 const PARAM_CORNER_MODULE: u32 = 46u;
 // Non-zero when the candidates are an explicit list of predicted image
-// positions rather than the cells of a grid.
+// positions rather than the cells of a grid. EXPLICIT_HISTORICAL marks the
+// BSI-era families' patterns, whose core and ring need not share a green bit, so
+// green is run-tested like red and blue, as the host's cross-check for those
+// families does.
 const PARAM_EXPLICIT: u32 = 50u;
+const EXPLICIT_HISTORICAL: u32 = 2u;
 const PARAM_POSITION: u32 = 51u;
 
 // One explicit candidate: predicted centre, seed module size, the two module
@@ -265,6 +269,7 @@ fn evaluate(
     module_max: f32,
     limit: i32,
     core: vec3<u32>,
+    historical: bool,
 ) -> Candidate {
     var out = Candidate(false, 0.0, 0, 0.0, at);
     let core_r = core.x;
@@ -291,8 +296,19 @@ fn evaluate(
     if !accept_runs(vb, module_max) {
         return out;
     }
-    let module = f32(ur.core + ub.core + vr.core + vb.core) / 4.0;
-    if !colour_holds(at, u, module, core_g) || !colour_holds(at, v, module, core_g) {
+    var module = f32(ur.core + ub.core + vr.core + vb.core) / 4.0;
+    var centre_u = 0.5 * (ur.centre + ub.centre);
+    var centre_v = 0.5 * (vr.centre + vb.centre);
+    if historical {
+        let ug = axis_runs(at, u, 1u, core_g, limit);
+        let vg = axis_runs(at, v, 1u, core_g, limit);
+        if !accept_runs(ug, module_max) || !accept_runs(vg, module_max) {
+            return out;
+        }
+        module = f32(ur.core + ug.core + ub.core + vr.core + vg.core + vb.core) / 6.0;
+        centre_u = (ur.centre + ug.centre + ub.centre) / 3.0;
+        centre_v = (vr.centre + vg.centre + vb.centre) / 3.0;
+    } else if !colour_holds(at, u, module, core_g) || !colour_holds(at, v, module, core_g) {
         return out;
     }
 
@@ -313,11 +329,10 @@ fn evaluate(
     // The candidate's own distance orders the reduction, so the nearest
     // accepted offset still wins; what it reports is the core run's measured
     // midpoint, which is a fraction of a module away from where it was tried.
-    // Both channels measure it, so their mean is the centre along each axis.
+    // Every run-tested channel measures it, so their mean is the centre along
+    // each axis.
     out.distance = distance(at, prediction);
-    out.centre = at +
-        u * (0.5 * (ur.centre + ub.centre)) +
-        v * (0.5 * (vr.centre + vb.centre));
+    out.centre = at + u * centre_u + v * centre_v;
     return out;
 }
 
@@ -405,6 +420,7 @@ fn main(
     let n_ap_y = params[PARAM_NAPY];
     let mode = params[PARAM_MODE];
     let explicit = params[PARAM_EXPLICIT] != 0u;
+    let historical = params[PARAM_EXPLICIT] == EXPLICIT_HISTORICAL;
     let cells = n_ap_x * n_ap_y;
     // The search passes spread one cell's window across TILES workgroups; the
     // fold that follows them runs one workgroup per cell.
@@ -511,7 +527,7 @@ fn main(
         let dx = i32(slot % side) - radius;
         let dy = i32(slot / side) - radius;
         let at = prediction + u * f32(dx) + v * f32(dy);
-        let candidate = evaluate(at, prediction, u, v, module_max, limit, core);
+        let candidate = evaluate(at, prediction, u, v, module_max, limit, core, historical);
         if candidate.ok && (!mine.ok || candidate.distance < mine.distance) {
             mine = candidate;
         }

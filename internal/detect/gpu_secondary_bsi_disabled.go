@@ -25,6 +25,6 @@ func gpuSecondaryBSIShaderSource(string) string { return "" }
 
 func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error { return nil }
 
-func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(*vulki.Recorder, int, wire.Variant) error {
+func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(*vulki.Recorder, int, int, wire.Variant) error {
 	return nil
 }
