@@ -15,7 +15,7 @@ const (
 	gpuSecondaryIndirectWords = 15
 	gpuSecondaryControlRoot   = 1
 	gpuSecondaryControlStage  = 44
-	gpuSecondaryControlSearch = 110
+	gpuSecondaryControlLast   = 110
 	gpuSecondaryRetainedBytes = gpuSecondaryIndirectWords * 4
 	gpuSecondaryBufferCount   = 1
 	// gpuSecondaryRootStride is the slot distance between two geometry
@@ -275,10 +275,13 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 	return nil
 }
 
-// recordSecondaryBSIRoot records one variant's docked-secondary queue. The
-// device runs it for the first admitted root among roots slots from
-// firstSlot, gpuSecondaryRootStride apart, in the order the host tries them;
-// the other roots keep no secondaries.
+// recordSecondaryBSIRoot records one variant's docked-secondary queue over its
+// roots slots from firstSlot, gpuSecondaryRootStride apart. The device works
+// through every admitted root in the order the host tries them, one tree after
+// another, so each candidate reaches the host's comparison complete or failed.
+// The queue runs a fixed number of iterations: one per secondary the result
+// pool can hold, plus the one per root that closes its tree. Roots it does not
+// reach before then keep no secondaries.
 func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 	recorder *vulki.Recorder,
 	firstSlot int,
@@ -307,7 +310,7 @@ func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 		},
 		vulki.FillRegion{
 			Buffer: resident.primaryResultControl,
-			Offset: uint64((base + gpuSecondaryControlSearch) * 4), Size: 4, Value: uint32(roots),
+			Offset: uint64((base + gpuSecondaryControlLast) * 4), Size: 4, Value: uint32(lastSlot),
 		},
 	); err != nil {
 		return fmt.Errorf("jabcode: select resident GPU BSI secondary roots: %w", err)
@@ -370,7 +373,7 @@ func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(
 		return nil
 	}
 
-	for range gpuSecondaryResultSlots {
+	for range gpuSecondaryResultSlots + roots {
 		if err := recorder.Dispatch(
 			resident.secondaryBSIPrepareKernel,
 			resident.secondaryBSIPrepareBindings,

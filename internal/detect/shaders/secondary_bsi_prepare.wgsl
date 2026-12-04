@@ -60,7 +60,7 @@ const CONTROL_ACTIVE: u32 = 15u;
 const CONTROL_PATTERNS: u32 = 16u;
 const CONTROL_UNIT: u32 = 40u;
 const CONTROL_MAP: u32 = 48u;
-const CONTROL_ROOT_SEARCH: u32 = 110u;
+const CONTROL_ROOT_LAST: u32 = 110u;
 
 const PARAM_WIDTH: u32 = 0u;
 const PARAM_HEIGHT: u32 = 1u;
@@ -128,21 +128,31 @@ fn root_admitted(base: u32) -> bool {
         result[base + RESULT_PAYLOAD_STATUS] == PAYLOAD_OK;
 }
 
-// One queue serves every geometry alternative of a variant: its first
-// iteration resolves the search to the first admitted root, in the slot order
-// the host tries candidates in. Without one the search stays on its first
-// slot, which the admission check below then fails.
-fn select_root() {
-    let count = control[control_at(CONTROL_ROOT_SEARCH)];
-    control[control_at(CONTROL_ROOT_SEARCH)] = 0u;
-    let first = control[control_at(CONTROL_ROOT_SLOT)];
-    for (var k = 0u; k < count; k += 1u) {
-        let slot = first + k * ROOT_STRIDE;
-        if root_admitted(primary_base(slot)) {
+// One queue serves every geometry alternative of a variant. resolve_root
+// leaves the root slot on the root this iteration serves: the current one
+// while its tree is open, otherwise the next admitted root in the slot order
+// the host tries candidates in. Every admitted root's tree is evaluated, not
+// just the first, so the host can still compare complete candidates. It
+// returns false once no open root is left.
+fn resolve_root() -> bool {
+    let current = control[control_at(CONTROL_ROOT_SLOT)];
+    let last = control[control_at(CONTROL_ROOT_LAST)];
+    for (var slot = current; slot <= last; slot += ROOT_STRIDE) {
+        if slot != current {
+            control[control_at(CONTROL_INDEX)] = 0u;
+            control[control_at(CONTROL_HOST_CURSOR)] = 0u;
+            control[control_at(CONTROL_POSITION_CURSOR)] = 0u;
+        }
+        let base = primary_base(slot);
+        let state = result[base + RESULT_SECONDARY_STATE];
+        if state != STATE_COMPLETE && state != STATE_FAILED &&
+            (control[control_at(CONTROL_INDEX)] != 0u || root_admitted(base)) {
             control[control_at(CONTROL_ROOT_SLOT)] = slot;
-            return;
+            return true;
         }
     }
+    control[control_at(CONTROL_ROOT_SLOT)] = last;
+    return false;
 }
 
 fn fail(root: u32) {
@@ -267,25 +277,15 @@ fn main() {
     align[PARAM_NAPY] = 0u;
     control[control_at(CONTROL_ACTIVE)] = 0u;
 
-    if control[control_at(CONTROL_INDEX)] == 0u {
-        select_root();
+    if !resolve_root() {
+        return;
     }
     let root = primary_base(control[control_at(CONTROL_ROOT_SLOT)]);
-    let state = result[root + RESULT_SECONDARY_STATE];
-    if state == STATE_COMPLETE || state == STATE_FAILED {
-        return;
-    }
     if control[control_at(CONTROL_INDEX)] == 0u {
         control[control_at(CONTROL_POOL_START)] = control[control_at(CONTROL_POOL_COUNT)];
-    }
-    let profile = result[root + RESULT_PROFILE];
-    if !root_admitted(root) {
-        fail(root);
-        return;
-    }
-    if control[control_at(CONTROL_INDEX)] == 0u {
         control[control_at(CONTROL_INDEX)] = 1u;
     }
+    let profile = result[root + RESULT_PROFILE];
     var host = control[control_at(CONTROL_HOST_CURSOR)];
     var position = control[control_at(CONTROL_POSITION_CURSOR)];
     let next = control[control_at(CONTROL_INDEX)];
