@@ -82,6 +82,7 @@ func gpuPrimaryBatchSecondFamily(
 		if err != nil {
 			return PrimaryBatchSecondFamily{}, err
 		}
+		unfinished := false
 		for index := range attempts {
 			rootSlot := gpuPrimaryResultFamilySlots + attempts[index].Slot
 			root, ok := gpuPrimaryResultSlotBytes(out, rootSlot)
@@ -92,6 +93,16 @@ func gpuPrimaryBatchSecondFamily(
 			state, _ := gpuPrimaryResultWord(root, gpuPrimaryResultSecondaryState)
 			switch state {
 			case gpuSecondaryStateUnavailable:
+				// The shared queue ran out before closing this root. One that
+				// docks nothing needs no queue and is complete as it stands; one
+				// that docks secondaries is a candidate nobody judged.
+				if attempts[index].Result.PayloadOK {
+					if attempts[index].Result.Metadata.DockedPosition == 0 {
+						attempts[index].Result.SecondariesComplete = true
+					} else {
+						unfinished = true
+					}
+				}
 			case gpuSecondaryStateComplete:
 				secondaries, err := gpuSecondaryResults(out, rootSlot, attempts[index].Variant)
 				if err != nil {
@@ -106,6 +117,12 @@ func gpuPrimaryBatchSecondFamily(
 			}
 		}
 		family.Attempts = attempts
+		// A winner chosen while another candidate's tree is still open could be
+		// one a conflicting complete message would have overruled, so the batch
+		// has not judged this family.
+		if unfinished {
+			family.Weighed = false
+		}
 	}
 	if !family.Have {
 		if len(family.Attempts) != 0 {

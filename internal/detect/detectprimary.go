@@ -97,9 +97,10 @@ type PrimaryBatchSecondFamily struct {
 	Attempts []PrimaryBatchAttempt
 	Have     bool
 	// Weighed is this family's own coverage verdict, independent of the current
-	// family's: no decline, and either a consistent selection or every prepared
-	// pass admitted. Where it is false the batch has not judged the family, and
-	// its silence must not stand in for a locate.
+	// family's: no decline, either a consistent selection or every prepared pass
+	// admitted, and no decoded candidate whose docked-secondary tree was left
+	// open. Where it is false the batch has not judged the family, and its
+	// silence must not stand in for a locate.
 	Weighed bool
 	// Admitted is the set of prepared passes this family actually weighed, one
 	// bit per pass, which is what Weighed is decided from.
