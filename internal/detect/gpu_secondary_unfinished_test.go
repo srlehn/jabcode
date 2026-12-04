@@ -11,20 +11,37 @@ import (
 )
 
 // TestGPUSecondFamilyUnfinishedTreeLeavesFamilyUnjudged holds the host to what
-// a shared secondary queue that ran out can and cannot prove. Here the first
-// geometry's tree failed late and the queue never reached the second root. A
-// second root that docks secondaries is a candidate nobody judged, so no
-// winner may be taken from the batch; one that docks nothing needs no queue and
-// takes part as a complete candidate.
+// a shared secondary queue can and cannot prove. A root the queue never reached
+// after an earlier tree failed late, or one whose tree the result pool held by
+// an earlier complete candidate cut off, is a candidate nobody judged: it
+// could carry a conflicting message, so no winner may be taken from the batch.
+// A root that docks nothing needs no queue and takes part as complete.
 func TestGPUSecondFamilyUnfinishedTreeLeavesFamilyUnjudged(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		docked   uint32
-		weighed  bool
-		complete bool
+		name          string
+		firstDocked   uint32
+		firstState    uint32
+		firstComplete bool
+		docked        uint32
+		state         uint32
+		weighed       bool
+		complete      bool
 	}{
-		{"an unreached root docking a secondary", 0x1, false, false},
-		{"an unreached root docking nothing", 0, true, true},
+		{
+			"an unreached root docking a secondary after a late failure",
+			0x1, gpuSecondaryStateFailed, false,
+			0x1, gpuSecondaryStateUnavailable, false, false,
+		},
+		{
+			"an unreached root docking nothing after a late failure",
+			0x1, gpuSecondaryStateFailed, false,
+			0, gpuSecondaryStateUnavailable, true, true,
+		},
+		{
+			"a root the pool cut off after a complete candidate",
+			0, gpuSecondaryStateComplete, true,
+			0x1, gpuSecondaryStateExhausted, false, false,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := make([]byte, gpuPrimaryResultBatchBytes)
@@ -63,8 +80,8 @@ func TestGPUSecondFamilyUnfinishedTreeLeavesFamilyUnjudged(t *testing.T) {
 					put(at+5, 1)
 				}
 			}
-			root(0, 0x1, gpuSecondaryStateFailed)
-			root(1, tc.docked, gpuSecondaryStateUnavailable)
+			root(0, tc.firstDocked, tc.firstState)
+			root(1, tc.docked, tc.state)
 
 			section := gpuPrimaryResultBSIStatus
 			put(section+gpuFinderDecisionHave, 1)
@@ -91,11 +108,11 @@ func TestGPUSecondFamilyUnfinishedTreeLeavesFamilyUnjudged(t *testing.T) {
 			if family.Weighed != tc.weighed {
 				t.Errorf("family weighed = %v, want %v", family.Weighed, tc.weighed)
 			}
-			if family.Attempts[0].Result.SecondariesComplete {
-				t.Error("the root whose tree failed reports a complete tree")
+			if got := family.Attempts[0].Result.SecondariesComplete; got != tc.firstComplete {
+				t.Errorf("first root complete = %v, want %v", got, tc.firstComplete)
 			}
 			if got := family.Attempts[1].Result.SecondariesComplete; got != tc.complete {
-				t.Errorf("unreached root complete = %v, want %v", got, tc.complete)
+				t.Errorf("second root complete = %v, want %v", got, tc.complete)
 			}
 		})
 	}

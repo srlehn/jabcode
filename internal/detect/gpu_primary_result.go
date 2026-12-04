@@ -95,6 +95,9 @@ const (
 	gpuSecondaryStateUnavailable = iota
 	gpuSecondaryStateComplete
 	gpuSecondaryStateFailed
+	// gpuSecondaryStateExhausted closes a tree the shared result pool cut off,
+	// which is not a verdict on the tree.
+	gpuSecondaryStateExhausted
 )
 
 const gpuPrimaryBatchStateWords = gpuFinderDecisionPatterns

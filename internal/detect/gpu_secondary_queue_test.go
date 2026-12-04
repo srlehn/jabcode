@@ -71,51 +71,70 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 	root := func(geometry int) int {
 		return gpuPrimaryResultFamilySlots + geometry*gpuSecondaryRootStride
 	}
-	batch := make([]byte, ctx.resident.primaryResult.Size())
-	put := func(slot, word int, value uint32) {
-		binary.LittleEndian.PutUint32(batch[(slot*gpuPrimaryResultWords+word)*4:], value)
-	}
-	admit := func(slot int, docked uint32) {
-		put(slot, 0, gpuPrimaryResultMagic)
-		put(slot, 1, gpuPrimaryResultVersion)
-		put(slot, gpuPrimaryResultProfile, gpuMetadataProfile(wire.BSI))
-		put(slot, gpuPrimaryResultDockedPosition, docked)
-	}
-	// The first root docks a secondary but carries no finder geometry, so its
-	// tree fails on its first edge. The second is not admitted at all. The
-	// next two dock nothing, so each completes on its own.
-	admit(root(0), 0x1)
-	admit(root(2), 0)
-	admit(root(3), 0)
-	if err := ctx.resident.primaryResult.Upload(batch); err != nil {
-		t.Fatal(err)
-	}
-	recorder, err := device.NewRecorder()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ctx.resident.recordSecondaryBSIRoot(
-		recorder, root(0), gpuFinderDecisionMaxAlts+1, wire.BSI,
-	); err != nil {
-		_ = recorder.Close()
-		t.Fatal(err)
-	}
-	if err := submitAndWait(recorder); err != nil {
-		t.Fatal(err)
-	}
-	if err := ctx.resident.primaryResult.Download(batch); err != nil {
-		t.Fatal(err)
-	}
-	want := map[int]uint32{
-		0: gpuSecondaryStateFailed,
-		1: gpuSecondaryStateUnavailable,
-		2: gpuSecondaryStateComplete,
-		3: gpuSecondaryStateComplete,
-	}
-	for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
-		at := (root(geometry)*gpuPrimaryResultWords + gpuPrimaryResultSecondaryState) * 4
-		if got := binary.LittleEndian.Uint32(batch[at:]); got != want[geometry] {
-			t.Errorf("geometry %d secondary state = %d, want %d", geometry, got, want[geometry])
+	// run admits the given roots with their docked masks, starts the queue
+	// with poolHeld result slots already taken by earlier roots, and checks
+	// the state every geometry closes in.
+	run := func(name string, poolHeld uint32, docked map[int]uint32, want map[int]uint32) {
+		batch := make([]byte, ctx.resident.primaryResult.Size())
+		put := func(slot, word int, value uint32) {
+			binary.LittleEndian.PutUint32(batch[(slot*gpuPrimaryResultWords+word)*4:], value)
+		}
+		for geometry, mask := range docked {
+			put(root(geometry), 0, gpuPrimaryResultMagic)
+			put(root(geometry), 1, gpuPrimaryResultVersion)
+			put(root(geometry), gpuPrimaryResultProfile, gpuMetadataProfile(wire.BSI))
+			put(root(geometry), gpuPrimaryResultDockedPosition, mask)
+		}
+		if err := ctx.resident.primaryResult.Upload(batch); err != nil {
+			t.Fatal(err)
+		}
+		if err := ctx.resident.primaryResultControl.UploadAt(
+			uint64(gpuSecondaryControlBase*4), binary.LittleEndian.AppendUint32(nil, poolHeld),
+		); err != nil {
+			t.Fatal(err)
+		}
+		recorder, err := device.NewRecorder()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ctx.resident.recordSecondaryBSIRoot(
+			recorder, root(0), gpuFinderDecisionMaxAlts+1, wire.BSI,
+		); err != nil {
+			_ = recorder.Close()
+			t.Fatal(err)
+		}
+		if err := submitAndWait(recorder); err != nil {
+			t.Fatal(err)
+		}
+		if err := ctx.resident.primaryResult.Download(batch); err != nil {
+			t.Fatal(err)
+		}
+		for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
+			at := (root(geometry)*gpuPrimaryResultWords + gpuPrimaryResultSecondaryState) * 4
+			if got := binary.LittleEndian.Uint32(batch[at:]); got != want[geometry] {
+				t.Errorf("%s: geometry %d secondary state = %d, want %d",
+					name, geometry, got, want[geometry])
+			}
 		}
 	}
+
+	// The first root docks a secondary but carries no finder geometry, so its
+	// tree fails on its first edge. Geometry 1 is not admitted at all. The next
+	// two dock nothing, so each completes on its own.
+	run("a failed tree before two complete ones", 0,
+		map[int]uint32{0: 0x1, 2: 0, 3: 0},
+		map[int]uint32{
+			0: gpuSecondaryStateFailed,
+			2: gpuSecondaryStateComplete,
+			3: gpuSecondaryStateComplete,
+		})
+	// With the pool already held, a docking tree cannot take a slot. That is
+	// not a verdict on the tree, so it closes as exhausted rather than failed,
+	// and the childless root after it still completes.
+	run("a tree the held pool cuts off", gpuSecondaryResultSlots,
+		map[int]uint32{0: 0x1, 1: 0},
+		map[int]uint32{
+			0: gpuSecondaryStateExhausted,
+			1: gpuSecondaryStateComplete,
+		})
 }

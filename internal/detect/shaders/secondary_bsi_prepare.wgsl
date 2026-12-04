@@ -84,8 +84,12 @@ const INDIRECT_NEAR_REDUCE: u32 = 3u;
 const INDIRECT_NEAR_FINISH: u32 = 6u;
 const INDIRECT_WORDS: u32 = 15u;
 
+const STATE_OPEN: u32 = 0u;
 const STATE_COMPLETE: u32 = 1u;
 const STATE_FAILED: u32 = 2u;
+// The tree was cut off by the result pool that earlier roots hold, which says
+// nothing about the tree itself.
+const STATE_EXHAUSTED: u32 = 3u;
 
 @group(0) @binding(0) var<storage, read_write> result: array<u32>;
 @group(0) @binding(1) var<storage, read_write> control: array<u32>;
@@ -145,7 +149,7 @@ fn resolve_root() -> bool {
         }
         let base = primary_base(slot);
         let state = result[base + RESULT_SECONDARY_STATE];
-        if state != STATE_COMPLETE && state != STATE_FAILED &&
+        if state == STATE_OPEN &&
             (control[control_at(CONTROL_INDEX)] != 0u || root_admitted(base)) {
             control[control_at(CONTROL_ROOT_SLOT)] = slot;
             return true;
@@ -155,10 +159,14 @@ fn resolve_root() -> bool {
     return false;
 }
 
-fn fail(root: u32) {
-    result[root + RESULT_SECONDARY_STATE] = STATE_FAILED;
+fn close_root(root: u32, state: u32) {
+    result[root + RESULT_SECONDARY_STATE] = state;
     control[control_at(CONTROL_POOL_COUNT)] = control[control_at(CONTROL_POOL_START)];
     control[control_at(CONTROL_ACTIVE)] = 0u;
+}
+
+fn fail(root: u32) {
+    close_root(root, STATE_FAILED);
 }
 
 fn point(base: u32, pattern: u32) -> vec2<f32> {
@@ -317,8 +325,12 @@ fn main() {
         position = 0u;
     }
     let pool = control[control_at(CONTROL_POOL_COUNT)];
-    if pool >= RESULT_SECONDARY_SLOTS || next > RESULT_SECONDARY_SLOTS {
+    if next > RESULT_SECONDARY_SLOTS {
         fail(root);
+        return;
+    }
+    if pool >= RESULT_SECONDARY_SLOTS {
+        close_root(root, STATE_EXHAUSTED);
         return;
     }
     control[control_at(CONTROL_POOL_COUNT)] = pool + 1u;

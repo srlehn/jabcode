@@ -103,6 +103,8 @@ func gpuPrimaryBatchSecondFamily(
 						unfinished = true
 					}
 				}
+			case gpuSecondaryStateExhausted:
+				unfinished = unfinished || attempts[index].Result.PayloadOK
 			case gpuSecondaryStateComplete:
 				secondaries, err := gpuSecondaryResults(out, rootSlot, attempts[index].Variant)
 				if err != nil {
@@ -117,7 +119,7 @@ func gpuPrimaryBatchSecondFamily(
 			}
 		}
 		family.Attempts = attempts
-		// A winner chosen while another candidate's tree is still open could be
+		// A winner chosen while another candidate's tree is unfinished could be
 		// one a conflicting complete message would have overruled, so the batch
 		// has not judged this family.
 		if unfinished {
