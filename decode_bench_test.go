@@ -8,9 +8,8 @@ import (
 	"os"
 	"testing"
 
-	_ "golang.org/x/image/webp"
-
 	_ "github.com/gen2brain/heic"
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 )
 
 // benchmarkDecode encodes once and measures repeated decodes of the same image.

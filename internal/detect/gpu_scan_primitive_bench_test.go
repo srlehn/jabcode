@@ -14,8 +14,8 @@ import (
 
 	// The capture corpus is WebP, so a harness that reads a real frame needs
 	// the decoders the CLI registers rather than only the standard two.
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/webp"
 
 	"github.com/srlehn/jabcode/internal/core"
 

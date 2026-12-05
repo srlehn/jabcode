@@ -16,12 +16,10 @@ import (
 	"time"
 
 	_ "golang.org/x/image/tiff"
-	_ "golang.org/x/image/vp8"
-	_ "golang.org/x/image/vp8l"
-	_ "golang.org/x/image/webp"
 
 	_ "github.com/gen2brain/avif"
 	_ "github.com/gen2brain/heic"
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 	"github.com/spf13/pflag"
 
 	"github.com/srlehn/jabcode"

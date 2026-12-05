@@ -12,8 +12,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 
-	_ "golang.org/x/image/webp"
-
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 	"github.com/srlehn/vulki"
 
 	"github.com/srlehn/jabcode/internal/core"

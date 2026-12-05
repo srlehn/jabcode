@@ -13,7 +13,7 @@ import (
 	"slices"
 	"testing"
 
-	_ "golang.org/x/image/webp"
+	_ "github.com/kolesa-team/go-webp/v2/webp"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
