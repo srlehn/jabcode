@@ -405,7 +405,7 @@ func runDecode(args []string) error {
 	}
 	var timed bytes.Buffer
 	if wantTime {
-		times := decodeTimes{image: imageTime, decode: decodeTime}
+		times := decodeTimes{image: imageTime, decode: decodeTime, payload: len(data)}
 		if wantWarm {
 			// A second read of the same frame pays none of the one-time device
 			// setup and first-use costs the first may have waited on, so it is
@@ -496,6 +496,9 @@ func writeFormat(w io.Writer, report read.RouteReport) {
 // --time-warm ran the second read.
 type decodeTimes struct {
 	image, decode, warm, total time.Duration
+	// payload is the decoded payload's length, what one frame of a stream
+	// carries.
+	payload int
 	// warmRead says the warm read returned the first read's payload, which is
 	// what makes its time a frame rate.
 	warmRead bool
@@ -503,7 +506,8 @@ type decodeTimes struct {
 
 // write lays the times out like bash's time builtin, so the block reads the
 // same as the shell's own beside it. fps is the warm read's rate, the only one
-// a stream would see, and is left out where there is none.
+// a stream would see, and rate the payload data that frame rate carries; both
+// are left out where there is no frame rate.
 func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "image\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
 	if t.warm > 0 {
@@ -511,9 +515,28 @@ func (t decodeTimes) write(w io.Writer) {
 	}
 	fmt.Fprintf(w, "total\t%s\n", shellTime(t.total))
 	if t.warmRead {
-		fps := strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(t.warm)), ".", ",", 1)
-		fmt.Fprintf(w, "fps\t%s\n", fps)
+		fps := float64(time.Second) / float64(t.warm)
+		fmt.Fprintf(w, "fps\t%s\nrate\t%s\n", decimalComma(fps), byteRate(float64(t.payload)*fps))
 	}
+}
+
+// byteRate writes bytes per second in the largest binary unit that keeps the
+// number at least one. The unit is glued on, as in bash's 0m0,040s, so the
+// value stays one whitespace-separated field.
+func byteRate(r float64) string {
+	unit := "B/s"
+	for _, next := range []string{"KiB/s", "MiB/s"} {
+		if r < 1024 {
+			break
+		}
+		r /= 1024
+		unit = next
+	}
+	return decimalComma(r) + unit
+}
+
+func decimalComma(v float64) string {
+	return strings.Replace(fmt.Sprintf("%.1f", v), ".", ",", 1)
 }
 
 // shellTime formats d as bash's time builtin does: minutes, then seconds to the
@@ -547,8 +570,9 @@ flags:
   -f, --format            write the decoded code's format to stderr
   -t, --time              write decode times to stderr, last
       --time-warm         also time a second decode of the same image, the
-                          warm per-frame cost, with its rate as fps; doubles
-                          the decode work, implies --time
+                          warm per-frame cost, with its rate as fps and the
+                          payload data rate at that fps; doubles the decode
+                          work, implies --time
   -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag
       --timing            write coarse decode phase timings to stderr
