@@ -23,6 +23,6 @@ func gpuSecondaryBSIShaderSource(string) string { return "" }
 
 func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error { return nil }
 
-func (resident *gpuResidentBinarizer) recordSecondaryQueue(*vulki.Recorder, int, int, int) error {
+func (resident *gpuResidentBinarizer) recordSecondaryQueue(*vulki.Recorder, int, int, int, bool) error {
 	return nil
 }

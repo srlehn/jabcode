@@ -283,11 +283,13 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 // candidate reaches the host's comparison complete or failed. The queue runs a
 // fixed number of iterations: one per secondary the result pool can hold, plus
 // one per possible root to close its tree. Roots it does not reach before then
-// keep no secondaries.
+// keep no secondaries. metadata says whether a BSI variant is queued at all;
+// without one the gate could never open, so the walk is not recorded.
 func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 	recorder *vulki.Recorder,
 	firstSlot, lastSlot int,
 	roots int,
+	metadata bool,
 ) error {
 	if roots < 1 || firstSlot < 0 || lastSlot < firstSlot ||
 		lastSlot >= gpuPrimaryResultBatchSlots {
@@ -370,6 +372,39 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		}
 		return nil
 	}
+	// The cross kernel opens the metadata sampler and the metadata gate for
+	// BSI secondaries only.
+	metadataWalk := func() error {
+		if err := recorder.DispatchIndirect(
+			resident.sampleKernel, resident.sampleBindings,
+			resident.secondaryIndirect, 9*4,
+		); err != nil {
+			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary metadata sampler: %w", err)
+		}
+		if err := recorder.Barrier(resident.sampleResult); err != nil {
+			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary metadata sample: %w", err)
+		}
+		for _, part := range []struct {
+			stage      uint32
+			name       string
+			correction uint32
+		}{
+			{0, "metadata Part I", gpuMetadataCorrectionPartI},
+			{1, "metadata Part II", gpuMetadataCorrectionPartII},
+			{2, "metadata Part III", gpuMetadataCorrectionPartIII},
+		} {
+			if err := metadataStage(part.stage, part.name); err != nil {
+				return err
+			}
+			if err := resident.recordMetadataCorrectionAt(
+				recorder, part.correction, resident.secondaryIndirect,
+				gpuSecondaryIndirectMetadataActive,
+			); err != nil {
+				return err
+			}
+		}
+		return metadataStage(3, "metadata fields")
+	}
 
 	for range gpuSecondaryResultSlots + roots {
 		if err := recorder.Dispatch(
@@ -403,38 +438,10 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary cross sample: %w", err)
 		}
-		// The cross kernel opens the metadata sampler and the metadata gate for
-		// BSI secondaries only.
-		if err := recorder.DispatchIndirect(
-			resident.sampleKernel, resident.sampleBindings,
-			resident.secondaryIndirect, 9*4,
-		); err != nil {
-			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary metadata sampler: %w", err)
-		}
-		if err := recorder.Barrier(resident.sampleResult); err != nil {
-			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary metadata sample: %w", err)
-		}
-		for _, part := range []struct {
-			stage      uint32
-			name       string
-			correction uint32
-		}{
-			{0, "metadata Part I", gpuMetadataCorrectionPartI},
-			{1, "metadata Part II", gpuMetadataCorrectionPartII},
-			{2, "metadata Part III", gpuMetadataCorrectionPartIII},
-		} {
-			if err := metadataStage(part.stage, part.name); err != nil {
+		if metadata {
+			if err := metadataWalk(); err != nil {
 				return err
 			}
-			if err := resident.recordMetadataCorrectionAt(
-				recorder, part.correction, resident.secondaryIndirect,
-				gpuSecondaryIndirectMetadataActive,
-			); err != nil {
-				return err
-			}
-		}
-		if err := metadataStage(3, "metadata fields"); err != nil {
-			return err
 		}
 
 		if err := recordGPUOneWorkgroup(

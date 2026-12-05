@@ -4,6 +4,7 @@ package detect
 
 import (
 	"encoding/binary"
+	"math"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -18,7 +19,11 @@ import (
 // not stop the roots after it, and every admitted root must reach the host
 // closed: the host compares complete candidates, and a root the queue skipped
 // could not take part in that comparison.
-func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
+// newSecondaryQueueContext leases a route context whose resident graph,
+// secondary queue included, has been built by one batch over a blank frame.
+// Its results are the test's to overwrite.
+func newSecondaryQueueContext(t *testing.T) (*vulki.Device, *gpuRouteContext) {
+	t.Helper()
 	device, err := vulki.Open()
 	if err != nil {
 		t.Skipf("Vulkan unavailable: %v", err)
@@ -44,16 +49,14 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer session.leave()
+	t.Cleanup(session.leave)
 	retained := workspace.ladder.levels[0]
 	ctx, err := workspace.contexts.acquire(retained.width, retained.height, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer workspace.contexts.release(ctx)
+	t.Cleanup(func() { workspace.contexts.release(ctx) })
 
-	// A batch over the blank frame builds the resident graph the queue records
-	// into; its own result is overwritten below.
 	families := FinderFamilyCurrent.Mask() | FinderFamilyBSI.Mask()
 	if _, err := ctx.bufferPrimaryBatchDetector(
 		retained.buffer, retained.width, retained.height,
@@ -67,6 +70,11 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+	return device, ctx
+}
+
+func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
+	device, ctx := newSecondaryQueueContext(t)
 
 	// Root slots are keyed by their offset from the first historical slot:
 	// geometry*gpuSecondaryRootStride plus the variant, BSI first.
@@ -101,7 +109,7 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := ctx.resident.recordSecondaryQueue(
-			recorder, root(0), root(slots-1), (gpuFinderDecisionMaxAlts+1)*len(variants),
+			recorder, root(0), root(slots-1), (gpuFinderDecisionMaxAlts+1)*len(variants), true,
 		); err != nil {
 			_ = recorder.Close()
 			t.Fatal(err)
@@ -150,4 +158,115 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 			1: gpuSecondaryStateComplete,
 			2: gpuSecondaryStateComplete,
 		})
+}
+
+// TestGPUSecondaryCrossGatesMetadataByVariant holds the one queue to each
+// variant's pipeline. The metadata walk is recorded for every iteration and
+// only the cross kernel's gates keep it from a pre-v2 C secondary, which
+// carries no metadata and whose record prepare has already written: the walk
+// would overwrite it. Given two found near patterns, the cross kernel must open
+// the ordinary stages for both variants and the metadata sampler and walk for
+// BSI alone.
+func TestGPUSecondaryCrossGatesMetadataByVariant(t *testing.T) {
+	_, ctx := newSecondaryQueueContext(t)
+	resident := ctx.resident
+	words := func(values ...uint32) []byte {
+		out := make([]byte, 4*len(values))
+		for index, value := range values {
+			binary.LittleEndian.PutUint32(out[index*4:], value)
+		}
+		return out
+	}
+	f := math.Float32bits
+	slot := gpuPrimaryResultFamilySlots
+	const (
+		indirectActive   = 3
+		indirectMetadata = 9
+		indirectWalk     = gpuSecondaryIndirectMetadataActive / 4
+	)
+	for _, tc := range []struct {
+		name         string
+		variant      wire.Variant
+		metadataOpen bool
+	}{
+		{"BSI", wire.BSI, true},
+		{"pre-v2 C", wire.PreV2C, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The root is its own host: four finder centres, a side, a profile.
+			host := make([]uint32, gpuPrimaryResultWords)
+			host[gpuPrimaryResultProfile] = gpuMetadataProfile(tc.variant)
+			host[gpuPrimaryResultSideX] = 21
+			host[gpuPrimaryResultSideY] = 21
+			for pattern, centre := range [][2]float32{{100, 100}, {200, 100}, {200, 200}, {100, 200}} {
+				at := gpuPrimaryResultPatterns + pattern*gpuFinderFoldPatternWords
+				host[at+2] = f(centre[0])
+				host[at+3] = f(centre[1])
+			}
+			if err := resident.primaryResult.UploadAt(
+				uint64(slot*gpuPrimaryResultWords*4), words(host...),
+			); err != nil {
+				t.Fatal(err)
+			}
+			control := make([]uint32, gpuSecondaryControlWords)
+			control[gpuSecondaryControlRoot] = uint32(slot)
+			control[9], control[10] = 1, 2 // near patterns
+			control[14] = 3                // docked position
+			control[15] = 1                // active
+			if err := resident.primaryResultControl.UploadAt(
+				uint64(gpuSecondaryControlBase*4), words(control...),
+			); err != nil {
+				t.Fatal(err)
+			}
+			// Two found near alignment patterns: found, centre, module, direction.
+			if err := resident.alignCells.UploadAt(0, words(
+				1, f(300), f(100), f(4), 0, 0,
+				1, f(300), f(200), f(4), 0, 0,
+			)); err != nil {
+				t.Fatal(err)
+			}
+			stale := make([]uint32, gpuSecondaryIndirectWords)
+			for index := range stale {
+				stale[index] = 0xdeadbeef
+			}
+			if err := resident.secondaryIndirect.Upload(words(stale...)); err != nil {
+				t.Fatal(err)
+			}
+
+			recorder, err := resident.device.NewRecorder()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := recorder.Dispatch(
+				resident.secondaryBSICrossKernel, resident.secondaryBSICrossBindings,
+				vulki.Workgroups{X: 1, Y: 1, Z: 1},
+			); err != nil {
+				_ = recorder.Close()
+				t.Fatal(err)
+			}
+			if err := submitAndWait(recorder); err != nil {
+				t.Fatal(err)
+			}
+			indirect := make([]byte, gpuSecondaryIndirectWords*4)
+			if err := resident.secondaryIndirect.Download(indirect); err != nil {
+				t.Fatal(err)
+			}
+			groups := func(command int) uint32 {
+				return binary.LittleEndian.Uint32(indirect[command*4:])
+			}
+			if got := groups(indirectActive); got != 1 {
+				t.Errorf("ordinary stage gate = %d, want 1", got)
+			}
+			wantSample, wantWalk := uint32(0), uint32(0)
+			if tc.metadataOpen {
+				wantSample, wantWalk = 2, 1
+			}
+			if got := groups(indirectMetadata); got != wantSample {
+				t.Errorf("metadata sampler groups = %d, want %d", got, wantSample)
+			}
+			if got := groups(indirectWalk); got != wantWalk {
+				t.Errorf("metadata walk gate = %d, want %d", got, wantWalk)
+			}
+		})
+	}
 }

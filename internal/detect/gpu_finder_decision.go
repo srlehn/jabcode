@@ -4,6 +4,7 @@ package detect
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/srlehn/vulki"
 
@@ -989,6 +990,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			gpuPrimaryResultFamilySlots+gpuFinderDecisionMaxAlts*gpuSecondaryRootStride+
 				len(secondVariants)-1,
 			(gpuFinderDecisionMaxAlts+1)*len(secondVariants),
+			slices.Contains(secondVariants, wire.BSI),
 		); err != nil {
 			return nil, err
 		}
