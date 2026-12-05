@@ -1315,7 +1315,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	mode int,
-) error {
+) (err error) {
 	workspace, err := session.enter()
 	if err != nil {
 		return err
@@ -1363,7 +1363,13 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	// Declared after the context release above, so it runs first and no
 	// context goes back to the pool with work in flight.
 	var running *gpuRunningPrimaryLevel
-	defer func() { _ = running.finish() }()
+	defer func() {
+		// Only an early return leaves a level running. Its device failure is
+		// reported beside the error that cut the batch short.
+		if finishErr := running.finish(); finishErr != nil {
+			err = errors.Join(err, finishErr)
+		}
+	}()
 	for ordinal := range workspace.levelCount {
 		level := workspace.levelCount - 1 - ordinal
 		retained := workspace.ladder.levels[level]
@@ -1404,6 +1410,9 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 		phaseprobe.Markf("pyramid.primary_batch.fold.end", "level=%d error=false", level)
 		recording, err := recorder.Seal()
 		if err != nil {
+			// Seal can refuse before it takes the commands over, and the fold's
+			// bindings must not be released while the recorder still holds them.
+			_ = recorder.Close()
 			ctx.resident.settleFoldLocateBatch(false)
 			return fmt.Errorf("jabcode: seal GPU primary level %d: %w", level, err)
 		}
