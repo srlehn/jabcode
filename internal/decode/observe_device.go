@@ -161,6 +161,12 @@ func DecodePrimaryResult(
 		return core.Failure, true
 	}
 	if symbol.WireVariant == wire.BSI || symbol.WireVariant == wire.PreV2C {
+		// A pre-v2.0 C stream announces its own docking, which the device
+		// parsed and stripped from the payload, so it stands even where the
+		// default metadata above has none.
+		if symbol.WireVariant == wire.PreV2C {
+			symbol.Meta.DockedPosition = result.Metadata.DockedPosition
+		}
 		symbol.Data = append(symbol.Data[:0], result.Payload...)
 		return core.Success, true
 	}

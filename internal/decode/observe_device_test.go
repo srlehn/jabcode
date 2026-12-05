@@ -39,6 +39,29 @@ func TestDecodePrimaryResultKeepsHistoricalPayloadForSymbolAssembly(t *testing.T
 	}
 }
 
+// TestDecodePrimaryResultKeepsPreV2StreamDockingInDefaultMode holds a
+// defaulted pre-v2.0 C primary to the docking its stream announced. Default
+// mode loads no docking of its own, and taking that over the stream's read a
+// docked code as single and rejected the secondaries the device decoded.
+func TestDecodePrimaryResultKeepsPreV2StreamDockingInDefaultMode(t *testing.T) {
+	result := core.PrimaryDeviceResult{
+		Metadata: core.PrimaryMetadata{
+			Defaulted: true, NC: 2, Colors: 8, DockedPosition: 6,
+			Palette: make([]byte, 8*4*3),
+		},
+		Payload: []byte{1, 0, 1}, PayloadOK: true,
+		Evidence: core.PrimaryEvidence{Available: true, MetadataDefaultAllowed: true},
+	}
+	matrix := &core.Bitmap{Width: 21, Height: 21, Channels: 1}
+	symbol := &core.DecodedSymbol{WireVariant: wire.PreV2C}
+	ret, handled := DecodePrimaryResult(result, matrix, symbol)
+	if !handled || ret != core.Success || !symbol.Meta.DefaultMode ||
+		symbol.Meta.DockedPosition != 6 {
+		t.Fatalf("defaulted pre-v2.0 C result = handled %v ret %d default %v docked %d",
+			handled, ret, symbol.Meta.DefaultMode, symbol.Meta.DockedPosition)
+	}
+}
+
 // stubMetadataDevice answers with metadata a caller supplies, so the narrowing
 // this package does can be tested without a device.
 type stubMetadataDevice struct {

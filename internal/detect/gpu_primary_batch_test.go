@@ -58,6 +58,34 @@ func TestGPUHistoricalPrimaryResultExpandsPhysicalPalette(t *testing.T) {
 	}
 }
 
+// TestGPUPreV2PrimaryResultKeepsStreamDockingWhenDefaulted holds the docking a
+// pre-v2.0 C primary announces in its stream. Its metadata walk defaults
+// without Part II, so a parser that took docking from Part II alone read every
+// such primary as single and rejected the secondary tree the device decoded.
+func TestGPUPreV2PrimaryResultKeepsStreamDockingWhenDefaulted(t *testing.T) {
+	out := make([]byte, gpuPrimaryResultWords*4)
+	put := func(index int, value uint32) {
+		binary.LittleEndian.PutUint32(out[index*4:], value)
+	}
+	put(0, gpuPrimaryResultMagic)
+	put(1, gpuPrimaryResultVersion)
+	put(gpuPrimaryResultMetaStatus, gpuMetadataStatusDefault)
+	put(gpuPrimaryResultNC, 2)
+	put(gpuPrimaryResultColors, 8)
+	put(gpuPrimaryResultProfile, gpuMetadataProfilePreV2C)
+	put(gpuPrimaryResultDockedPosition, 0x8)
+	put(gpuPrimaryResultPaletteLen, 8*2*3)
+
+	walk, err := gpuPrimaryMetadataResult(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !walk.Defaulted || walk.DockedPosition != 0x8 {
+		t.Fatalf("pre-v2.0 C defaulted/docked = (%v, %#x), want (true, 0x8)",
+			walk.Defaulted, walk.DockedPosition)
+	}
+}
+
 func TestGPUPrimaryBatchParsesOneActiveFixedSlot(t *testing.T) {
 	out := make([]byte, gpuPrimaryResultBatchWords*4)
 	put := func(index int, value uint32) {

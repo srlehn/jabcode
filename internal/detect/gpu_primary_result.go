@@ -288,7 +288,15 @@ func gpuPrimaryMetadataResult(out []byte) (gpuMetadataWalk, error) {
 	}
 	sideX, _ := gpuPrimaryResultWord(out, gpuPrimaryResultSideX)
 	sideY, _ := gpuPrimaryResultWord(out, gpuPrimaryResultSideY)
-	return gpuMetadataResult(record, variant, image.Pt(int(sideX), int(sideY)))
+	walk, err := gpuMetadataResult(record, variant, image.Pt(int(sideX), int(sideY)))
+	// A pre-v2.0 C symbol announces its docked secondaries in its payload
+	// stream, not in Part II, and the packer writes what the stream announced.
+	// A defaulted walk never reaches Part II, yet the announcement stands.
+	if err == nil && variant == wire.PreV2C {
+		docked, _ := gpuPrimaryResultWord(out, gpuPrimaryResultDockedPosition)
+		walk.DockedPosition = int(docked)
+	}
+	return walk, err
 }
 
 func gpuPrimaryEvidenceResult(out []byte, metadata gpuMetadataWalk) (core.PrimaryEvidence, error) {
