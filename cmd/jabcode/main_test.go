@@ -340,21 +340,30 @@ func TestDecodeFormatReport(t *testing.T) {
 }
 
 func TestDecodeTimeReport(t *testing.T) {
+	times := decodeTimes{
+		image: 1500 * time.Microsecond, decode: 125 * time.Millisecond, total: 61234567 * time.Microsecond,
+	}
 	var out bytes.Buffer
-	decodeTimes{
-		image: 1500 * time.Microsecond, decode: 120 * time.Millisecond,
-		warm: 40 * time.Millisecond, total: 61234567 * time.Microsecond,
-	}.write(&out)
-	want := "\nimage\t0m0,002s\ndecode\t0m0,120s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\n"
+	times.write(&out)
+	want := "\nimage\t0m0,002s\ndecode\t0m0,125s\ntotal\t1m1,235s\nfps\t8,0\n"
 	if out.String() != want {
 		t.Fatalf("time report:\n%q\nwant:\n%q", out.String(), want)
+	}
+
+	// With a warm read, fps is that read's.
+	times.warm = 40 * time.Millisecond
+	out.Reset()
+	times.write(&out)
+	want = "\nimage\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\n"
+	if out.String() != want {
+		t.Fatalf("warm time report:\n%q\nwant:\n%q", out.String(), want)
 	}
 }
 
 func TestDecodeReportsAreAdvertised(t *testing.T) {
 	var out bytes.Buffer
 	decodeUsage(&out)
-	for _, flag := range []string{"--route", "--format", "--time", "--timing"} {
+	for _, flag := range []string{"--route", "--format", "--time", "--time-warm", "--timing"} {
 		if !strings.Contains(out.String(), flag) {
 			t.Errorf("decode usage omits %s:\n%s", flag, out.String())
 		}

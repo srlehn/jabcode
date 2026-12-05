@@ -283,6 +283,7 @@ func runDecode(args []string) error {
 	var wantTiming bool
 	var wantFormat bool
 	var wantTime bool
+	var wantWarm bool
 
 	fs := pflag.NewFlagSet("decode", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -290,6 +291,7 @@ func runDecode(args []string) error {
 	fs.BoolVarP(&wantRoute, "route", "r", false, "write the winning search route to stderr")
 	fs.BoolVarP(&wantFormat, "format", "f", false, "write the decoded code's format to stderr")
 	fs.BoolVarP(&wantTime, "time", "t", false, "write decode times to stderr")
+	fs.BoolVar(&wantWarm, "time-warm", false, "also time a second decode of the same image, implies --time")
 	fs.BoolVarP(&wantDiag, "diag", "d", false, "write diagnostics to stderr")
 	fs.StringVarP(&diagOut, "diag-out", "D", "", "diagnostic image output directory, implies --diag")
 	fs.StringSliceVar(&diagTypes, "diag-types", nil,
@@ -323,6 +325,9 @@ func runDecode(args []string) error {
 	}
 	if diagOut != "" {
 		wantDiag = true
+	}
+	if wantWarm {
+		wantTime = true
 	}
 	// A list of only unknown names would otherwise select nothing and write no
 	// images at all, which reads as a broken run rather than a typo.
@@ -385,14 +390,18 @@ func runDecode(args []string) error {
 			writeFormat(os.Stderr, report)
 		}
 		if wantTime {
-			// A second read of the same frame pays none of the one-time device
-			// setup and first-use costs the first may have waited on, so it is
-			// the per-frame cost a stream would see.
-			warmStart := time.Now()
-			_, _, _ = decodeOnce()
-			decodeTimes{
-				image: imageTime, decode: decodeTime, warm: time.Since(warmStart), total: time.Since(started),
-			}.write(os.Stderr)
+			times := decodeTimes{image: imageTime, decode: decodeTime}
+			if wantWarm {
+				// A second read of the same frame pays none of the one-time
+				// device setup and first-use costs the first may have waited
+				// on, so it is the per-frame cost a stream would see. It doubles
+				// the decode work, so only its own flag asks for it.
+				warmStart := time.Now()
+				_, _, _ = decodeOnce()
+				times.warm = time.Since(warmStart)
+			}
+			times.total = time.Since(started)
+			times.write(os.Stderr)
 		}
 	}
 	if err != nil {
@@ -437,17 +446,24 @@ func writeFormat(w io.Writer, report read.RouteReport) {
 	}
 }
 
-// decodeTimes is what --time reports about one read.
+// decodeTimes is what --time reports about one read. warm is zero unless
+// --time-warm ran the second read.
 type decodeTimes struct {
 	image, decode, warm, total time.Duration
 }
 
 // write lays the times out like bash's time builtin, so the block reads the
-// same as the shell's own beside it.
+// same as the shell's own beside it. fps comes from the warm read when there
+// is one, and otherwise from the first, which may include one-time setup.
 func (t decodeTimes) write(w io.Writer) {
-	fps := strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(t.warm)), ".", ",", 1)
-	fmt.Fprintf(w, "\nimage\t%s\ndecode\t%s\nwarm\t%s\ntotal\t%s\nfps\t%s\n",
-		shellTime(t.image), shellTime(t.decode), shellTime(t.warm), shellTime(t.total), fps)
+	fmt.Fprintf(w, "\nimage\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
+	frame := t.decode
+	if t.warm > 0 {
+		fmt.Fprintf(w, "warm\t%s\n", shellTime(t.warm))
+		frame = t.warm
+	}
+	fps := strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(frame)), ".", ",", 1)
+	fmt.Fprintf(w, "total\t%s\nfps\t%s\n", shellTime(t.total), fps)
 }
 
 // shellTime formats d as bash's time builtin does: minutes, then seconds to the
@@ -479,8 +495,10 @@ func decodeUsage(w io.Writer) {
 	fmt.Fprintln(w, "                          ISO/IEC 23634 support in this port is experimental")
 	fmt.Fprintln(w, "  -r, --route             write the winning search route to stderr")
 	fmt.Fprintln(w, "  -f, --format            write the decoded code's format to stderr")
-	fmt.Fprintln(w, "  -t, --time              write decode times to stderr; warm is a second,")
-	fmt.Fprintln(w, "                          timed-only decode of the same image")
+	fmt.Fprintln(w, "  -t, --time              write decode times to stderr")
+	fmt.Fprintln(w, "      --time-warm         also time a second decode of the same image, the")
+	fmt.Fprintln(w, "                          warm per-frame cost; doubles the decode work,")
+	fmt.Fprintln(w, "                          implies --time")
 	fmt.Fprintln(w, "  -d, --diag              write diagnostics to stderr")
 	fmt.Fprintln(w, "  -D, --diag-out dir      write diagnostic images, implies --diag")
 	fmt.Fprintln(w, "      --timing            write coarse decode phase timings to stderr")
