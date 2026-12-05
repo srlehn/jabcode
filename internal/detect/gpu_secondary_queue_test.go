@@ -57,13 +57,13 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 	families := FinderFamilyCurrent.Mask() | FinderFamilyBSI.Mask()
 	if _, err := ctx.bufferPrimaryBatchDetector(
 		retained.buffer, retained.width, retained.height,
-		IntensiveDetect, nil, families, nil, false,
+		IntensiveDetect, nil, families, nil, false, nil,
 	); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ctx.resident.foldLocateBatchResident(
 		[]wire.Variant{wire.ISO23634}, []wire.Variant{wire.BSI}, families,
-		nil, ctx.preparer, nil, 0,
+		nil, ctx.preparer, nil, 0, nil,
 	); err != nil {
 		t.Fatal(err)
 	}

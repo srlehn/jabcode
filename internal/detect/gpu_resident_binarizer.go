@@ -207,6 +207,11 @@ type gpuResidentBinarizer struct {
 	// report.
 	poolsStale bool
 
+	// foldTemporaries releases the per-call binding sets of a fold recorded into
+	// a caller's recorder. They cannot close while that recording is alive, so
+	// settleFoldLocateBatch runs them once it has completed or been discarded.
+	foldTemporaries []func()
+
 	histogramKernel            *vulki.Kernel
 	boundsKernel               *vulki.Kernel
 	balanceKernel              *vulki.Kernel
@@ -540,7 +545,7 @@ func (resident *gpuResidentBinarizer) Binarize(
 	scanChannels uint32,
 ) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
 	return resident.binarize(
-		input, width, height, blkThs, printLevels, scanChannels, false, nil, false,
+		input, width, height, blkThs, printLevels, scanChannels, false, nil, false, nil,
 	)
 }
 
@@ -634,16 +639,22 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 // BinarizePrimaryBatch derives the ordinary current-family control blocks on
 // the device. Width, height and the retained raw-record capacity are command
 // scalars; all stage-specific geometry and classification state stays resident.
+//
+// A non-nil into receives the commands instead of a submission of their own,
+// so the pyramid can record a level's binarize and fold together while the
+// previous level runs. The caller then owns submission: nothing the binarize
+// writes is valid before it, and into must be discarded on an error.
 func (resident *gpuResidentBinarizer) BinarizePrimaryBatch(
 	input *vulki.Buffer,
 	width, height int,
 	scanChannels uint32,
 	pyramidSuccess *vulki.Buffer,
 	resetSuccess bool,
+	into *vulki.Recorder,
 ) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
 	return resident.binarize(
 		input, width, height, nil, false, scanChannels, true,
-		pyramidSuccess, resetSuccess,
+		pyramidSuccess, resetSuccess, into,
 	)
 }
 
@@ -656,6 +667,7 @@ func (resident *gpuResidentBinarizer) binarize(
 	primaryControl bool,
 	pyramidSuccess *vulki.Buffer,
 	resetSuccess bool,
+	into *vulki.Recorder,
 ) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
 	var empty [3]*core.Bitmap
 	if resident == nil {
@@ -687,11 +699,14 @@ func (resident *gpuResidentBinarizer) binarize(
 	if err != nil {
 		return empty, nil, nil, err
 	}
-	recorder, err := resident.device.NewRecorder()
-	if err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: create resident GPU binarizer recorder: %w", err)
+	recorder := into
+	if recorder == nil {
+		recorder, err = resident.device.NewRecorder()
+		if err != nil {
+			return empty, nil, nil, fmt.Errorf("jabcode: create resident GPU binarizer recorder: %w", err)
+		}
+		defer recorder.Close()
 	}
-	defer recorder.Close()
 	if err := recorder.Fill(resident.histogram, 0, gpuRGBHistogramBytes, 0); err != nil {
 		return empty, nil, nil, fmt.Errorf("jabcode: clear resident GPU RGB histogram: %w", err)
 	}
@@ -803,13 +818,18 @@ func (resident *gpuResidentBinarizer) binarize(
 	if err != nil {
 		return empty, nil, nil, err
 	}
-	if err := submitAndWait(recorder); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: run resident GPU binarizer: %w", err)
-	}
+	// Checked before anything runs: with every scanned channel chained, the
+	// hits below stay resident and need no result from this submission, which
+	// is what lets a caller-owned recording defer it.
 	if primaryControl && chainChannels&scanChannels != scanChannels {
 		return empty, nil, nil, fmt.Errorf(
 			"jabcode: resident GPU primary row chain is unavailable",
 		)
+	}
+	if into == nil {
+		if err := submitAndWait(recorder); err != nil {
+			return empty, nil, nil, fmt.Errorf("jabcode: run resident GPU binarizer: %w", err)
+		}
 	}
 	channels, materialize := resident.lazyChannelsLocked(width, height)
 	hits := resident.finishScanHitsLocked(

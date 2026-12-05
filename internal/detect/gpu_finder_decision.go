@@ -479,7 +479,7 @@ func (resident *gpuResidentBinarizer) FoldLocateBatchResident(
 	quit func() bool,
 ) ([]PrimaryBatchAttempt, error) {
 	out, err := resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, nil, nil, 0,
+		variants, secondVariants, families, quit, nil, nil, 0, nil,
 	)
 	if err != nil {
 		return nil, err
@@ -494,9 +494,11 @@ func (resident *gpuResidentBinarizer) FoldLocateBatchResident(
 	return attempts, nil
 }
 
-// foldLocateBatchResidentInto leaves one level's fixed batch in a shared
-// device allocation. The pyramid joins all level sections before its only
-// host-facing result transfer.
+// foldLocateBatchResidentInto records one level's fixed batch into the
+// caller's recorder, leaving its result in a shared device allocation. The
+// pyramid joins all level sections before its only host-facing result
+// transfer. The caller submits the recording and reports the outcome through
+// settleFoldLocateBatch.
 func (resident *gpuResidentBinarizer) foldLocateBatchResidentInto(
 	variants []wire.Variant,
 	secondVariants []wire.Variant,
@@ -505,11 +507,43 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResidentInto(
 	preparer *gpuFinderPassPreparer,
 	destination *vulki.Buffer,
 	offset uint64,
+	into *vulki.Recorder,
 ) error {
+	if into == nil || destination == nil {
+		return fmt.Errorf("jabcode: resident GPU pyramid batch needs the caller's recorder and result buffer")
+	}
 	_, err := resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, preparer, destination, offset,
+		variants, secondVariants, families, quit, preparer, destination, offset, into,
 	)
 	return err
+}
+
+// settleFoldLocateBatch records whether a fold recorded into a caller's
+// recorder ran to completion. The caller calls it once that recording has
+// completed or been discarded, including after the fold itself failed.
+func (resident *gpuResidentBinarizer) settleFoldLocateBatch(ok bool) {
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	resident.settleFoldLocateBatchLocked(ok)
+}
+
+func (resident *gpuResidentBinarizer) settleFoldLocateBatchLocked(ok bool) {
+	for _, release := range resident.foldTemporaries {
+		release()
+	}
+	resident.foldTemporaries = nil
+	if !ok {
+		// A failed submission can have merged an unknown prefix of the batch.
+		// Do not let a later locate treat that partial union as valid evidence.
+		resident.poolsStale = true
+		resident.permutationCacheDirty = true
+		resident.ldpcMatrixCacheDirty = true
+		return
+	}
+	resident.permutationCacheDirty = false
+	resident.ldpcMatrixCacheDirty = false
+	resident.metadataRowsReady = true
+	resident.poolsStale = false
 }
 
 func (resident *gpuResidentBinarizer) foldLocateBatchResident(
@@ -520,6 +554,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	preparer *gpuFinderPassPreparer,
 	destination *vulki.Buffer,
 	offset uint64,
+	into *vulki.Recorder,
 ) ([]byte, error) {
 	if len(variants) < 1 || len(variants) > 2 {
 		return nil, fmt.Errorf("jabcode: resident GPU primary batch needs one or two wire variants")
@@ -600,10 +635,28 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		return nil, err
 	}
 	geometrySources := make([]gpuFinderGeometrySource, len(lanes))
+	// One pair per lane. Outcomes and counts are the shared inputs; everything
+	// else the assembly touches is the lane's.
+	laneAssembly := make([]struct{ row, directional *vulki.BindingSet }, len(lanes))
 	defer func() {
-		for index := range geometrySources {
-			geometrySources[index].close()
+		release := func() {
+			for index := range geometrySources {
+				geometrySources[index].close()
+			}
+			for _, sets := range laneAssembly {
+				if sets.row != nil {
+					_ = sets.row.Close()
+				}
+				if sets.directional != nil {
+					_ = sets.directional.Close()
+				}
+			}
 		}
+		if into != nil {
+			resident.foldTemporaries = append(resident.foldTemporaries, release)
+			return
+		}
+		release()
 	}()
 	for index, lane := range lanes {
 		source, err := resident.finderGeometrySourceLocked(lane.decision)
@@ -620,19 +673,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, err
 		}
 	}
-	// One pair per lane. Outcomes and counts are the shared inputs; everything
-	// else the assembly touches is the lane's.
-	laneAssembly := make([]struct{ row, directional *vulki.BindingSet }, len(lanes))
-	defer func() {
-		for _, sets := range laneAssembly {
-			if sets.row != nil {
-				_ = sets.row.Close()
-			}
-			if sets.directional != nil {
-				_ = sets.directional.Close()
-			}
-		}
-	}()
 	for index, lane := range lanes {
 		row, err := resident.newFinderAssemblyCountBindings(
 			lane, rowOutcomes, rowSummaries,
@@ -676,11 +716,14 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, err
 		}
 	}
-	recorder, err := resident.device.NewRecorder()
-	if err != nil {
-		return nil, fmt.Errorf("jabcode: create resident GPU finder decision recorder: %w", err)
+	recorder := into
+	if recorder == nil {
+		recorder, err = resident.device.NewRecorder()
+		if err != nil {
+			return nil, fmt.Errorf("jabcode: create resident GPU finder decision recorder: %w", err)
+		}
+		defer recorder.Close()
 	}
-	defer recorder.Close()
 	resident.poolsStale = true
 	resident.invalidateFinderPoolMirror()
 	resetPools := make([]*vulki.Buffer, 0, 2*len(lanes))
@@ -1019,17 +1062,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, fmt.Errorf("jabcode: record resident GPU primary result batch download: %w", err)
 		}
 	}
-	if err := submitAndWait(recorder); err != nil {
-		// A failed submission can have merged an unknown prefix of the batch.
-		// Do not let a later locate treat that partial union as valid evidence.
-		resident.poolsStale = true
-		resident.permutationCacheDirty = true
-		resident.ldpcMatrixCacheDirty = true
+	if into != nil {
+		return nil, nil
+	}
+	err = submitAndWait(recorder)
+	resident.settleFoldLocateBatchLocked(err == nil)
+	if err != nil {
 		return nil, fmt.Errorf("jabcode: run resident GPU locate and primary batch: %w", err)
 	}
-	resident.permutationCacheDirty = false
-	resident.ldpcMatrixCacheDirty = false
-	resident.metadataRowsReady = true
-	resident.poolsStale = false
 	return out, nil
 }
