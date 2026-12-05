@@ -356,7 +356,7 @@ func TestDecodeTimeReport(t *testing.T) {
 	}{
 		// Only a warm read that returned the first read's payload has a rate.
 		{"cold", cold, "image\t0m0,002s\ndecode\t0m0,125s\ntotal\t1m1,235s\n"},
-		{"warm", warm, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\nrate\t48,8KiB/s\n"},
+		{"warm", warm, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\ngoodput\t48,8KiB/s\n"},
 		{"warm failed or differs", unmatched, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\n"},
 	} {
 		var out bytes.Buffer
@@ -474,7 +474,7 @@ func TestDecodeReportsFollowThePayload(t *testing.T) {
 	format := strings.Index(stderr, "\nformat: ")
 	times := strings.Index(stderr, "\n\nimage\t")
 	if format < 0 || times < format || !strings.Contains(stderr[times:], "\nfps\t") ||
-		!strings.Contains(stderr[times:], "\nrate\t") {
+		!strings.Contains(stderr[times:], "\ngoodput\t") {
 		t.Fatalf("stderr blocks out of order or unseparated:\n%s", stderr)
 	}
 
@@ -526,7 +526,7 @@ func TestDecodeFailedReadReports(t *testing.T) {
 	}
 	if !strings.HasPrefix(stderr, "route: decoded=false") || strings.Contains(stderr, "format:") ||
 		!strings.Contains(stderr, "\n\nimage\t") || !strings.Contains(stderr, "\nwarm\t") ||
-		strings.Contains(stderr, "fps") || strings.Contains(stderr, "\nrate\t") {
+		strings.Contains(stderr, "fps") || strings.Contains(stderr, "goodput") {
 		t.Fatalf("failed-read reports:\n%s", stderr)
 	}
 }

@@ -506,8 +506,10 @@ type decodeTimes struct {
 
 // write lays the times out like bash's time builtin, so the block reads the
 // same as the shell's own beside it. fps is the warm read's rate, the only one
-// a stream would see, and rate the payload data that frame rate carries; both
-// are left out where there is no frame rate.
+// a stream would see. goodput is the payload bytes per second at that rate: a
+// ceiling set by decode time alone, as if every frame decoded and carried a new
+// payload, with no camera, display or failed read in the way. Both are left out
+// where there is no frame rate.
 func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "image\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
 	if t.warm > 0 {
@@ -516,7 +518,7 @@ func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "total\t%s\n", shellTime(t.total))
 	if t.warmRead {
 		fps := float64(time.Second) / float64(t.warm)
-		fmt.Fprintf(w, "fps\t%s\nrate\t%s\n", decimalComma(fps), byteRate(float64(t.payload)*fps))
+		fmt.Fprintf(w, "fps\t%s\ngoodput\t%s\n", decimalComma(fps), byteRate(float64(t.payload)*fps))
 	}
 }
 
@@ -570,9 +572,10 @@ flags:
   -f, --format            write the decoded code's format to stderr
   -t, --time              write decode times to stderr, last
       --time-warm         also time a second decode of the same image, the
-                          warm per-frame cost, with its rate as fps and the
-                          payload data rate at that fps; doubles the decode
-                          work, implies --time
+                          warm per-frame cost; reports its rate as fps and
+                          the payload goodput at that rate, an upper bound
+                          that assumes every frame decodes a new payload;
+                          doubles the decode work, implies --time
   -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag
       --timing            write coarse decode phase timings to stderr
