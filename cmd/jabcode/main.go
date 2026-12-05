@@ -407,7 +407,7 @@ func runDecode(args []string) error {
 	}
 	var timed bytes.Buffer
 	if wantTime {
-		times := decodeTimes{image: imageTime, decode: decodeTime, decoded: decodeErr == nil}
+		times := decodeTimes{image: imageTime, decode: decodeTime}
 		if wantWarm {
 			// A second read of the same frame pays none of the one-time device
 			// setup and first-use costs the first may have waited on, so it is
@@ -416,12 +416,7 @@ func runDecode(args []string) error {
 			warmStart := time.Now()
 			warmData, _, warmErr := decodeOnce()
 			times.warm = time.Since(warmStart)
-			switch {
-			case warmErr != nil:
-				times.warmNote = "warm decode failed"
-			case !bytes.Equal(warmData, data):
-				times.warmNote = "warm payload differs"
-			}
+			times.warmRead = decodeErr == nil && warmErr == nil && bytes.Equal(warmData, data)
 		}
 		times.total = time.Since(started)
 		times.write(&timed)
@@ -503,40 +498,24 @@ func writeFormat(w io.Writer, report read.RouteReport) {
 // --time-warm ran the second read.
 type decodeTimes struct {
 	image, decode, warm, total time.Duration
-	// decoded says whether the first read produced a payload: a failed read
-	// still has its times but no rate.
-	decoded bool
-	// warmNote says why the warm read has no rate: it failed, or disagreed
-	// with the first.
-	warmNote string
+	// warmRead says the warm read returned the first read's payload, which is
+	// what makes its time a frame rate.
+	warmRead bool
 }
 
 // write lays the times out like bash's time builtin, so the block reads the
-// same as the shell's own beside it. fps is the rate of the first decode call
-// alone, which may include one-time setup; warmfps is the warm read's.
+// same as the shell's own beside it. fps is the warm read's rate, the only one
+// a stream would see, and is left out where there is none.
 func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "image\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
 	if t.warm > 0 {
 		fmt.Fprintf(w, "warm\t%s\n", shellTime(t.warm))
 	}
 	fmt.Fprintf(w, "total\t%s\n", shellTime(t.total))
-	if !t.decoded {
-		return
+	if t.warmRead {
+		fps := strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(t.warm)), ".", ",", 1)
+		fmt.Fprintf(w, "fps\t%s\n", fps)
 	}
-	fmt.Fprintf(w, "fps\t%s\n", rate(t.decode))
-	switch {
-	case t.warm == 0:
-	case t.warmNote != "":
-		fmt.Fprintf(w, "warmfps\tnone (%s)\n", t.warmNote)
-	default:
-		fmt.Fprintf(w, "warmfps\t%s\n", rate(t.warm))
-	}
-}
-
-// rate is the per-second rate of something taking d, with the decimal comma
-// shellTime uses.
-func rate(d time.Duration) string {
-	return strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(d)), ".", ",", 1)
 }
 
 // shellTime formats d as bash's time builtin does: minutes, then seconds to the
@@ -568,11 +547,10 @@ flags:
                           ISO/IEC 23634 support in this port is experimental
   -r, --route             write the winning search route to stderr
   -f, --format            write the decoded code's format to stderr
-  -t, --time              write decode times to stderr, last; fps is the rate
-                          of the decode call alone
+  -t, --time              write decode times to stderr, last
       --time-warm         also time a second decode of the same image, the
-                          warm per-frame cost, with its rate as warmfps;
-                          doubles the decode work, implies --time
+                          warm per-frame cost, with its rate as fps; doubles
+                          the decode work, implies --time
   -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag
       --timing            write coarse decode phase timings to stderr

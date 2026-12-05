@@ -341,27 +341,22 @@ func TestDecodeFormatReport(t *testing.T) {
 }
 
 func TestDecodeTimeReport(t *testing.T) {
-	base := decodeTimes{
+	cold := decodeTimes{
 		image: 1500 * time.Microsecond, decode: 125 * time.Millisecond, total: 61234567 * time.Microsecond,
-		decoded: true,
 	}
-	warm := base
-	warm.warm = 40 * time.Millisecond
-	differs := warm
-	differs.warmNote = "warm payload differs"
-	failed := warm
-	failed.decoded = false
+	unmatched := cold
+	unmatched.warm = 40 * time.Millisecond
+	warm := unmatched
+	warm.warmRead = true
 	for _, tc := range []struct {
 		name  string
 		times decodeTimes
 		want  string
 	}{
-		{"cold", base, "image\t0m0,002s\ndecode\t0m0,125s\ntotal\t1m1,235s\nfps\t8,0\n"},
-		{"warm", warm, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t8,0\nwarmfps\t25,0\n"},
-		{"warm differs", differs,
-			"image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t8,0\nwarmfps\tnone (warm payload differs)\n"},
-		// A failed read took its time but read nothing, so it has no rate.
-		{"failed", failed, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\n"},
+		// Only a warm read that returned the first read's payload has a rate.
+		{"cold", cold, "image\t0m0,002s\ndecode\t0m0,125s\ntotal\t1m1,235s\n"},
+		{"warm", warm, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\n"},
+		{"warm failed or differs", unmatched, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\n"},
 	} {
 		var out bytes.Buffer
 		tc.times.write(&out)
@@ -460,7 +455,7 @@ func TestDecodeReportsFollowThePayload(t *testing.T) {
 	}
 	format := strings.Index(stderr, "\nformat: ")
 	times := strings.Index(stderr, "\n\nimage\t")
-	if format < 0 || times < format || !strings.Contains(stderr[times:], "\nwarmfps\t") {
+	if format < 0 || times < format || !strings.Contains(stderr[times:], "\nfps\t") {
 		t.Fatalf("stderr blocks out of order or unseparated:\n%s", stderr)
 	}
 
