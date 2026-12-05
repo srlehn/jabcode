@@ -1550,7 +1550,9 @@ func (session *GPUDecodeSession) releaseUnusedPrimaryLevels() {
 // DecodeLevelCurrentBatch keeps the ordinary current-family route resident
 // from its row-first finder decision through primary admission. The caller
 // receives one fixed result batch and retains the context only for final
-// message parsing or a docked continuation.
+// message parsing or a docked continuation. Families without the current one
+// run the historical families alone, with no current variants, and leave the
+// current family unjudged.
 func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	level int,
 	variants []wire.Variant,
@@ -1634,15 +1636,21 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	if err != nil {
 		return nil, batch, nil, err
 	}
-	attempts, state, err := gpuPrimaryBatchResults(out, variants)
-	if err != nil {
-		return nil, batch, nil, err
-	}
-	if state.Decline != 0 {
-		return nil, batch, nil, fmt.Errorf(
-			"jabcode: resident GPU primary batch declined level %d (%#x)",
-			level, state.Decline,
-		)
+	// The zero state has weighed nothing, which is what a batch that did no
+	// current work must report for that family.
+	var attempts []PrimaryBatchAttempt
+	var state gpuPrimaryBatchState
+	if families.Has(FinderFamilyCurrent) {
+		attempts, state, err = gpuPrimaryBatchResults(out, variants)
+		if err != nil {
+			return nil, batch, nil, err
+		}
+		if state.Decline != 0 {
+			return nil, batch, nil, fmt.Errorf(
+				"jabcode: resident GPU primary batch declined level %d (%#x)",
+				level, state.Decline,
+			)
+		}
 	}
 	var secondResult PrimaryBatchSecondFamily
 	if bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI) {
@@ -1773,8 +1781,8 @@ func (ctx *gpuRouteContext) bufferPrimaryBatchDetector(
 	resetSuccess bool,
 	into *vulki.Recorder,
 ) (*PrimaryDetector, error) {
-	if mode != IntensiveDetect || !families.Has(FinderFamilyCurrent) {
-		return nil, fmt.Errorf("jabcode: resident GPU primary batch requires intensive detection")
+	if mode != IntensiveDetect || families == 0 {
+		return nil, fmt.Errorf("jabcode: resident GPU primary batch requires intensive detection of a family")
 	}
 	return ctx.bufferDetectorWithControl(
 		input, width, height, mode, families, quit, nil, true,

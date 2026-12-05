@@ -157,8 +157,9 @@ type gpuFinderPassPreparer struct {
 	averageReduceBindings *vulki.BindingSet
 	averageBytes          [gpuFinderAverageResultSize]byte
 	retryControlKernel    *vulki.Kernel
-	retryControlBindings  [gpuFinderScanMaxLanes]*vulki.BindingSet
-	retryControlBound     [gpuFinderScanMaxLanes]struct {
+	// One binding per lane slot, plus gpuFinderRetrySecondAlone.
+	retryControlBindings [gpuFinderScanMaxLanes + 1]*vulki.BindingSet
+	retryControlBound    [gpuFinderScanMaxLanes + 1]struct {
 		decision *vulki.Buffer
 		other    *vulki.Buffer
 		gate     *vulki.Buffer
@@ -569,6 +570,12 @@ func (preparer *gpuFinderPassPreparer) validateAverage() error {
 	return nil
 }
 
+// gpuFinderRetrySecondAlone is the retry-control slot for a locate that
+// traverses only the second family. The shared stages normally read the first
+// lane's selection and both lanes' decisions; there the first lane holds an
+// earlier locate's state, which would steer this one's preparation.
+const gpuFinderRetrySecondAlone = gpuFinderScanMaxLanes
+
 func (preparer *gpuFinderPassPreparer) ensureRetryControl() error {
 	resident := preparer.resident
 	if resident == nil || resident.finderLanes[0] == nil || resident.binarizer == nil {
@@ -585,10 +592,19 @@ func (preparer *gpuFinderPassPreparer) ensureRetryControl() error {
 		}
 		preparer.retryControlKernel = kernel
 	}
-	for slot, lane := range lanes {
-		other := lane
-		if len(lanes) > 1 {
-			other = lanes[1-slot]
+	slots := len(lanes)
+	if len(lanes) > 1 {
+		slots = gpuFinderRetrySecondAlone + 1
+	}
+	for slot := range slots {
+		lane, other := lanes[0], lanes[0]
+		switch slot {
+		case 0:
+			other = lanes[len(lanes)-1]
+		case 1:
+			lane = lanes[1]
+		case gpuFinderRetrySecondAlone:
+			lane, other = lanes[1], lanes[1]
 		}
 		bound := preparer.retryControlBound[slot]
 		if preparer.retryControlBindings[slot] != nil &&
@@ -634,8 +650,9 @@ func (preparer *gpuFinderPassPreparer) recordRetryControl(
 
 // recordRetryControlSlots dispatches one control stage for the named family
 // slots before a shared barrier. Shared preparation stages use slot zero,
-// whose binding reads both family decisions; pass admission uses both slots so
-// each family updates only its own evidence.
+// whose binding reads both family decisions, or gpuFinderRetrySecondAlone when
+// the second family is traversed alone; pass admission uses each traversed
+// family's own slot so each family updates only its own evidence.
 func (preparer *gpuFinderPassPreparer) recordRetryControlSlots(
 	recorder *vulki.Recorder,
 	stage uint32,
@@ -675,8 +692,8 @@ func (preparer *gpuFinderPassPreparer) recordRetryControlSlots(
 		preparer.resident.binarizer.chainParams,
 	}
 	for _, slot := range slots {
-		lane := preparer.resident.finderLanes[slot]
-		written = append(written, lane.decision, lane.decisionIndirect)
+		bound := preparer.retryControlBound[slot]
+		written = append(written, bound.decision, bound.gate)
 	}
 	if err := recorder.Barrier(written...); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU retry control: %w", err)

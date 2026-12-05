@@ -557,8 +557,12 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	offset uint64,
 	into *vulki.Recorder,
 ) ([]byte, error) {
-	if len(variants) < 1 || len(variants) > 2 {
-		return nil, fmt.Errorf("jabcode: resident GPU primary batch needs one or two wire variants")
+	// A batch without the current family traverses the second family alone:
+	// the historical pass that runs only after the current pyramid failed.
+	current := families.Has(FinderFamilyCurrent)
+	if current && (len(variants) < 1 || len(variants) > 2) ||
+		!current && (len(variants) != 0 || len(secondVariants) == 0) {
+		return nil, fmt.Errorf("jabcode: resident GPU primary batch needs one or two wire variants of a family it weighs")
 	}
 	for _, variant := range variants {
 		switch variant {
@@ -578,9 +582,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		default:
 			return nil, fmt.Errorf("jabcode: resident GPU second family batch does not cover variant %d", variant)
 		}
-	}
-	if !families.Has(FinderFamilyCurrent) {
-		return nil, fmt.Errorf("jabcode: resident GPU primary batch requires the current finder family")
 	}
 	if resident == nil {
 		return nil, fmt.Errorf("jabcode: resident GPU finder decision needs a complete locate batch")
@@ -630,6 +631,16 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	lanes, err := resident.ensureFinderLanesLocked(second)
 	if err != nil {
 		return nil, err
+	}
+	// The shared retry stages read the first lane's selection and both lanes'
+	// decisions; without the current lane they read the second lane alone.
+	sharedSlot := 0
+	if !current {
+		lanes = lanes[1:]
+		sharedSlot = gpuFinderRetrySecondAlone
+	}
+	sharedRetryControl := func(recorder *vulki.Recorder, stage uint32) error {
+		return preparer.recordRetryControlSlots(recorder, stage, sharedSlot)
 	}
 	scanStage, err := resident.ensureFinderScanStageLocked(lanes)
 	if err != nil {
@@ -769,21 +780,21 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	var capturePassResult func(*vulki.Recorder) error
 	if preparer != nil {
 		captureAverageRow = func(recorder *vulki.Recorder) error {
-			return preparer.recordRetryControl(
+			return sharedRetryControl(
 				recorder, gpuFinderRetryStageCaptureAverageRow,
 			)
 		}
 		capturePassResult = func(recorder *vulki.Recorder) error {
-			slots := []int{0}
-			if second {
-				slots = append(slots, 1)
+			slots := make([]int, 0, len(lanes))
+			for _, lane := range lanes {
+				slots = append(slots, lane.slot)
 			}
 			return preparer.recordRetryControlSlots(
 				recorder, gpuFinderRetryStageCapturePassResult, slots...,
 			)
 		}
 		captureAverageDecision = func(recorder *vulki.Recorder) error {
-			if err := preparer.recordRetryControl(
+			if err := sharedRetryControl(
 				recorder, gpuFinderRetryStageCaptureAverageDecision,
 			); err != nil {
 				return err
@@ -811,7 +822,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		return nil, err
 	}
 	if preparer != nil {
-		if err := preparer.recordRetryControl(
+		if err := sharedRetryControl(
 			recorder, gpuFinderRetryStageSelectAverage,
 		); err != nil {
 			return nil, err
@@ -822,7 +833,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		if err := runPass(
 			1,
 			func(recorder *vulki.Recorder) error {
-				return preparer.recordRetryControl(
+				return sharedRetryControl(
 					recorder, gpuFinderRetryStageCaptureSurvivors,
 				)
 			},
@@ -830,7 +841,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		); err != nil {
 			return nil, err
 		}
-		if err := preparer.recordRetryControl(
+		if err := sharedRetryControl(
 			recorder, gpuFinderRetryStageSelectPitch,
 		); err != nil {
 			return nil, err
@@ -853,7 +864,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			if err := runPass(
 				uint32(retry+2),
 				func(recorder *vulki.Recorder) error {
-					return preparer.recordRetryControl(
+					return sharedRetryControl(
 						recorder, gpuFinderRetryStageCaptureSurvivors,
 					)
 				},
@@ -862,7 +873,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, err
 			}
 			if retry != finderRetryPrintSecond {
-				if err := preparer.recordRetryControl(
+				if err := sharedRetryControl(
 					recorder, gpuFinderRetryStageSelectPitch,
 				); err != nil {
 					return nil, err
@@ -873,7 +884,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if second {
 		if err := recorder.Copy(
 			resident.primaryResult, uint64(gpuPrimaryResultBSIStatus*4),
-			lanes[1].decision, 0, gpuPrimaryResultBSIWords*4,
+			lanes[len(lanes)-1].decision, 0, gpuPrimaryResultBSIWords*4,
 		); err != nil {
 			return nil, fmt.Errorf("jabcode: publish resident GPU second family decision: %w", err)
 		}
@@ -886,7 +897,8 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if err := resident.recordMetadataRows(recorder); err != nil {
 		return nil, err
 	}
-	for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
+	// The current primaries exist only where the current family is weighed.
+	for geometry := 0; current && geometry <= gpuFinderDecisionMaxAlts; geometry++ {
 		if quit != nil && quit() {
 			return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled while recording geometry")
 		}
@@ -942,22 +954,23 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		}
 	}
 	if second && len(secondVariants) != 0 {
+		source := geometrySources[len(geometrySources)-1]
 		for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
 			if quit != nil && quit() {
 				return nil, fmt.Errorf("jabcode: GPU historical primary batch was cancelled while recording geometry")
 			}
 			if err := recorder.Fill(
-				geometrySources[1].decision,
+				source.decision,
 				uint64(gpuFinderDecisionGeometry*4),
 				4,
 				uint32(geometry),
 			); err != nil {
 				return nil, fmt.Errorf("jabcode: select resident GPU historical finder geometry: %w", err)
 			}
-			if err := recorder.Barrier(geometrySources[1].decision); err != nil {
+			if err := recorder.Barrier(source.decision); err != nil {
 				return nil, fmt.Errorf("jabcode: synchronize resident GPU historical finder geometry selection: %w", err)
 			}
-			if err := resident.recordFinderGeometrySample(recorder, geometrySources[1]); err != nil {
+			if err := resident.recordFinderGeometrySample(recorder, source); err != nil {
 				return nil, err
 			}
 			for variantSlot, variant := range secondVariants {
@@ -975,11 +988,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				); err != nil {
 					return nil, err
 				}
+				// Without the current primaries, the first historical one is
+				// where stale correction caches are cleared.
 				if err := resident.recordPayloadCorrection(
 					recorder,
 					nil,
 					resident.finderGeometryIndirect,
-					false,
+					!current && geometry == 0 && variantSlot == 0,
 				); err != nil {
 					return nil, err
 				}
@@ -995,23 +1010,27 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, err
 		}
 	}
-	if err := recorder.Copy(
-		resident.primaryResult, uint64(gpuPrimaryResultBatchStatus*4),
-		resident.finderDecision, 0, gpuFinderDecisionMode*4,
-	); err != nil {
-		return nil, fmt.Errorf("jabcode: retain resident GPU primary batch state: %w", err)
-	}
-	if err := recorder.Copy(
-		resident.primaryResult,
-		uint64((gpuPrimaryResultBatchStatus+gpuFinderDecisionMode)*4),
-		resident.finderDecision,
-		uint64(gpuFinderDecisionDiagnostic*4),
-		4,
-	); err != nil {
-		return nil, fmt.Errorf("jabcode: retain resident GPU primary batch diagnostics: %w", err)
-	}
-	if err := recorder.Barrier(resident.primaryResult); err != nil {
-		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary batch status: %w", err)
+	// The batch state describes the current lane; without it, the first lane's
+	// decision is an earlier locate's and the state stays cleared.
+	if current {
+		if err := recorder.Copy(
+			resident.primaryResult, uint64(gpuPrimaryResultBatchStatus*4),
+			resident.finderDecision, 0, gpuFinderDecisionMode*4,
+		); err != nil {
+			return nil, fmt.Errorf("jabcode: retain resident GPU primary batch state: %w", err)
+		}
+		if err := recorder.Copy(
+			resident.primaryResult,
+			uint64((gpuPrimaryResultBatchStatus+gpuFinderDecisionMode)*4),
+			resident.finderDecision,
+			uint64(gpuFinderDecisionDiagnostic*4),
+			4,
+		); err != nil {
+			return nil, fmt.Errorf("jabcode: retain resident GPU primary batch diagnostics: %w", err)
+		}
+		if err := recorder.Barrier(resident.primaryResult); err != nil {
+			return nil, fmt.Errorf("jabcode: synchronize resident GPU primary batch status: %w", err)
+		}
 	}
 	if resident.primaryPyramidSuccess != nil {
 		if err := recorder.Copy(

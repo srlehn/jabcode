@@ -175,6 +175,92 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 	}
 }
 
+// TestResidentBatchWeighsTheHistoricalFamilyAlone holds the batch the read
+// falls back to once the current pyramid has failed. It weighs the BSI-era
+// family with no current variants, so the symbol must decode from that
+// family's own attempts, and the current family, which did no work, must stay
+// unjudged rather than read as searched and empty.
+func TestResidentBatchWeighsTheHistoricalFamilyAlone(t *testing.T) {
+	const payload = "historical family alone"
+	for _, tc := range []struct {
+		name    string
+		symbols encode.Config
+	}{
+		{"a BSI symbol", encode.Config{
+			SymbolNumber:   1,
+			SymbolVersions: []image.Point{{X: 8, Y: 8}},
+		}},
+		// The docked case is the one that runs the secondary queue past its root.
+		{"a docked BSI symbol", encode.Config{
+			SymbolNumber:    2,
+			SymbolPositions: []int{0, 4},
+			SymbolVersions:  []image.Point{image.Pt(3, 2), image.Pt(5, 2)},
+			SymbolECCLevels: []int{0, 0},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := tc.symbols
+			config.Colors = 8
+			config.ModuleSize = 12
+			config.Format = wire.EncodeBSI
+			img, err := encode.Run(config, []byte(payload))
+			if err != nil {
+				t.Fatalf("encode the historical symbol: %v", err)
+			}
+			device, err := vulki.Open()
+			if err != nil {
+				t.Skipf("Vulkan unavailable: %v", err)
+			}
+			session, err := detect.NewGPUDecodeSessionWithDevice(
+				device, core.BitmapFromImage(img), 1,
+			)
+			if err != nil {
+				_ = device.Close()
+				t.Fatalf("new GPU historical session: %v", err)
+			}
+			t.Cleanup(func() {
+				if err := session.Close(); err != nil {
+					t.Errorf("close GPU historical session: %v", err)
+				}
+				if err := device.Close(); err != nil {
+					t.Errorf("close GPU historical device: %v", err)
+				}
+			})
+			if err := session.WaitReplayKernels(); err != nil {
+				t.Fatalf("compile GPU historical kernels: %v", err)
+			}
+			d, batch, release, err := session.DecodeLevelCurrentBatch(
+				0, nil, []wire.Variant{wire.BSI},
+				finderFamiliesForCapabilities(wire.BSI.Mask()),
+				detect.IntensiveDetect, nil,
+			)
+			if err != nil {
+				t.Fatalf("run the historical batch: %v", err)
+			}
+			defer release()
+			if batch.Weighed || len(batch.Attempts) != 0 {
+				t.Errorf("the current family did no work but reads as judged:"+
+					" weighed %v, %d attempts", batch.Weighed, len(batch.Attempts))
+			}
+			if !batch.Second.Have || !batch.Second.Weighed {
+				t.Fatalf("historical family have %v weighed %v (declined %#x, missing %d)",
+					batch.Second.Have, batch.Second.Weighed,
+					batch.Second.Declined, batch.Second.Missing)
+			}
+			if !d.AdoptSecondFamilyBatch(batch.Second) {
+				t.Fatal("the detector refused a quad the batch published")
+			}
+			message, stage, _, _ := decodeGPUPrimaryBatch(
+				d, batch.Second.Attempts, nil, wire.BSI.Mask(), detect.FinderFamilyBSI,
+			)
+			if stage != readDecoded || string(messageTransmission(message)) != payload {
+				t.Fatalf("historical attempts = %q stage=%d, want %q",
+					messageTransmission(message), stage, payload)
+			}
+		})
+	}
+}
+
 // TestResidentBatchHonoursTheCallersFamilySet holds the batch to what it was
 // asked for in both directions. An excluded second family must stay untouched,
 // while restricting the graph to the current family must still do useful work.
