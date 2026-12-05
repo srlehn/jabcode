@@ -432,16 +432,10 @@ func parseDecodeProfiles(values []string) (wire.Capabilities, error) {
 // a wire format in either direction.
 const profileFlagName = "profile"
 
-// profiles is the --profile vocabulary in the order help lists it.
-var profiles = []struct {
-	name    string
-	variant wire.Variant
-}{
-	{"iso", wire.ISO23634},
-	{"hc", wire.ISOHighColor},
-	{"current-c", wire.CurrentC},
-	{"bsi", wire.BSI},
-	{"pre-v2-c", wire.PreV2C},
+// profiles is the --profile vocabulary in the order help lists it, each named
+// by its String.
+var profiles = []wire.Variant{
+	wire.ISO23634, wire.ISOHighColor, wire.CurrentC, wire.BSI, wire.PreV2C,
 }
 
 func parseProfileName(value string) (wire.Variant, bool) {
@@ -464,9 +458,9 @@ func parseProfileName(value string) (wire.Variant, bool) {
 func compiledDecodeProfiles() []wire.Variant {
 	capabilities := read.CompiledCapabilities()
 	var variants []wire.Variant
-	for _, profile := range profiles {
-		if capabilities.Has(profile.variant) {
-			variants = append(variants, profile.variant)
+	for _, variant := range profiles {
+		if capabilities.Has(variant) {
+			variants = append(variants, variant)
 		}
 	}
 	return variants
@@ -474,9 +468,9 @@ func compiledDecodeProfiles() []wire.Variant {
 
 func profileNames(variants []wire.Variant) []string {
 	var names []string
-	for _, profile := range profiles {
-		if slices.Contains(variants, profile.variant) {
-			names = append(names, profile.name)
+	for _, variant := range profiles {
+		if slices.Contains(variants, variant) {
+			names = append(names, variant.String())
 		}
 	}
 	return names

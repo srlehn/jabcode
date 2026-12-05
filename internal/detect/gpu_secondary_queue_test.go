@@ -185,14 +185,13 @@ func TestGPUSecondaryCrossGatesMetadataByVariant(t *testing.T) {
 		indirectWalk     = gpuSecondaryIndirectMetadataActive / 4
 	)
 	for _, tc := range []struct {
-		name         string
 		variant      wire.Variant
 		metadataOpen bool
 	}{
-		{"BSI", wire.BSI, true},
-		{"pre-v2 C", wire.PreV2C, false},
+		{wire.BSI, true},
+		{wire.PreV2C, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.variant.String(), func(t *testing.T) {
 			// The root is its own host: four finder centres, a side, a profile.
 			host := make([]uint32, gpuPrimaryResultWords)
 			host[gpuPrimaryResultProfile] = gpuMetadataProfile(tc.variant)

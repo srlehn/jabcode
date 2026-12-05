@@ -2,6 +2,8 @@
 // sets and encoder format choices.
 package wire
 
+import "strconv"
+
 // Variant identifies the wire interpretation of one decoded symbol. CurrentC
 // and PreV2C intentionally remain distinct even where they share PRNG, ECC or
 // message rules because their finder, metadata, palette and secondary layouts
@@ -20,6 +22,24 @@ const (
 	// PreV2C is the pre-v2.0 C-reference format under the BSI-era finder family.
 	PreV2C
 )
+
+// String returns the variant's profile name, the spelling the CLI's --profile
+// flag takes.
+func (v Variant) String() string {
+	switch v {
+	case ISO23634:
+		return "iso"
+	case ISOHighColor:
+		return "hc"
+	case CurrentC:
+		return "current-c"
+	case BSI:
+		return "bsi"
+	case PreV2C:
+		return "pre-v2-c"
+	}
+	return "Variant(" + strconv.Itoa(int(v)) + ")"
+}
 
 // Valid reports whether v names one decoder wire variant.
 func (v Variant) Valid() bool {

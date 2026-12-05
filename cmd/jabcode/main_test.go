@@ -54,6 +54,13 @@ func TestParseProfileName(t *testing.T) {
 			t.Errorf("parseProfileName(%q) = %d, want %d", tc.value, variant, tc.variant)
 		}
 	}
+	// Help and errors list profiles by String, so every name they print must
+	// parse back to its variant.
+	for _, variant := range profiles {
+		if got, ok := parseProfileName(variant.String()); !ok || got != variant {
+			t.Errorf("parseProfileName(%q) = %v, %v; want %v", variant, got, ok, variant)
+		}
+	}
 	for _, obsolete := range []string{"legacy", "c", "compat", "c-reference"} {
 		if _, ok := parseProfileName(obsolete); ok {
 			t.Errorf("parseProfileName accepted obsolete alias %q", obsolete)
@@ -125,9 +132,9 @@ func TestParseDecodeProfilesBuildsASubsetMask(t *testing.T) {
 func TestParseDecodeProfilesRejectsAMixedRequest(t *testing.T) {
 	compiled := read.CompiledCapabilities()
 	missing := ""
-	for _, profile := range profiles {
-		if !compiled.Has(profile.variant) {
-			missing = profile.name
+	for _, variant := range profiles {
+		if !compiled.Has(variant) {
+			missing = variant.String()
 			break
 		}
 	}
@@ -148,15 +155,15 @@ func TestParseDecodeProfilesRejectsAMixedRequest(t *testing.T) {
 // name, including pre-v2-c, which only ever has a decoder.
 func TestParseEncodeProfile(t *testing.T) {
 	for _, profile := range profiles {
-		variant, err := parseEncodeProfile(profile.name)
-		if slices.Contains(encodeProfiles, profile.variant) {
-			if err != nil || variant != profile.variant {
-				t.Errorf("parseEncodeProfile(%q) = %d, %v; want %d", profile.name, variant, err, profile.variant)
+		variant, err := parseEncodeProfile(profile.String())
+		if slices.Contains(encodeProfiles, profile) {
+			if err != nil || variant != profile {
+				t.Errorf("parseEncodeProfile(%q) = %v, %v; want %v", profile, variant, err, profile)
 			}
 			continue
 		}
 		if err == nil {
-			t.Errorf("parseEncodeProfile(%q) accepted a profile no compiled encoder writes", profile.name)
+			t.Errorf("parseEncodeProfile(%q) accepted a profile no compiled encoder writes", profile)
 		}
 	}
 	if _, err := parseEncodeProfile("iso,hc"); err == nil {
