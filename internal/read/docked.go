@@ -34,7 +34,29 @@ func decodeSymbolsTraced(balanced func() *core.Bitmap, ch [3]*core.Bitmap, symbo
 	if !ok {
 		return nil, false
 	}
+	message.Symbols = symbolInfos(symbols[:total])
 	return &message, true
+}
+
+// symbolInfos describes symbols laid out in the breadth-first docking order
+// every assembler concatenates bits in. Each secondary's host and side come from
+// the host's dock mask, which every route sets, rather than from per-secondary
+// fields that only some routes fill.
+func symbolInfos(symbols []core.DecodedSymbol) []decode.SymbolInfo {
+	if len(symbols) == 0 {
+		return nil
+	}
+	infos := []decode.SymbolInfo{{Host: -1, Side: -1, Modules: symbols[0].SideSize, Meta: symbols[0].Meta}}
+	for host := 0; host < len(infos); host++ {
+		for side, mask := range [...]int{0x08, 0x04, 0x02, 0x01} {
+			if symbols[host].Meta.DockedPosition&mask == 0 || len(infos) == len(symbols) {
+				continue
+			}
+			next := symbols[len(infos)]
+			infos = append(infos, decode.SymbolInfo{Host: host, Side: side, Modules: next.SideSize, Meta: next.Meta})
+		}
+	}
+	return infos
 }
 
 // decodeDockedSecondaries detects and decodes every secondary symbol docked to

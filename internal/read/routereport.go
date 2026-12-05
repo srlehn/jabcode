@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -62,6 +63,10 @@ type RouteReport struct {
 	// does not say how coarse a route ran: level 1 is the finest of two and
 	// the second coarsest of four.
 	Levels int
+	// Variant and Symbols say what format the decoded code was. Both are zero
+	// unless Decoded.
+	Variant wire.Variant
+	Symbols []decode.SymbolInfo
 }
 
 // ProbeDegrees are the scan directions a whole-frame pass sweeps when its row
@@ -98,7 +103,11 @@ func DecodeWithRouteCapabilities(img image.Image, capabilities wire.Capabilities
 	}
 	tr := &routeTrace{level: -1}
 	message, err := decodeRoutesCapabilities(img, tr, capabilities)
-	return messageTransmission(message), tr.report(), err
+	report := tr.report()
+	if message != nil {
+		report.Variant, report.Symbols = message.Variant, message.Symbols
+	}
+	return messageTransmission(message), report, err
 }
 
 // report renders the trace's winning route, or its best failed one.

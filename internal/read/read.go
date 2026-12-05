@@ -1123,6 +1123,7 @@ func decodeResidentSymbols(
 	if !ok {
 		return nil, false
 	}
+	message.Symbols = symbolInfos(symbols)
 	return &message, true
 }
 

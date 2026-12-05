@@ -704,6 +704,7 @@ func (s *Stream) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
 			if !ok {
 				return nil, false
 			}
+			message.Symbols = symbolInfos([]core.DecodedSymbol{*symbol})
 			data := &message
 			s.group.confirm(data, &a)
 			return data, true

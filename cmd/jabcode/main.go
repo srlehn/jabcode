@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/vp8"
@@ -280,11 +281,13 @@ func runDecode(args []string) error {
 	var profileValues []string
 	var noGPU bool
 	var wantTiming bool
+	var wantInfo bool
 
 	fs := pflag.NewFlagSet("decode", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVarP(&output, "output", "o", "", "output payload file, or stdout when empty or -")
 	fs.BoolVarP(&wantRoute, "route", "r", false, "write the winning search route to stderr")
+	fs.BoolVarP(&wantInfo, "info", "i", false, "write the decoded format and decode times to stderr")
 	fs.BoolVarP(&wantDiag, "diag", "d", false, "write diagnostics to stderr")
 	fs.StringVarP(&diagOut, "diag-out", "D", "", "diagnostic image output directory, implies --diag")
 	fs.StringSliceVar(&diagTypes, "diag-types", nil,
@@ -319,6 +322,9 @@ func runDecode(args []string) error {
 	if diagOut != "" {
 		wantDiag = true
 	}
+	if wantInfo && wantDiag {
+		return usageError("decode: --info cannot be combined with --diag, whose tracing distorts the times")
+	}
 	// A list of only unknown names would otherwise select nothing and write no
 	// images at all, which reads as a broken run rather than a typo.
 	for _, t := range diagTypes {
@@ -338,20 +344,20 @@ func runDecode(args []string) error {
 		}
 	}
 
+	imageStart := time.Now()
 	img, err := readImage(fs.Arg(0))
 	if err != nil {
 		return err
 	}
+	imageTime := time.Since(imageStart)
 	var data []byte
+	var report read.RouteReport
 	phaseprobe.Mark("decode.call.start")
+	decodeStart := time.Now()
 	if wantDiag {
 		data, err = diag.DiagnoseCapabilities(img, os.Stderr, diagOut, fs.Arg(0), capabilities, diagTypes)
-	} else if wantRoute {
-		// The route line is reported for a failed read too - it names the
-		// furthest rung then - so it is written before the error is returned.
-		var report read.RouteReport
+	} else if wantRoute || wantInfo {
 		data, report, err = read.DecodeWithRouteCapabilities(img, capabilities)
-		fmt.Fprintf(os.Stderr, "route: %s\n", report)
 	} else if explicitOnly {
 		data, err = read.DecodeCapabilities(img, capabilities)
 	} else {
@@ -359,7 +365,24 @@ func runDecode(args []string) error {
 		// exercises the same panic guard a library caller gets.
 		data, err = jabcode.Decode(img)
 	}
+	decodeTime := time.Since(decodeStart)
 	phaseprobe.Markf("decode.call.end", "error=%t", err != nil)
+	// Both reports cover a failed read too - the route line names the furthest
+	// rung then - so they are written before the error is returned.
+	if wantRoute {
+		fmt.Fprintf(os.Stderr, "route: %s\n", report)
+	}
+	if wantInfo {
+		// A second read of the same frame pays none of the one-time device
+		// setup and first-use costs the first may have waited on, so it is the
+		// per-frame cost a stream would see.
+		warmStart := time.Now()
+		_, _, _ = read.DecodeWithRouteCapabilities(img, capabilities)
+		decodeInfo{
+			report: report, pixels: img.Bounds().Size(),
+			image: imageTime, decode: decodeTime, warm: time.Since(warmStart), total: time.Since(started),
+		}.write(os.Stderr)
+	}
 	if err != nil {
 		return fmt.Errorf("decode: %w", err)
 	}
@@ -367,6 +390,46 @@ func runDecode(args []string) error {
 	err = writePayload(output, data)
 	phaseprobe.Markf("payload.write.end", "error=%t", err != nil)
 	return err
+}
+
+// started is as close to process start as this package sees: the runtime and
+// every imported package have already initialised, and the process exit a
+// shell's time also counts is still ahead.
+var started = time.Now()
+
+// decodeInfo is what --info reports about one read.
+type decodeInfo struct {
+	report                     read.RouteReport
+	pixels                     image.Point
+	image, decode, warm, total time.Duration
+}
+
+var dockSides = [4]string{"top", "bottom", "left", "right"}
+
+func (in decodeInfo) write(w io.Writer) {
+	if symbols := in.report.Symbols; in.report.Decoded && len(symbols) > 0 {
+		// Colour mode and mask are declared by the primary alone and hold for
+		// every symbol of the code.
+		primary := symbols[0].Meta
+		fmt.Fprintf(w, "format: profile=%s colors=%d mask=%d symbols=%d\n",
+			in.report.Variant, 1<<(primary.NC+1), primary.MaskType, len(symbols))
+		for i, s := range symbols {
+			dock := "primary"
+			if s.Host >= 0 {
+				dock = fmt.Sprintf("%d:%s", s.Host, dockSides[s.Side])
+			}
+			// The wire carries LDPC weights, not the encoder's ECC level: an
+			// encoder may trade a requested level for any stronger pair that
+			// fills the symbol, so a level is not recoverable from a read.
+			fmt.Fprintf(w, "symbol: index=%d dock=%s modules=%dx%d version=%dx%d ecc=wc%d,wr%d coderate=%.2f\n",
+				i, dock, s.Modules.X, s.Modules.Y, s.Meta.SideVersion.X, s.Meta.SideVersion.Y,
+				s.Meta.ECL.X, s.Meta.ECL.Y, 1-float64(s.Meta.ECL.X)/float64(s.Meta.ECL.Y))
+		}
+	}
+	const resolution = 100 * time.Microsecond
+	fmt.Fprintf(w, "time: pixels=%dx%d image=%v decode=%v warm=%v fps=%.1f total=%v\n",
+		in.pixels.X, in.pixels.Y, in.image.Round(resolution), in.decode.Round(resolution),
+		in.warm.Round(resolution), float64(time.Second)/float64(in.warm), in.total.Round(resolution))
 }
 
 func decodeUsage(w io.Writer) {
@@ -390,6 +453,8 @@ func decodeUsage(w io.Writer) {
 	fmt.Fprintln(w, "                          default: try every compiled decoder")
 	fmt.Fprintln(w, "                          ISO/IEC 23634 support in this port is experimental")
 	fmt.Fprintln(w, "  -r, --route             write the winning search route to stderr")
+	fmt.Fprintln(w, "  -i, --info              write the decoded format and decode times to stderr;")
+	fmt.Fprintln(w, "                          warm is a second, timed-only decode of the same frame")
 	fmt.Fprintln(w, "  -d, --diag              write diagnostics to stderr")
 	fmt.Fprintln(w, "  -D, --diag-out dir      write diagnostic images, implies --diag")
 	fmt.Fprintln(w, "      --timing            write coarse decode phase timings to stderr")

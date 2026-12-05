@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/testutil"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -133,5 +134,44 @@ func TestDecodeWithRouteAttributesTheLadder(t *testing.T) {
 	}
 	if report.Attempts != 1 {
 		t.Fatalf("rotated report attempted %d routes, want the single whole-frame route", report.Attempts)
+	}
+}
+
+// TestDecodeWithRouteReportsTheSymbolLayout reads a code whose secondaries
+// differ in size from their host and from each other, so a report that took a
+// symbol's geometry from a neighbour, or listed the docks in an order other
+// than the bit stream's, would show.
+func TestDecodeWithRouteReportsTheSymbolLayout(t *testing.T) {
+	img, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 8, SymbolNumber: 3,
+		SymbolPositions: []int{0, 1, 3},
+		SymbolVersions:  []image.Point{image.Pt(4, 4), image.Pt(4, 2), image.Pt(3, 4)},
+		SymbolECCLevels: []int{3, 3, 3},
+	}, []byte("symbol layout report"))
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	_, report, err := DecodeWithRouteCapabilities(img, wire.ISO23634.Mask())
+	if err != nil {
+		t.Fatalf("DecodeWithRouteCapabilities: %v", err)
+	}
+	want := []struct {
+		host, side int
+		version    image.Point
+	}{
+		{-1, -1, image.Pt(4, 4)},
+		{0, 0, image.Pt(4, 2)}, // top
+		{0, 2, image.Pt(3, 4)}, // left
+	}
+	if report.Variant != wire.ISO23634 || len(report.Symbols) != len(want) {
+		t.Fatalf("report names %v with %d symbols, want iso with %d", report.Variant, len(report.Symbols), len(want))
+	}
+	for i, w := range want {
+		got := report.Symbols[i]
+		modules := image.Pt(spec.VersionToSize(w.version.X), spec.VersionToSize(w.version.Y))
+		if got.Host != w.host || got.Side != w.side || got.Meta.SideVersion != w.version || got.Modules != modules {
+			t.Errorf("symbol %d: host %d side %d version %v modules %v, want host %d side %d version %v modules %v",
+				i, got.Host, got.Side, got.Meta.SideVersion, got.Modules, w.host, w.side, w.version, modules)
+		}
 	}
 }

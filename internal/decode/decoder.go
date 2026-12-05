@@ -3,6 +3,7 @@ package decode
 import (
 	"image"
 
+	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -45,6 +46,23 @@ type Message struct {
 	ReaderTransmission []byte
 	Controls           []MessageControl
 	Variant            wire.Variant
+	// Symbols describes the symbols the message was read from, primary first,
+	// in the order their bits were concatenated. DecodeMessageVariant sees only
+	// bits and leaves it empty; the reader that assembled them fills it in.
+	Symbols []SymbolInfo
+}
+
+// SymbolInfo describes one symbol of a decoded code for reporting: where it
+// docks and the parameters its metadata declared. No decode decision reads it.
+type SymbolInfo struct {
+	// Host is the index of the symbol this one docks to, -1 for the primary.
+	Host int
+	// Side is the host side this symbol docks on, in the bit order of
+	// core.Metadata.DockedPosition: 0 top, 1 bottom, 2 left, 3 right. It is -1
+	// for the primary.
+	Side    int
+	Modules image.Point
+	Meta    core.Metadata
 }
 
 // Decoding tables mapping mode values to output bytes.
