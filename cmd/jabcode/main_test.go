@@ -311,52 +311,52 @@ func TestDecodeNoGPUIsAcceptedAndHidden(t *testing.T) {
 	}
 }
 
-func TestDecodeInfoReport(t *testing.T) {
-	info := decodeInfo{
-		report: read.RouteReport{
-			Decoded: true, Variant: wire.BSI,
-			Symbols: []decode.SymbolInfo{
-				{Host: -1, Side: -1, Modules: image.Pt(33, 33), Meta: core.Metadata{
-					NC: 3, MaskType: 2, SideVersion: image.Pt(4, 4), ECL: image.Pt(4, 7),
-				}},
-				{Host: 0, Side: 3, Modules: image.Pt(29, 33), Meta: core.Metadata{
-					SideVersion: image.Pt(3, 4), ECL: image.Pt(3, 4),
-				}},
-			},
+func TestDecodeFormatReport(t *testing.T) {
+	report := read.RouteReport{
+		Decoded: true, Variant: wire.BSI,
+		Symbols: []decode.SymbolInfo{
+			{Host: -1, Side: -1, Modules: image.Pt(33, 33), Meta: core.Metadata{
+				NC: 3, MaskType: 2, SideVersion: image.Pt(4, 4), ECL: image.Pt(4, 7),
+			}},
+			{Host: 0, Side: 3, Modules: image.Pt(29, 33), Meta: core.Metadata{
+				SideVersion: image.Pt(3, 4), ECL: image.Pt(3, 4),
+			}},
 		},
-		pixels: image.Pt(640, 480),
-		image:  1500 * time.Microsecond, decode: 120 * time.Millisecond,
-		warm: 40 * time.Millisecond, total: 170 * time.Millisecond,
 	}
 	var out bytes.Buffer
-	info.write(&out)
+	writeFormat(&out, report)
 	want := "format: profile=bsi colors=16 mask=2 symbols=2\n" +
 		"symbol: index=0 dock=primary modules=33x33 version=4x4 ecc=wc4,wr7 coderate=0.43\n" +
-		"symbol: index=1 dock=0:right modules=29x33 version=3x4 ecc=wc3,wr4 coderate=0.25\n" +
-		"time: pixels=640x480 image=1.5ms decode=120ms warm=40ms fps=25.0 total=170ms\n"
+		"symbol: index=1 dock=0:right modules=29x33 version=3x4 ecc=wc3,wr4 coderate=0.25\n"
 	if out.String() != want {
-		t.Fatalf("decoded info:\n%s\nwant:\n%s", out.String(), want)
-	}
-
-	// A failed read still took its time, but there is no format to name.
-	info.report = read.RouteReport{}
-	out.Reset()
-	info.write(&out)
-	if want := "time: pixels=640x480 image=1.5ms decode=120ms warm=40ms fps=25.0 total=170ms\n"; out.String() != want {
-		t.Fatalf("failed-read info:\n%s\nwant:\n%s", out.String(), want)
+		t.Fatalf("format report:\n%s\nwant:\n%s", out.String(), want)
 	}
 
 	out.Reset()
-	decodeUsage(&out)
-	if !strings.Contains(out.String(), "--info") {
-		t.Fatalf("decode usage omits --info:\n%s", out.String())
+	writeFormat(&out, read.RouteReport{})
+	if out.Len() != 0 {
+		t.Fatalf("a failed read reported a format:\n%s", out.String())
 	}
 }
 
-func TestDecodeTimingIsAdvertised(t *testing.T) {
+func TestDecodeTimeReport(t *testing.T) {
+	var out bytes.Buffer
+	decodeTimes{
+		image: 1500 * time.Microsecond, decode: 120 * time.Millisecond,
+		warm: 40 * time.Millisecond, total: 61234567 * time.Microsecond,
+	}.write(&out)
+	want := "\nimage\t0m0,002s\ndecode\t0m0,120s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\n"
+	if out.String() != want {
+		t.Fatalf("time report:\n%q\nwant:\n%q", out.String(), want)
+	}
+}
+
+func TestDecodeReportsAreAdvertised(t *testing.T) {
 	var out bytes.Buffer
 	decodeUsage(&out)
-	if !strings.Contains(out.String(), "--timing") {
-		t.Fatalf("decode usage omits the timing mode:\n%s", out.String())
+	for _, flag := range []string{"--route", "--format", "--time", "--timing"} {
+		if !strings.Contains(out.String(), flag) {
+			t.Errorf("decode usage omits %s:\n%s", flag, out.String())
+		}
 	}
 }
