@@ -56,10 +56,22 @@ func recordGPUOneWorkgroup(
 	bindings *vulki.BindingSet,
 	active *vulki.Buffer,
 ) error {
+	return recordGPUOneWorkgroupAt(
+		recorder, kernel, bindings, active, gpuFinderGeometryAttemptIndirectOffset,
+	)
+}
+
+// recordGPUOneWorkgroupAt is recordGPUOneWorkgroup gated by the dispatch
+// arguments at offset, for a buffer that carries more than one gate.
+func recordGPUOneWorkgroupAt(
+	recorder *vulki.Recorder,
+	kernel *vulki.Kernel,
+	bindings *vulki.BindingSet,
+	active *vulki.Buffer,
+	offset uint64,
+) error {
 	if active != nil {
-		return recorder.DispatchIndirect(
-			kernel, bindings, active, gpuFinderGeometryAttemptIndirectOffset,
-		)
+		return recorder.DispatchIndirect(kernel, bindings, active, offset)
 	}
 	return recorder.Dispatch(kernel, bindings, vulki.Workgroups{X: 1, Y: 1, Z: 1})
 }

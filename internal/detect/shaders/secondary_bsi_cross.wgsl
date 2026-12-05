@@ -39,6 +39,10 @@ const SAMPLE_DEST_HEIGHT: u32 = 26u;
 
 const INDIRECT_METADATA_SAMPLE: u32 = 9u;
 const INDIRECT_ACTIVE: u32 = 3u;
+// The metadata walk's one-workgroup gate. Pre-v2 C secondaries carry no
+// metadata of their own, so it stays closed for them while the queue's other
+// stages run on INDIRECT_ACTIVE.
+const INDIRECT_METADATA_ACTIVE: u32 = 12u;
 
 @group(0) @binding(0) var<storage, read_write> result: array<u32>;
 @group(0) @binding(1) var<storage, read_write> control: array<u32>;
@@ -125,6 +129,7 @@ fn write_pattern(pattern: u32, cell: u32) {
 fn main() {
     indirect[INDIRECT_METADATA_SAMPLE] = 0u;
     indirect[INDIRECT_ACTIVE] = 0u;
+    indirect[INDIRECT_METADATA_ACTIVE] = 0u;
     if control[control_at(CONTROL_ACTIVE)] == 0u {
         return;
     }
@@ -174,4 +179,7 @@ fn main() {
     indirect[INDIRECT_METADATA_SAMPLE] = 2u;
     indirect[INDIRECT_METADATA_SAMPLE + 1u] = 1u;
     indirect[INDIRECT_METADATA_SAMPLE + 2u] = 1u;
+    indirect[INDIRECT_METADATA_ACTIVE] = 1u;
+    indirect[INDIRECT_METADATA_ACTIVE + 1u] = 1u;
+    indirect[INDIRECT_METADATA_ACTIVE + 2u] = 1u;
 }

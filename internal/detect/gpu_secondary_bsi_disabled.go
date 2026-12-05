@@ -4,8 +4,6 @@ package detect
 
 import (
 	"github.com/srlehn/vulki"
-
-	"github.com/srlehn/jabcode/internal/wire"
 )
 
 const gpuSecondaryRetainedBytes = 0
@@ -25,6 +23,6 @@ func gpuSecondaryBSIShaderSource(string) string { return "" }
 
 func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error { return nil }
 
-func (resident *gpuResidentBinarizer) recordSecondaryBSIRoot(*vulki.Recorder, int, int, wire.Variant) error {
+func (resident *gpuResidentBinarizer) recordSecondaryQueue(*vulki.Recorder, int, int, int) error {
 	return nil
 }

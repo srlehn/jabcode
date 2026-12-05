@@ -49,6 +49,10 @@ const (
 	gpuPrimaryResultCurrentBytes  = (gpuPrimaryResultBatchStatus + gpuPrimaryBatchStateWords) * 4
 	gpuPrimaryResultSecondBytes   = gpuPrimaryResultBatchCoreWords * 4
 
+	// gpuSecondaryRootStride is the slot distance between two geometry
+	// alternatives of one variant in the primary result batch.
+	gpuSecondaryRootStride = gpuPrimaryResultDirectSlots / (gpuFinderDecisionMaxAlts + 1)
+
 	gpuPrimaryResultMetaStatus            = 2
 	gpuPrimaryResultPayloadStatus         = 3
 	gpuPrimaryResultMetaModules           = 4

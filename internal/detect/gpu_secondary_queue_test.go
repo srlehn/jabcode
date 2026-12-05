@@ -14,10 +14,10 @@ import (
 
 // TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot holds the shared secondary
 // queue to the host's view of its candidates. One recorded queue serves every
-// geometry root of a variant, so a root whose tree fails must not stop the
-// roots after it, and every admitted root must reach the host closed: the host
-// compares complete candidates, and a root the queue skipped could not take
-// part in that comparison.
+// geometry root of every historical variant, so a root whose tree fails must
+// not stop the roots after it, and every admitted root must reach the host
+// closed: the host compares complete candidates, and a root the queue skipped
+// could not take part in that comparison.
 func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 	device, err := vulki.Open()
 	if err != nil {
@@ -68,22 +68,25 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	root := func(geometry int) int {
-		return gpuPrimaryResultFamilySlots + geometry*gpuSecondaryRootStride
-	}
+	// Root slots are keyed by their offset from the first historical slot:
+	// geometry*gpuSecondaryRootStride plus the variant, BSI first.
+	slots := (gpuFinderDecisionMaxAlts + 1) * gpuSecondaryRootStride
+	root := func(offset int) int { return gpuPrimaryResultFamilySlots + offset }
+	variants := []wire.Variant{wire.BSI, wire.PreV2C}
 	// run admits the given roots with their docked masks, starts the queue
 	// with poolHeld result slots already taken by earlier roots, and checks
-	// the state every geometry closes in.
+	// the state every root slot closes in.
 	run := func(name string, poolHeld uint32, docked map[int]uint32, want map[int]uint32) {
 		batch := make([]byte, ctx.resident.primaryResult.Size())
 		put := func(slot, word int, value uint32) {
 			binary.LittleEndian.PutUint32(batch[(slot*gpuPrimaryResultWords+word)*4:], value)
 		}
-		for geometry, mask := range docked {
-			put(root(geometry), 0, gpuPrimaryResultMagic)
-			put(root(geometry), 1, gpuPrimaryResultVersion)
-			put(root(geometry), gpuPrimaryResultProfile, gpuMetadataProfile(wire.BSI))
-			put(root(geometry), gpuPrimaryResultDockedPosition, mask)
+		for offset, mask := range docked {
+			variant := variants[offset%gpuSecondaryRootStride]
+			put(root(offset), 0, gpuPrimaryResultMagic)
+			put(root(offset), 1, gpuPrimaryResultVersion)
+			put(root(offset), gpuPrimaryResultProfile, gpuMetadataProfile(variant))
+			put(root(offset), gpuPrimaryResultDockedPosition, mask)
 		}
 		if err := ctx.resident.primaryResult.Upload(batch); err != nil {
 			t.Fatal(err)
@@ -97,8 +100,8 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := ctx.resident.recordSecondaryBSIRoot(
-			recorder, root(0), gpuFinderDecisionMaxAlts+1, wire.BSI,
+		if err := ctx.resident.recordSecondaryQueue(
+			recorder, root(0), root(slots-1), (gpuFinderDecisionMaxAlts+1)*len(variants),
 		); err != nil {
 			_ = recorder.Close()
 			t.Fatal(err)
@@ -109,11 +112,11 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 		if err := ctx.resident.primaryResult.Download(batch); err != nil {
 			t.Fatal(err)
 		}
-		for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
-			at := (root(geometry)*gpuPrimaryResultWords + gpuPrimaryResultSecondaryState) * 4
-			if got := binary.LittleEndian.Uint32(batch[at:]); got != want[geometry] {
-				t.Errorf("%s: geometry %d secondary state = %d, want %d",
-					name, geometry, got, want[geometry])
+		for offset := range slots {
+			at := (root(offset)*gpuPrimaryResultWords + gpuPrimaryResultSecondaryState) * 4
+			if got := binary.LittleEndian.Uint32(batch[at:]); got != want[offset] {
+				t.Errorf("%s: root slot %d secondary state = %d, want %d",
+					name, offset, got, want[offset])
 			}
 		}
 	}
@@ -122,19 +125,29 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 	// tree fails on its first edge. Geometry 1 is not admitted at all. The next
 	// two dock nothing, so each completes on its own.
 	run("a failed tree before two complete ones", 0,
-		map[int]uint32{0: 0x1, 2: 0, 3: 0},
+		map[int]uint32{0: 0x1, 4: 0, 6: 0},
 		map[int]uint32{
 			0: gpuSecondaryStateFailed,
-			2: gpuSecondaryStateComplete,
-			3: gpuSecondaryStateComplete,
+			4: gpuSecondaryStateComplete,
+			6: gpuSecondaryStateComplete,
 		})
 	// With the pool already held, a docking tree cannot take a slot. That is
 	// not a verdict on the tree, so it closes as exhausted rather than failed,
 	// and the childless root after it still completes.
 	run("a tree the held pool cuts off", gpuSecondaryResultSlots,
-		map[int]uint32{0: 0x1, 1: 0},
+		map[int]uint32{0: 0x1, 2: 0},
 		map[int]uint32{
 			0: gpuSecondaryStateExhausted,
+			2: gpuSecondaryStateComplete,
+		})
+	// One queue serves both historical variants: a pre-v2 C root between two
+	// BSI roots is reached in slot order like any other, after a BSI tree
+	// failed, and closes on its own variant's terms.
+	run("both variants in one queue", 0,
+		map[int]uint32{0: 0x1, 1: 0, 2: 0},
+		map[int]uint32{
+			0: gpuSecondaryStateFailed,
 			1: gpuSecondaryStateComplete,
+			2: gpuSecondaryStateComplete,
 		})
 }

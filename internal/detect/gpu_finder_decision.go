@@ -984,13 +984,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				}
 			}
 		}
-		for variantSlot, variant := range secondVariants {
-			if err := resident.recordSecondaryBSIRoot(
-				recorder, gpuPrimaryResultFamilySlots+variantSlot,
-				gpuFinderDecisionMaxAlts+1, variant,
-			); err != nil {
-				return nil, err
-			}
+		if err := resident.recordSecondaryQueue(
+			recorder, gpuPrimaryResultFamilySlots,
+			gpuPrimaryResultFamilySlots+gpuFinderDecisionMaxAlts*gpuSecondaryRootStride+
+				len(secondVariants)-1,
+			(gpuFinderDecisionMaxAlts+1)*len(secondVariants),
+		); err != nil {
+			return nil, err
 		}
 	}
 	if err := recorder.Copy(

@@ -460,6 +460,19 @@ func (resident *gpuResidentBinarizer) recordMetadataCorrection(
 	part uint32,
 	active *vulki.Buffer,
 ) error {
+	return resident.recordMetadataCorrectionAt(
+		recorder, part, active, gpuFinderGeometryAttemptIndirectOffset,
+	)
+}
+
+// recordMetadataCorrectionAt is recordMetadataCorrection gated by the dispatch
+// arguments at offset in active.
+func (resident *gpuResidentBinarizer) recordMetadataCorrectionAt(
+	recorder *vulki.Recorder,
+	part uint32,
+	active *vulki.Buffer,
+	offset uint64,
+) error {
 	if err := recorder.Fill(
 		resident.metadataParams,
 		uint64(gpuMetadataParamCorrection*4),
@@ -471,9 +484,9 @@ func (resident *gpuResidentBinarizer) recordMetadataCorrection(
 	if err := recorder.Barrier(resident.metadataParams); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU metadata correction selection: %w", err)
 	}
-	if err := recordGPUOneWorkgroup(
+	if err := recordGPUOneWorkgroupAt(
 		recorder, resident.metadataControl.correctionKernel,
-		resident.metadataControl.correctionBindings, active,
+		resident.metadataControl.correctionBindings, active, offset,
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU metadata correction control: %w", err)
 	}
@@ -483,8 +496,8 @@ func (resident *gpuResidentBinarizer) recordMetadataCorrection(
 	if err := resident.clearLDPCEvidence(recorder); err != nil {
 		return err
 	}
-	if err := recordGPUOneWorkgroup(
-		recorder, resident.ldpcKernel, resident.metadataLDPCBindings, active,
+	if err := recordGPUOneWorkgroupAt(
+		recorder, resident.ldpcKernel, resident.metadataLDPCBindings, active, offset,
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU metadata correction: %w", err)
 	}

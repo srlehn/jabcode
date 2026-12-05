@@ -132,16 +132,16 @@ fn root_admitted(base: u32) -> bool {
         result[base + RESULT_PAYLOAD_STATUS] == PAYLOAD_OK;
 }
 
-// One queue serves every geometry alternative of a variant. resolve_root
-// leaves the root slot on the root this iteration serves: the current one
-// while its tree is open, otherwise the next admitted root in the slot order
-// the host tries candidates in. Every admitted root's tree is evaluated, not
-// just the first, so the host can still compare complete candidates. It
-// returns false once no open root is left.
+// One queue serves every geometry alternative of every historical variant.
+// resolve_root leaves the root slot on the root this iteration serves: the
+// current one while its tree is open, otherwise the next admitted root in the
+// slot order the host tries candidates in. Every admitted root's tree is
+// evaluated, not just the first, so the host can still compare complete
+// candidates. It returns false once no open root is left.
 fn resolve_root() -> bool {
     let current = control[control_at(CONTROL_ROOT_SLOT)];
     let last = control[control_at(CONTROL_ROOT_LAST)];
-    for (var slot = current; slot <= last; slot += ROOT_STRIDE) {
+    for (var slot = current; slot <= last; slot += 1u) {
         if slot != current {
             control[control_at(CONTROL_INDEX)] = 0u;
             control[control_at(CONTROL_HOST_CURSOR)] = 0u;
