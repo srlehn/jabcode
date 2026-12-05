@@ -3,9 +3,6 @@
 package main
 
 import (
-	"fmt"
-	"io"
-
 	"github.com/srlehn/jabcode"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -17,6 +14,4 @@ var encodeProfiles = []wire.Variant{wire.ISO23634}
 // and does not export a profile option.
 func encodeProfileOption(wire.Variant) jabcode.Option { return nil }
 
-func encodeColorsUsage(w io.Writer) {
-	fmt.Fprintln(w, "  -c, --colors n            module colors: 4 or 8")
-}
+const encodeColorsUsage = "  -c, --colors n            module colors: 4 or 8\n"

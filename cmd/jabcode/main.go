@@ -74,13 +74,14 @@ func run(args []string) error {
 }
 
 func rootUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: jabcode <command> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "commands:")
-	fmt.Fprintln(w, "  encode   encode stdin or literal text to a PNG JAB Code")
-	fmt.Fprintln(w, "  decode   decode an image to bytes")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "run \"jabcode <command> --help\" for command flags")
+	fmt.Fprint(w, `usage: jabcode <command> [flags]
+
+commands:
+  encode   encode stdin or literal text to a PNG JAB Code
+  decode   decode an image to bytes
+
+run "jabcode <command> --help" for command flags
+`)
 }
 
 func runEncode(args []string) error {
@@ -153,26 +154,26 @@ func runEncode(args []string) error {
 }
 
 func encodeUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: jabcode encode [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "reads stdin or -i text; writes PNG to stdout or -o file")
-	fmt.Fprintln(w, "default encoder: ISO/IEC 23634")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "examples:")
-	fmt.Fprintln(w, "  printf hello | jabcode encode -o hello.png")
-	fmt.Fprintln(w, "  jabcode encode -i hello -o hello.png")
-	fmt.Fprintln(w, "  jabcode encode -s 0:4x4:0,2:4x4:0 -o cascade.png < payload.bin")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "flags:")
-	fmt.Fprintln(w, "  -i, --input string        literal input text; omit it to read stdin")
-	fmt.Fprintln(w, "  -o, --output file         output PNG file, or - for stdout")
-	fmt.Fprintf(w, "      --profile name        write this profile: %s\n", profileChoices(encodeProfiles))
-	fmt.Fprintln(w, "                            default: iso")
-	encodeColorsUsage(w)
-	fmt.Fprintln(w, "  -m, --module-size px      module size in pixels, default 12")
-	fmt.Fprintln(w, "  -e, --ecc-level n         error correction level, 0 selects the default")
-	fmt.Fprintln(w, "  -s, --symbols spec        pos:WxH:ecc[,pos:WxH:ecc...]")
-	fmt.Fprintln(w, "  -h, --help                show help")
+	fmt.Fprintf(w, `usage: jabcode encode [flags]
+
+reads stdin or -i text; writes PNG to stdout or -o file
+default encoder: ISO/IEC 23634
+
+examples:
+  printf hello | jabcode encode -o hello.png
+  jabcode encode -i hello -o hello.png
+  jabcode encode -s 0:4x4:0,2:4x4:0 -o cascade.png < payload.bin
+
+flags:
+  -i, --input string        literal input text; omit it to read stdin
+  -o, --output file         output PNG file, or - for stdout
+      --profile name        write this profile: %s
+                            default: iso
+%s  -m, --module-size px      module size in pixels, default 12
+  -e, --ecc-level n         error correction level, 0 selects the default
+  -s, --symbols spec        pos:WxH:ecc[,pos:WxH:ecc...]
+  -h, --help                show help
+`, profileChoices(encodeProfiles), encodeColorsUsage)
 }
 
 // parseEncodeProfile takes exactly one profile, because an encoder writes one
