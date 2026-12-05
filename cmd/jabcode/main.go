@@ -474,39 +474,40 @@ func shellTime(d time.Duration) string {
 }
 
 func decodeUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: jabcode decode [flags] IMAGE")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "writes payload to stdout or -o file")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "examples:")
-	fmt.Fprintln(w, "  jabcode decode code.png")
-	fmt.Fprintln(w, "  jabcode decode -o payload.bin code.png")
-	fmt.Fprintln(w, "  jabcode decode -d -D ./diag-images code.png")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "flags:")
-	fmt.Fprintln(w, "  -o, --output file       output payload file, or - for stdout")
-	fmt.Fprintf(w, "      --profile list      restrict decoding to these profiles: %s\n", profileChoices(compiledDecodeProfiles()))
 	commaSeparated := "comma-separated"
 	if example := decodeProfileExample(); example != "" {
 		commaSeparated += ", e.g. " + example
 	}
-	fmt.Fprintf(w, "                          %s\n", commaSeparated)
-	fmt.Fprintln(w, "                          default: try every compiled decoder")
-	fmt.Fprintln(w, "                          ISO/IEC 23634 support in this port is experimental")
-	fmt.Fprintln(w, "  -r, --route             write the winning search route to stderr")
-	fmt.Fprintln(w, "  -f, --format            write the decoded code's format to stderr")
-	fmt.Fprintln(w, "  -t, --time              write decode times to stderr")
-	fmt.Fprintln(w, "      --time-warm         also time a second decode of the same image, the")
-	fmt.Fprintln(w, "                          warm per-frame cost; doubles the decode work,")
-	fmt.Fprintln(w, "                          implies --time")
-	fmt.Fprintln(w, "  -d, --diag              write diagnostics to stderr")
-	fmt.Fprintln(w, "  -D, --diag-out dir      write diagnostic images, implies --diag")
-	fmt.Fprintln(w, "      --timing            write coarse decode phase timings to stderr")
-	fmt.Fprintln(w, "      --diag-types list   comma-separated image types to write, default all:")
-	fmt.Fprintf(w, "                          %s\n", strings.Join(diag.DiagImageTypes, ","))
-	fmt.Fprintln(w, "  -h, --help              show help")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "image formats: PNG, JPEG, HEIC, AVIF, TIFF, WebP VP8 and WebP VP8L")
+	fmt.Fprintf(w, `usage: jabcode decode [flags] IMAGE
+
+writes payload to stdout or -o file
+
+examples:
+  jabcode decode code.png
+  jabcode decode -o payload.bin code.png
+  jabcode decode -d -D ./diag-images code.png
+
+flags:
+  -o, --output file       output payload file, or - for stdout
+      --profile list      restrict decoding to these profiles: %s
+                          %s
+                          default: try every compiled decoder
+                          ISO/IEC 23634 support in this port is experimental
+  -r, --route             write the winning search route to stderr
+  -f, --format            write the decoded code's format to stderr
+  -t, --time              write decode times to stderr
+      --time-warm         also time a second decode of the same image, the
+                          warm per-frame cost; doubles the decode work,
+                          implies --time
+  -d, --diag              write diagnostics to stderr
+  -D, --diag-out dir      write diagnostic images, implies --diag
+      --timing            write coarse decode phase timings to stderr
+      --diag-types list   comma-separated image types to write, default all:
+                          %s
+  -h, --help              show help
+
+image formats: PNG, JPEG, HEIC, AVIF, TIFF, WebP VP8 and WebP VP8L
+`, profileChoices(compiledDecodeProfiles()), commaSeparated, strings.Join(diag.DiagImageTypes, ","))
 }
 
 // parseDecodeProfiles turns the --profile names into one additive capability
