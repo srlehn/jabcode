@@ -278,12 +278,15 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 // only BSI secondaries carry is gated on the device rather than left out of
 // the recording. One queue instead of one per variant keeps the command
 // count, which the device pays even while the queue is gated off, to one pass
-// over the result pool. The device works through every admitted
-// root in the order the host tries them, one tree after another, so each
-// candidate reaches the host's comparison complete or failed. The queue runs a
-// fixed number of iterations: one per secondary the result pool can hold, plus
-// one per possible root to close its tree. Roots it does not reach before then
-// keep no secondaries. metadata says whether a BSI variant is queued at all;
+// over the result pool. The device works through every admitted root in the
+// order the host tries them, one tree after another. The queue runs a fixed
+// number of iterations: one per secondary the result pool can hold, plus one
+// per possible root to close its tree. A tree closes complete or failed, or
+// exhausted when earlier trees hold the pool; a root the budget never reaches
+// stays open, which the host reads as complete only if it docks nothing. An
+// exhausted tree, or an unreached one that docks a secondary, leaves the
+// family unjudged on the host, which then falls back to the level's own locate
+// rather than comparing an incomplete set of candidates. metadata says whether a BSI variant is queued at all;
 // without one the gate could never open, so the walk is not recorded.
 func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 	recorder *vulki.Recorder,

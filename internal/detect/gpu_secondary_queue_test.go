@@ -250,22 +250,23 @@ func TestGPUSecondaryCrossGatesMetadataByVariant(t *testing.T) {
 			if err := resident.secondaryIndirect.Download(indirect); err != nil {
 				t.Fatal(err)
 			}
-			groups := func(command int) uint32 {
-				return binary.LittleEndian.Uint32(indirect[command*4:])
+			check := func(what string, at int, open bool, groups uint32) {
+				// An open gate is checked in all three dimensions, since each
+				// was seeded stale; a closed one needs only X, which empties it.
+				var got [3]uint32
+				for axis := range got {
+					got[axis] = binary.LittleEndian.Uint32(indirect[(at+axis)*4:])
+				}
+				if open && got != [3]uint32{groups, 1, 1} {
+					t.Errorf("%s = %v, want [%d 1 1]", what, got, groups)
+				}
+				if !open && got[0] != 0 {
+					t.Errorf("%s = %v, want X 0", what, got)
+				}
 			}
-			if got := groups(indirectActive); got != 1 {
-				t.Errorf("ordinary stage gate = %d, want 1", got)
-			}
-			wantSample, wantWalk := uint32(0), uint32(0)
-			if tc.metadataOpen {
-				wantSample, wantWalk = 2, 1
-			}
-			if got := groups(indirectMetadata); got != wantSample {
-				t.Errorf("metadata sampler groups = %d, want %d", got, wantSample)
-			}
-			if got := groups(indirectWalk); got != wantWalk {
-				t.Errorf("metadata walk gate = %d, want %d", got, wantWalk)
-			}
+			check("ordinary stage gate", indirectActive, true, 1)
+			check("metadata sampler", indirectMetadata, tc.metadataOpen, 2)
+			check("metadata walk gate", indirectWalk, tc.metadataOpen, 1)
 		})
 	}
 }
