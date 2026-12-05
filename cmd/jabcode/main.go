@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -330,6 +331,11 @@ func runDecode(args []string) error {
 	if wantWarm {
 		wantTime = true
 	}
+	// A diagnostic read writes its own report, and its tracing is what a time
+	// would measure.
+	if wantDiag && (wantRoute || wantFormat || wantTime) {
+		return usageError("decode: --diag cannot be combined with --route, --format or --time")
+	}
 	// A list of only unknown names would otherwise select nothing and write no
 	// images at all, which reads as a broken run rather than a typo.
 	for _, t := range diagTypes {
@@ -379,39 +385,85 @@ func runDecode(args []string) error {
 	}
 	decodeTime := time.Since(decodeStart)
 	phaseprobe.Markf("decode.call.end", "error=%t", err != nil)
-	// The reports cover a failed read too - the route line names the furthest
-	// rung then - so they are written before the error is returned. A
-	// diagnostic read has its own report and is not timed, its tracing being
-	// what a time would measure.
-	if !wantDiag {
-		if wantRoute {
-			fmt.Fprintf(os.Stderr, "route: %s\n", report)
+	decodeErr := err
+	if decodeErr == nil {
+		phaseprobe.Mark("payload.write.start")
+		err = writePayload(output, data)
+		phaseprobe.Markf("payload.write.end", "error=%t", err != nil)
+		if err != nil {
+			return err
 		}
-		if wantFormat {
-			writeFormat(os.Stderr, report)
-		}
-		if wantTime {
-			times := decodeTimes{image: imageTime, decode: decodeTime}
-			if wantWarm {
-				// A second read of the same frame pays none of the one-time
-				// device setup and first-use costs the first may have waited
-				// on, so it is the per-frame cost a stream would see. It doubles
-				// the decode work, so only its own flag asks for it.
-				warmStart := time.Now()
-				_, _, _ = decodeOnce()
-				times.warm = time.Since(warmStart)
+	}
+
+	// The reports follow the payload, and the times come last so their total
+	// covers the payload write. A failed read is reported too - the route line
+	// names the furthest rung then - before its error is returned.
+	var described bytes.Buffer
+	if wantRoute {
+		fmt.Fprintf(&described, "route: %s\n", report)
+	}
+	if wantFormat {
+		writeFormat(&described, report)
+	}
+	var timed bytes.Buffer
+	if wantTime {
+		times := decodeTimes{image: imageTime, decode: decodeTime, decoded: decodeErr == nil}
+		if wantWarm {
+			// A second read of the same frame pays none of the one-time device
+			// setup and first-use costs the first may have waited on, so it is
+			// the per-frame cost a stream would see. It doubles the decode
+			// work, so only its own flag asks for it.
+			warmStart := time.Now()
+			warmData, _, warmErr := decodeOnce()
+			times.warm = time.Since(warmStart)
+			switch {
+			case warmErr != nil:
+				times.warmNote = "warm decode failed"
+			case !bytes.Equal(warmData, data):
+				times.warmNote = "warm payload differs"
 			}
-			times.total = time.Since(started)
-			times.write(os.Stderr)
+		}
+		times.total = time.Since(started)
+		times.write(&timed)
+	}
+	var shown []byte
+	if (output == "" || output == "-") && stdoutIsStderr() {
+		shown = data
+	}
+	writeBlocks(os.Stderr, shown, described.String(), timed.String())
+	if decodeErr != nil {
+		return fmt.Errorf("decode: %w", decodeErr)
+	}
+	return nil
+}
+
+// stdoutIsStderr reports whether both streams reach the same file, usually one
+// terminal, where the stderr reports land right after a printed payload.
+func stdoutIsStderr() bool {
+	stdout, err1 := os.Stdout.Stat()
+	stderr, err2 := os.Stderr.Stat()
+	return err1 == nil && err2 == nil && os.SameFile(stdout, stderr)
+}
+
+// writeBlocks writes the non-empty report blocks with one empty line between
+// them. payload is what already reached the same stream, if anything: the
+// first block is set off from it too, and a payload line without a newline of
+// its own is ended first, the payload's bytes staying exactly what was decoded.
+func writeBlocks(w io.Writer, payload []byte, blocks ...string) {
+	lead := ""
+	if len(payload) > 0 {
+		lead = "\n"
+		if !bytes.HasSuffix(payload, []byte("\n")) {
+			lead = "\n\n"
 		}
 	}
-	if err != nil {
-		return fmt.Errorf("decode: %w", err)
+	for _, block := range blocks {
+		if block == "" {
+			continue
+		}
+		io.WriteString(w, lead+block)
+		lead = "\n"
 	}
-	phaseprobe.Mark("payload.write.start")
-	err = writePayload(output, data)
-	phaseprobe.Markf("payload.write.end", "error=%t", err != nil)
-	return err
 }
 
 // started is as close to process start as this package sees: the runtime and
@@ -451,20 +503,40 @@ func writeFormat(w io.Writer, report read.RouteReport) {
 // --time-warm ran the second read.
 type decodeTimes struct {
 	image, decode, warm, total time.Duration
+	// decoded says whether the first read produced a payload: a failed read
+	// still has its times but no rate.
+	decoded bool
+	// warmNote says why the warm read has no rate: it failed, or disagreed
+	// with the first.
+	warmNote string
 }
 
 // write lays the times out like bash's time builtin, so the block reads the
-// same as the shell's own beside it. fps comes from the warm read when there
-// is one, and otherwise from the first, which may include one-time setup.
+// same as the shell's own beside it. fps is the rate of the first decode call
+// alone, which may include one-time setup; warmfps is the warm read's.
 func (t decodeTimes) write(w io.Writer) {
-	fmt.Fprintf(w, "\nimage\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
-	frame := t.decode
+	fmt.Fprintf(w, "image\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
 	if t.warm > 0 {
 		fmt.Fprintf(w, "warm\t%s\n", shellTime(t.warm))
-		frame = t.warm
 	}
-	fps := strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(frame)), ".", ",", 1)
-	fmt.Fprintf(w, "total\t%s\nfps\t%s\n", shellTime(t.total), fps)
+	fmt.Fprintf(w, "total\t%s\n", shellTime(t.total))
+	if !t.decoded {
+		return
+	}
+	fmt.Fprintf(w, "fps\t%s\n", rate(t.decode))
+	switch {
+	case t.warm == 0:
+	case t.warmNote != "":
+		fmt.Fprintf(w, "warmfps\tnone (%s)\n", t.warmNote)
+	default:
+		fmt.Fprintf(w, "warmfps\t%s\n", rate(t.warm))
+	}
+}
+
+// rate is the per-second rate of something taking d, with the decimal comma
+// shellTime uses.
+func rate(d time.Duration) string {
+	return strings.Replace(fmt.Sprintf("%.1f", float64(time.Second)/float64(d)), ".", ",", 1)
 }
 
 // shellTime formats d as bash's time builtin does: minutes, then seconds to the
@@ -496,11 +568,12 @@ flags:
                           ISO/IEC 23634 support in this port is experimental
   -r, --route             write the winning search route to stderr
   -f, --format            write the decoded code's format to stderr
-  -t, --time              write decode times to stderr
+  -t, --time              write decode times to stderr, last; fps is the rate
+                          of the decode call alone
       --time-warm         also time a second decode of the same image, the
-                          warm per-frame cost; doubles the decode work,
-                          implies --time
-  -d, --diag              write diagnostics to stderr
+                          warm per-frame cost, with its rate as warmfps;
+                          doubles the decode work, implies --time
+  -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag
       --timing            write coarse decode phase timings to stderr
       --diag-types list   comma-separated image types to write, default all:

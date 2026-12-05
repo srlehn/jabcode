@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/srlehn/jabcode"
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
@@ -340,23 +341,189 @@ func TestDecodeFormatReport(t *testing.T) {
 }
 
 func TestDecodeTimeReport(t *testing.T) {
-	times := decodeTimes{
+	base := decodeTimes{
 		image: 1500 * time.Microsecond, decode: 125 * time.Millisecond, total: 61234567 * time.Microsecond,
+		decoded: true,
 	}
-	var out bytes.Buffer
-	times.write(&out)
-	want := "\nimage\t0m0,002s\ndecode\t0m0,125s\ntotal\t1m1,235s\nfps\t8,0\n"
-	if out.String() != want {
-		t.Fatalf("time report:\n%q\nwant:\n%q", out.String(), want)
+	warm := base
+	warm.warm = 40 * time.Millisecond
+	differs := warm
+	differs.warmNote = "warm payload differs"
+	failed := warm
+	failed.decoded = false
+	for _, tc := range []struct {
+		name  string
+		times decodeTimes
+		want  string
+	}{
+		{"cold", base, "image\t0m0,002s\ndecode\t0m0,125s\ntotal\t1m1,235s\nfps\t8,0\n"},
+		{"warm", warm, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t8,0\nwarmfps\t25,0\n"},
+		{"warm differs", differs,
+			"image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t8,0\nwarmfps\tnone (warm payload differs)\n"},
+		// A failed read took its time but read nothing, so it has no rate.
+		{"failed", failed, "image\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\n"},
+	} {
+		var out bytes.Buffer
+		tc.times.write(&out)
+		if out.String() != tc.want {
+			t.Errorf("%s:\n%q\nwant:\n%q", tc.name, out.String(), tc.want)
+		}
+	}
+}
+
+// runDecodeOn runs the decode command on img fed through stdin. With shared
+// set, stdout and stderr are one pipe, as on a terminal, so stdout carries how
+// the two interleave; otherwise they come back apart.
+func runDecodeOn(t *testing.T, img image.Image, shared bool, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	pipe := func() (*os.File, *os.File) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("pipe: %v", err)
+		}
+		return r, w
+	}
+	inR, inW := pipe()
+	outR, outW := pipe()
+	errR, errW := outR, outW
+	if !shared {
+		errR, errW = pipe()
+	}
+	drain := func(r *os.File) <-chan string {
+		done := make(chan string, 1)
+		go func() {
+			b, _ := io.ReadAll(r)
+			done <- string(b)
+		}()
+		return done
+	}
+	outDone, errDone := drain(outR), (<-chan string)(nil)
+	if !shared {
+		errDone = drain(errR)
+	}
+	go func() {
+		inW.Write(encoded.Bytes())
+		inW.Close()
+	}()
+
+	oldIn, oldOut, oldErr := os.Stdin, os.Stdout, os.Stderr
+	os.Stdin, os.Stdout, os.Stderr = inR, outW, errW
+	err = runDecode(append(args, "-"))
+	os.Stdin, os.Stdout, os.Stderr = oldIn, oldOut, oldErr
+
+	inR.Close()
+	outW.Close()
+	stdout = <-outDone
+	if !shared {
+		errW.Close()
+		stderr = <-errDone
+	}
+	return stdout, stderr, err
+}
+
+func encodedPayload(t *testing.T, text string) (image.Image, string) {
+	t.Helper()
+	img, err := jabcode.NewEncoder().Encode([]byte(text))
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	payload, err := jabcode.Decode(img)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if bytes.HasSuffix(payload, []byte("\n")) {
+		t.Fatalf("payload %q ends in a newline; these tests need one that does not", payload)
+	}
+	return img, string(payload)
+}
+
+// The payload goes out first and untouched, the route and format block next,
+// the times last, so their total covers the payload write; empty lines on
+// stderr set the blocks apart.
+func TestDecodeReportsFollowThePayload(t *testing.T) {
+	img, payload := encodedPayload(t, "report order")
+
+	stdout, stderr, err := runDecodeOn(t, img, false, "-rf", "--time-warm")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if stdout != payload {
+		t.Fatalf("stdout = %q, want exactly the payload %q", stdout, payload)
+	}
+	// Apart from the payload, stderr needs no separator before its first block.
+	if !strings.HasPrefix(stderr, "route: decoded=true") {
+		t.Fatalf("stderr does not open with the route line:\n%s", stderr)
+	}
+	format := strings.Index(stderr, "\nformat: ")
+	times := strings.Index(stderr, "\n\nimage\t")
+	if format < 0 || times < format || !strings.Contains(stderr[times:], "\nwarmfps\t") {
+		t.Fatalf("stderr blocks out of order or unseparated:\n%s", stderr)
 	}
 
-	// With a warm read, fps is that read's.
-	times.warm = 40 * time.Millisecond
-	out.Reset()
-	times.write(&out)
-	want = "\nimage\t0m0,002s\ndecode\t0m0,125s\nwarm\t0m0,040s\ntotal\t1m1,235s\nfps\t25,0\n"
-	if out.String() != want {
-		t.Fatalf("warm time report:\n%q\nwant:\n%q", out.String(), want)
+	// On one stream the payload line is ended and set off before the reports.
+	shared, _, err := runDecodeOn(t, img, true, "-rf", "--time-warm")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !strings.HasPrefix(shared, payload+"\n\nroute: decoded=true") {
+		t.Fatalf("shared stream does not open with the payload and an empty line:\n%q", shared)
+	}
+
+	// Without a report flag nothing follows the payload, not even a newline.
+	shared, _, err = runDecodeOn(t, img, true)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if shared != payload {
+		t.Fatalf("plain decode wrote %q, want exactly the payload %q", shared, payload)
+	}
+}
+
+// A failed payload write ends the command before any report, so no timing
+// summary claims a run that did not complete.
+func TestDecodeWriteFailureWritesNoReports(t *testing.T) {
+	img, _ := encodedPayload(t, "unwritable")
+	_, stderr, err := runDecodeOn(t, img, false, "-rft", "-o", "no-such-directory/payload.bin")
+	if err == nil {
+		t.Fatal("decode succeeded writing into a missing directory")
+	}
+	if stderr != "" {
+		t.Fatalf("reports written after a failed write:\n%s", stderr)
+	}
+}
+
+// A failed read still reports its route and times, but has no format and no
+// rate.
+func TestDecodeFailedReadReports(t *testing.T) {
+	blank := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for i := range blank.Pix {
+		blank.Pix[i] = 0xff
+	}
+	stdout, stderr, err := runDecodeOn(t, blank, false, "-rf", "--time-warm")
+	if err == nil {
+		t.Fatal("a blank image decoded")
+	}
+	if stdout != "" {
+		t.Fatalf("a failed read wrote a payload: %q", stdout)
+	}
+	if !strings.HasPrefix(stderr, "route: decoded=false") || strings.Contains(stderr, "format:") ||
+		!strings.Contains(stderr, "\n\nimage\t") || !strings.Contains(stderr, "\nwarm\t") ||
+		strings.Contains(stderr, "fps") {
+		t.Fatalf("failed-read reports:\n%s", stderr)
+	}
+}
+
+func TestDecodeDiagExcludesTheReports(t *testing.T) {
+	for _, flag := range []string{"-r", "-f", "-t", "--time-warm"} {
+		err := runDecode([]string{"-d", flag, "testdata/does-not-exist.png"})
+		var usage usageError
+		if !errors.As(err, &usage) {
+			t.Errorf("-d %s: got %v, want a usage error", flag, err)
+		}
 	}
 }
 
