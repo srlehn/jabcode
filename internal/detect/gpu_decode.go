@@ -390,7 +390,7 @@ type gpuDecodeWorkspace struct {
 	// primaryResults joins one winning attempt and the finder state from each
 	// level before the sole host-facing result download.
 	primaryResults *vulki.Buffer
-	// historicalResults joins every level's historical-family batch, nil in a
+	// historicalResults joins every level's packed historical section, nil in a
 	// build without a historical family. Only a current pyramid that corrected
 	// nothing fills and downloads it.
 	historicalResults *vulki.Buffer
@@ -416,7 +416,7 @@ func newGPUDecodeWorkspace(
 	var historicalResults *vulki.Buffer
 	var historicalBytes uint64
 	if bsiFamilyFinderEnabled {
-		historicalBytes = uint64(levelCount * gpuPrimaryResultBatchBytes)
+		historicalBytes = uint64(levelCount * gpuHistoricalCompactBytes)
 		historicalResults, err = device.NewBuffer(historicalBytes)
 		if err != nil {
 			_ = primaryResults.Close()
@@ -1703,7 +1703,7 @@ func (pass *gpuHistoricalPass) run(
 	for _, level := range pass.order {
 		leases[level] = gpuPreparedPrimaryLevel{ctx: pass.levels[level].ctx}
 	}
-	resultBytes := gpuPrimaryResultBatchBytes
+	resultBytes := gpuHistoricalCompactBytes
 	if err := workspace.recordPyramidPass(
 		"historical", pass.order, leases, nil, historical, FinderFamilyBSI.Mask(), mode,
 		workspace.historicalResults, resultBytes, quit,
@@ -1728,15 +1728,15 @@ func (pass *gpuHistoricalPass) run(
 	}()
 	for _, level := range pass.order {
 		start := (level - first) * resultBytes
-		second, err := gpuPrimaryBatchSecondFamily(out[start:start+resultBytes], historical)
+		second, use, err := gpuHistoricalCompactFamily(out[start:start+resultBytes], historical)
 		if err != nil {
 			return fmt.Errorf("jabcode: parse GPU historical level %d: %w", level, err)
 		}
 		phaseprobe.Markf(
 			"pyramid.historical_batch.level",
-			"level=%d have=%t consistent=%t weighed=%t admitted=%#x declined=%#x attempts=%d",
+			"level=%d have=%t consistent=%t weighed=%t admitted=%#x declined=%#x attempts=%d records=%d words=%d overflow=%t",
 			level, second.Have, second.Consistent, second.Weighed, second.Admitted,
-			second.Declined, len(second.Attempts),
+			second.Declined, len(second.Attempts), use.Records, use.Words, use.Overflow,
 		)
 		if len(second.Attempts) != 0 {
 			hypotheses[level] = true
@@ -2132,11 +2132,15 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		}
 	}
 	var secondResult PrimaryBatchSecondFamily
-	if bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI) {
+	switch {
+	case !bsiFamilyFinderEnabled || !families.Has(FinderFamilyBSI):
+	case families.Has(FinderFamilyCurrent):
 		secondResult, err = gpuPrimaryBatchSecondFamily(out, secondVariants)
-		if err != nil {
-			return nil, batch, nil, err
-		}
+	default:
+		secondResult, _, err = gpuHistoricalCompactFamily(out, secondVariants)
+	}
+	if err != nil {
+		return nil, batch, nil, err
 	}
 	batch = PrimaryBatch{
 		Attempts: attempts,

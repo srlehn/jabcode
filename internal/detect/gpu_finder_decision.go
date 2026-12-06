@@ -1009,6 +1009,11 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		); err != nil {
 			return nil, err
 		}
+		if !current {
+			if err := resident.recordHistoricalCompact(recorder); err != nil {
+				return nil, err
+			}
+		}
 	}
 	// The batch state describes the current lane; without it, the first lane's
 	// decision is an earlier locate's and the state stays cleared.
@@ -1046,9 +1051,12 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if quit != nil && quit() {
 		return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled before submission")
 	}
-	transferBytes := gpuPrimaryBatchTransferBytes(second, secondVariants)
-	if compact {
+	source, transferBytes := resident.primaryResult, gpuPrimaryBatchTransferBytes(second, secondVariants)
+	switch {
+	case compact:
 		transferBytes = gpuPrimaryCompactBytes
+	case !current:
+		source, transferBytes = resident.historicalCompact, gpuHistoricalCompactBytes
 	}
 	var out []byte
 	if destination != nil {
@@ -1072,14 +1080,14 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, fmt.Errorf("jabcode: join compact resident GPU primary state: %w", err)
 			}
 		} else if err := recorder.Copy(
-			destination, offset, resident.primaryResult, 0, uint64(transferBytes),
+			destination, offset, source, 0, uint64(transferBytes),
 		); err != nil {
 			return nil, fmt.Errorf("jabcode: join resident GPU primary result batch: %w", err)
 		}
 	} else {
 		out = make([]byte, transferBytes)
 		phaseprobe.Count("download.primary_result_batch", len(out))
-		if err := recorder.Download(resident.primaryResult, 0, out); err != nil {
+		if err := recorder.Download(source, 0, out); err != nil {
 			return nil, fmt.Errorf("jabcode: record resident GPU primary result batch download: %w", err)
 		}
 	}

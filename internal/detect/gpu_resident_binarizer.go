@@ -107,6 +107,7 @@ type gpuResidentBinarizer struct {
 	primaryResult            *vulki.Buffer
 	primaryResultControl     *vulki.Buffer
 	secondaryIndirect        *vulki.Buffer
+	historicalCompact        *vulki.Buffer
 	primaryLevelSuccess      *vulki.Buffer
 	primaryBinarizerIndirect *vulki.Buffer
 	primaryPyramidSuccess    *vulki.Buffer
@@ -254,6 +255,7 @@ type gpuResidentBinarizer struct {
 	secondaryBSIFinishKernel   *vulki.Kernel
 	secondaryBSIPayloadKernel  *vulki.Kernel
 	secondaryBSIFinalizeKernel *vulki.Kernel
+	historicalCompactKernel    *vulki.Kernel
 	foldKernel                 *vulki.Kernel
 	sortKernel                 *vulki.Kernel
 	selectKernel               *vulki.Kernel
@@ -278,6 +280,7 @@ type gpuResidentBinarizer struct {
 	secondaryBSIFinishBindings   *vulki.BindingSet
 	secondaryBSIPayloadBindings  *vulki.BindingSet
 	secondaryBSIFinalizeBindings *vulki.BindingSet
+	historicalCompactBindings    *vulki.BindingSet
 	sampleBindings               *vulki.BindingSet
 	moduleCountBindings          *vulki.BindingSet
 	moduleCountResidentBindings  *vulki.BindingSet
@@ -1411,6 +1414,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.secondaryBSIFinishBindings,
 		resident.secondaryBSIPayloadBindings,
 		resident.secondaryBSIFinalizeBindings,
+		resident.historicalCompactBindings,
 		resident.binarizerPrimaryBindings,
 		resident.moduleCountResidentBindings,
 		resident.finderGeometryBindings,
@@ -1458,6 +1462,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.secondaryBSIFinishBindings = nil
 	resident.secondaryBSIPayloadBindings = nil
 	resident.secondaryBSIFinalizeBindings = nil
+	resident.historicalCompactBindings = nil
 	resident.binarizerPrimaryBindings = nil
 	resident.moduleCountResidentBindings = nil
 	resident.finderGeometryBindings = nil
@@ -1487,6 +1492,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.secondaryBSIFinishKernel = nil
 	resident.secondaryBSIPayloadKernel = nil
 	resident.secondaryBSIFinalizeKernel = nil
+	resident.historicalCompactKernel = nil
 	resident.alignKernel = nil
 	resident.alignPrepareKernel = nil
 	resident.alignConfirmKernel = nil
@@ -1528,7 +1534,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.payloadParams, resident.payloadMap, resident.payloadPermutation,
 		resident.payloadPermutationCache,
 		resident.primaryResult, resident.primaryResultControl,
-		resident.secondaryIndirect,
+		resident.secondaryIndirect, resident.historicalCompact,
 		resident.primaryLevelSuccess, resident.primaryBinarizerIndirect,
 		resident.metadataParams, resident.metadataStatic,
 		resident.metadataRecord, resident.metadataRows,
@@ -1588,6 +1594,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.primaryResult = nil
 	resident.primaryResultControl = nil
 	resident.secondaryIndirect = nil
+	resident.historicalCompact = nil
 	resident.primaryLevelSuccess = nil
 	resident.primaryBinarizerIndirect = nil
 	resident.primaryPyramidSuccess = nil

@@ -17,8 +17,8 @@ const (
 	gpuSecondaryControlRoot            = 1
 	gpuSecondaryControlStage           = 44
 	gpuSecondaryControlLast            = 110
-	gpuSecondaryRetainedBytes          = gpuSecondaryIndirectWords * 4
-	gpuSecondaryBufferCount            = 1
+	gpuSecondaryRetainedBytes          = gpuSecondaryIndirectWords*4 + gpuHistoricalCompactBytes
+	gpuSecondaryBufferCount            = 2
 )
 
 //go:embed shaders/secondary_bsi_prepare.wgsl
@@ -269,7 +269,7 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU BSI secondary commit: %w", err)
 	}
-	return nil
+	return resident.initializeHistoricalCompact()
 }
 
 // recordSecondaryQueue records the docked-secondary queue over the root slots

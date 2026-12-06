@@ -359,6 +359,13 @@ func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 						label, counts[label].Ops, ops)
 				}
 			}
+			// The historical result crosses packed. The fixed batch it replaced
+			// moved about 2.6 MB a level whatever the family found.
+			historical := counts["download.historical_result_batch"].Bytes
+			t.Logf("historical result %d bytes over %d levels", historical, p.count())
+			if historical > 1<<20 {
+				t.Errorf("historical result crossed %d bytes, want a packed section", historical)
+			}
 		})
 	}
 }

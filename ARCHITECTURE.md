@@ -271,7 +271,12 @@ have populated. When no level's selected attempt reached `PayloadOK`, a
 historical pass runs the compiled historical families alone, primary and
 recursive-secondary graphs included, over every level whose current batch
 weighed its whole retry graph, and downloads its results once more; its graphs
-are never recorded on a read the current family corrects. The pass runs beside
+are never recorded on a read the current family corrects. That download is a
+packed section a level, not the fixed batch: a device pass moves only the
+filled slots, each cut to its header, palette and successfully corrected
+payload, behind the family's decision. The section's size is fixed at record
+time; candidates that do not fit leave the level unjudged rather than cut. The
+pass runs beside
 the level routes rather than ahead of them. Where the current family located
 something, the levels go on to their CPU searches and a historical route reads
 the pass's answers; where it located nothing, each level waits for its own

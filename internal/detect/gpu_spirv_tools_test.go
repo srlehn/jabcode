@@ -121,6 +121,10 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 				name   string
 				source string
 			}{name: "secondary_bsi_finalize", source: gpuSecondaryBSIShaderSource(secondaryBSIFinalizeWGSL)},
+			struct {
+				name   string
+				source string
+			}{name: "historical_compact", source: gpuHistoricalCompactShaderSource(gpuHistoricalCompactWords)},
 		)
 	}
 	for _, shaderSource := range shaders {
