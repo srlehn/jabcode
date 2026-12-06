@@ -4,17 +4,46 @@ package detect
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/srlehn/vulki/shader"
 )
 
-func TestGPUShadersPassSPIRVValidation(t *testing.T) {
-	validator, err := exec.LookPath("spirv-val")
-	if err != nil {
-		t.Skip("spirv-val is not installed")
+// TestGPUShaderFilesLeavePreludeNamesToGo holds every shader file, fragments
+// included, to the prelude: none declares a name the prelude supplies, whether
+// or not a compile test assembles it.
+func TestGPUShaderFilesLeavePreludeNamesToGo(t *testing.T) {
+	supplied := map[string]bool{}
+	for _, match := range regexp.MustCompile(`const (\w+):`).FindAllStringSubmatch(gpuShaderPrelude, -1) {
+		supplied[match[1]] = true
 	}
+	files, err := os.ReadDir("shaders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	declaration := regexp.MustCompile(`(?m)^\s*(?:const|override|let|var(?:<[^>]*>)?)\s+(\w+)`)
+	for _, file := range files {
+		source, err := os.ReadFile(filepath.Join("shaders", file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range declaration.FindAllStringSubmatch(string(source), -1) {
+			if supplied[match[1]] {
+				t.Errorf("%s declares %s, which the prelude supplies", file.Name(), match[1])
+			}
+		}
+	}
+}
+
+// TestGPUShadersPassSPIRVValidation compiles each kernel source as the kernel
+// set does, prelude included, which needs no external tool, and validates the
+// SPIR-V where spirv-val is installed.
+func TestGPUShadersPassSPIRVValidation(t *testing.T) {
+	validator, _ := exec.LookPath("spirv-val")
 	shaders := []struct {
 		name   string
 		source string
@@ -40,6 +69,7 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "finder_chain_control", source: finderChainControlWGSL},
 		{name: "finder_fold_control", source: gpuFinderFoldControlSource()},
 		{name: "finder_geometry", source: finderGeometryWGSL},
+		{name: "finder_corner", source: finderCornerWGSL},
 		{name: "finder_chain_current", source: finderChainBindingsWGSL +
 			finderChainPreludeWGSL + finderChainRowWGSL + finderChainCurrentWGSL},
 		{name: "sample_symbol", source: sampleSymbolWGSL},
@@ -132,6 +162,9 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 			spirv, err := shader.Compile(gpuShaderSource(shaderSource.source))
 			if err != nil {
 				t.Fatalf("compile WGSL: %v", err)
+			}
+			if validator == "" {
+				return
 			}
 			cmd := exec.Command(validator, "--target-env", "vulkan1.1", "-")
 			cmd.Stdin = bytes.NewReader(spirv)

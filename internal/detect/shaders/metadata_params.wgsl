@@ -52,15 +52,16 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     if lane != 0u {
         return;
     }
-    let version_x = (side_x - MIN_SIDE) / SIDE_STEP;
-    let version_y = (side_y - MIN_SIDE) / SIDE_STEP;
+    // The tables are indexed from the first side version.
+    let index_x = (side_x - SIDE_BASE) / SIDE_STEP - MIN_SIDE_VERSION;
+    let index_y = (side_y - SIDE_BASE) / SIDE_STEP - MIN_SIDE_VERSION;
     params[PARAM_SIDE_X] = side_x;
     params[PARAM_SIDE_Y] = side_y;
     params[PARAM_PROFILE] = profile;
-    params[PARAM_AP_NUM_X] = tables[STATIC_AP_NUM_BASE + version_x];
-    params[PARAM_AP_NUM_Y] = tables[STATIC_AP_NUM_BASE + version_y];
+    params[PARAM_AP_NUM_X] = tables[STATIC_AP_NUM_BASE + index_x];
+    params[PARAM_AP_NUM_Y] = tables[STATIC_AP_NUM_BASE + index_y];
     for (var at = 0u; at < 9u; at += 1u) {
-        params[PARAM_AP_POS_X + at] = tables[STATIC_AP_POS_BASE + version_x * 9u + at];
-        params[PARAM_AP_POS_Y + at] = tables[STATIC_AP_POS_BASE + version_y * 9u + at];
+        params[PARAM_AP_POS_X + at] = tables[STATIC_AP_POS_BASE + index_x * 9u + at];
+        params[PARAM_AP_POS_Y + at] = tables[STATIC_AP_POS_BASE + index_y * 9u + at];
     }
 }

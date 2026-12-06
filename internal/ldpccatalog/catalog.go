@@ -51,15 +51,20 @@ const (
 
 // PivotNone marks a dependent parity row inside a transcript. It is the
 // largest value of the PivotBits-wide field a real pivot column shares, which
-// no column below MaxCapacity reaches.
+// no column below MaxCapacity may reach.
 //
 // SweepNone is how ecc.PivotSweep spells the same thing. The two differ because
 // the sweep is not bounded by the catalog's pivot field, and Pivots translates
 // between them rather than narrowing the sweep's sentinel.
 const (
-	PivotNone = 1<<PivotBits - 1
-	SweepNone = 0xFFFF
+	pivotFieldMask = 1<<PivotBits - 1
+	PivotNone      = pivotFieldMask
+	SweepNone      = 0xFFFF
 )
+
+// A capacity whose last column reached PivotNone would read back as a
+// dependent row; the build fails before that can happen.
+const _ uint = PivotNone - MaxCapacity
 
 // The layout the device reads: each generator's header words and the packing
 // width of its record area, and the combined prefix of magic, format and one
@@ -217,7 +222,7 @@ func pivotAt(data []byte, base int, index uint32) uint16 {
 	if bit%32 > 32-PivotBits {
 		value |= uint64(binary.LittleEndian.Uint32(data[at+4:])) << (32 - bit%32)
 	}
-	return uint16(value & PivotNone)
+	return uint16(value & pivotFieldMask)
 }
 
 // Pivots reconstructs one code's full pivot sequence, leading block included,

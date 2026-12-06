@@ -121,8 +121,16 @@ func PaletteCopies(colorNumber int) int {
 	if colorNumber <= 8 {
 		return ColorPaletteNumber
 	}
-	return 2
+	return HighColorPaletteCopies
 }
+
+// HighColorPaletteCopies is how many palette copies a mode above eight colours
+// embeds, and MaxPaletteBytes the largest embedded palette: the largest colour
+// mode, three bytes per colour, in those copies.
+const (
+	HighColorPaletteCopies = 2
+	MaxPaletteBytes        = MaxColors * 3 * HighColorPaletteCopies
+)
 
 // PaletteFinderColors returns how many of a symbol's palette colors are carried
 // by the finder (primary) or alignment (secondary) patterns rather than embedded

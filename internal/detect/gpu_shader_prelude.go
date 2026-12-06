@@ -28,6 +28,7 @@ var gpuShaderPrelude = func() string {
 		{"MIN_SIDE", spec.MinSideSize},
 		{"MAX_SIDE", spec.MaxSideSize},
 		{"MAX_PAYLOAD_BITS", spec.MaxCodewordBits},
+		{"MAX_PALETTE_BYTES", spec.MaxPaletteBytes},
 
 		{"MIN_COL_WEIGHT", ldpccatalog.MinColWeight},
 		{"MIN_ROW_WEIGHT", ldpccatalog.MinRowWeight},

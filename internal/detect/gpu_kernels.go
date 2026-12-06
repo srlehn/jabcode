@@ -241,8 +241,8 @@ func (set *gpuDecodeKernels) kernelWith(
 	}
 	device := set.device
 	set.mu.Unlock()
-	options.WGSL = gpuShaderSource(options.WGSL)
 	cell.once.Do(func() {
+		options.WGSL = gpuShaderSource(options.WGSL)
 		kernel, err := device.NewKernel(options)
 		if err != nil {
 			cell.err = fmt.Errorf("jabcode: create GPU %s kernel: %w", name, err)

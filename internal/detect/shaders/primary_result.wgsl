@@ -13,7 +13,6 @@ const RESULT_PAYLOAD: u32 = RESULT_HEADER_WORDS + RESULT_PALETTE_WORDS;
 const RESULT_DESCRIPTOR: u32 = 5706u;
 const RESULT_DESCRIPTOR_WORDS: u32 = 20u;
 const RESULT_WORDS: u32 = 5726u;
-const MAX_PALETTE_BYTES: u32 = 1536u;
 
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_PAYLOAD_STATUS: u32 = 3u;
@@ -187,7 +186,7 @@ fn parse_pre_v2_stream(
     if metadata[RECORD_STATUS] == STATUS_DEFAULT {
         let side_x = sample[SAMPLE_DEST_WIDTH];
         let side_y = sample[SAMPLE_DEST_HEIGHT];
-        if side_x < 21u || side_y < 21u {
+        if side_x < MIN_SIDE || side_y < MIN_SIDE {
             return vec3<u32>(0u);
         }
         host_version_x = (side_x - SIDE_BASE) / SIDE_STEP;

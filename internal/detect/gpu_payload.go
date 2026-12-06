@@ -57,8 +57,7 @@ const (
 	// classify by absolute distance against them rather than by direction
 	// against the normalized entries.
 	gpuPayloadParamPaletteBytes = 178
-	gpuPayloadParamAdmission    = gpuPayloadParamPaletteBytes +
-		gpuPayloadMaxColors*3*2
+	gpuPayloadParamAdmission    = gpuPayloadParamPaletteBytes + spec.MaxPaletteBytes
 	// The data-map fold writes these from the exact number of unreserved
 	// modules it just numbered. Keeping the result beside the classifier inputs
 	// lets later resident stages select their correction shape without asking
