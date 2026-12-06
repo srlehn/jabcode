@@ -125,22 +125,21 @@ func sweepInto(into []uint16, k key, variant wire.Variant) error {
 	return nil
 }
 
-// pack lays down the header, the directory and the twelve-bit record area.
+// pack lays down the header, the directory and the PivotBits-wide record area.
 func pack(starts []uint32, stored []uint16) []byte {
-	const pivotBits = 12
-	words := 4 + len(starts) + (len(stored)*pivotBits+31)/32
+	words := HeaderWords + len(starts) + (len(stored)*PivotBits+31)/32
 	blob := make([]byte, words*4)
-	binary.LittleEndian.PutUint32(blob[0:], 0x4A424C50)
-	binary.LittleEndian.PutUint32(blob[4:], 1)
+	binary.LittleEndian.PutUint32(blob[0:], Magic)
+	binary.LittleEndian.PutUint32(blob[4:], FormatMajor)
 	binary.LittleEndian.PutUint32(blob[8:], uint32(len(starts)))
 	binary.LittleEndian.PutUint32(blob[12:], uint32(len(stored)))
 	for slot, start := range starts {
-		binary.LittleEndian.PutUint32(blob[(4+slot)*4:], start)
+		binary.LittleEndian.PutUint32(blob[(HeaderWords+slot)*4:], start)
 	}
 
-	base := (4 + len(starts)) * 4
+	base := (HeaderWords + len(starts)) * 4
 	for i, pivot := range stored {
-		bit := uint64(i) * pivotBits
+		bit := uint64(i) * PivotBits
 		at := base + int(bit/32)*4
 		value := uint64(pivot) << (bit % 32)
 		binary.LittleEndian.PutUint32(blob[at:],

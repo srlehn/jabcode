@@ -253,8 +253,9 @@ fn prepare_pre_v2_record(base: u32, position: u32) -> bool {
     let version_y = result[descriptor + 2u];
     let ecl_x = result[descriptor + 3u];
     let ecl_y = result[descriptor + 4u];
-    if version_x < 1u || version_x > 32u || version_y < 1u || version_y > 32u ||
-        ecl_x < 3u || ecl_x >= ecl_y || ecl_y > 11u {
+    if version_x < MIN_SIDE_VERSION || version_x > MAX_SIDE_VERSION ||
+        version_y < MIN_SIDE_VERSION || version_y > MAX_SIDE_VERSION ||
+        ecl_x < MIN_COL_WEIGHT || ecl_x >= ecl_y || ecl_y > MAX_ROW_WEIGHT {
         return false;
     }
     record[RECORD_STATUS] = STATUS_OK;

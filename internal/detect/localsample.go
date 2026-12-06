@@ -4,12 +4,13 @@ import (
 	"math"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/spec"
 )
 
-// A side is at most 145 modules (SideSize's upper bound) and finder centers
-// sit 3.5 modules inside each edge, so a finder-to-finder walk crosses at
-// most 138 modules; a walk still going past that has diverged.
-const maxModuleSteps = 145 - 7 + 4
+// A side is at most spec.MaxSideSize modules and finder centers sit 3.5
+// modules inside each edge, so a finder-to-finder walk crosses seven fewer; a
+// walk still going past that has diverged.
+const maxModuleSteps = spec.MaxSideSize - 7 + 4
 
 // LocalModuleCount counts the modules between two finder-pattern centers by
 // walking their connecting line one module at a time: each step advances by

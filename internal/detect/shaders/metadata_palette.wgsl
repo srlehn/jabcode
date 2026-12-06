@@ -80,9 +80,6 @@ const PALETTE_CORNERS: u32 = 4u;
 @group(0) @binding(3) var<storage, read_write> record: array<u32>;
 @group(0) @binding(4) var<storage, read> evidence: array<atomic<u32>>;
 
-const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
-const EVIDENCE_CORRECTIONS: u32 = 180290u;
-
 fn module_rgb(x: i32, y: i32) -> vec3<u32> {
     let side_x = i32(params[PARAM_SIDE_X]);
     let word = grid[GRID_MODULES + u32(y * side_x + x)];

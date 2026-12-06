@@ -24,7 +24,6 @@
 // whatever width is declared.
 const WORKGROUP: u32 = 256u;
 
-// MAX_SUB, the catalog's capacity bound, is prepended from Go.
 const MAX_ROW_DEGREE: u32 = 16u;
 const MAX_STRIDE: u32 = (MAX_SUB + 31u) / 32u;
 const SOURCE_WORDS: u32 = MAX_SUB * MAX_ROW_DEGREE;
@@ -47,18 +46,9 @@ const GENERATOR_LCG: u32 = 1u;
 const LCG_MULTIPLIER_HIGH: u32 = 0x5851F42Du;
 const LCG_MULTIPLIER_LOW: u32 = 0x4C957F2Du;
 
-// Catalog layout. The two generator catalogs share one binding behind a short
-// prefix of base words, so selecting a generator is an index rather than a
-// second buffer and a second binding.
-const CATALOG_MAGIC: u32 = 0x4A424C50u;
-const CATALOG_FORMAT: u32 = 1u;
-const CATALOG_PREFIX_WORDS: u32 = 4u;
-const CATALOG_HEADER_WORDS: u32 = 4u;
-const CATALOG_GENERATORS: u32 = 2u;
-const PIVOT_BITS: u32 = 12u;
-const PIVOT_NONE: u32 = 0xFFFu;
-const MIN_COL_WEIGHT: u32 = 3u;
-const MIN_ROW_WEIGHT: u32 = 4u;
+// The catalog layout comes from the prelude. The generator catalogs share one
+// binding behind a short prefix of base words, so selecting a generator is an
+// index rather than a second buffer and a second binding.
 
 const PAYLOAD_PARAM_GENERATOR: u32 = 9u;
 const PAYLOAD_PARAM_ADMISSION: u32 = 1714u;
@@ -399,7 +389,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         // rather than an ordinary outcome, and answering it by eliminating on
         // the device would hide exactly the defect worth seeing.
         if length == 0u || length > MAX_SUB || wc < MIN_COL_WEIGHT || wc >= wr ||
-            wr > 11u || wr > MAX_ROW_DEGREE || wr < MIN_ROW_WEIGHT ||
+            wr > MAX_ROW_WEIGHT || wr > MAX_ROW_DEGREE || wr < MIN_ROW_WEIGHT ||
             length % wr != 0u || base == 0u {
             if live != 0u {
                 reject();

@@ -16,9 +16,9 @@
 // none of the 25 iterations leaves the workgroup, so the whole correction is
 // one dispatch with no host contact.
 
-// MAX_SUB, prepended from Go, bounds a gross sub-block, the trailing one
-// included. It is a multiple of 32, so the bit-packed arrays stay whole-word.
-const MAX_SUB_WORDS: u32 = MAX_SUB / 32u;
+// MAX_SUB, from the prelude, bounds a gross sub-block, the trailing one
+// included; the bit-packed arrays round it up to whole words.
+const MAX_SUB_WORDS: u32 = (MAX_SUB + 31u) / 32u;
 const WORKGROUP: u32 = 256u;
 const MAX_ITER: u32 = 25u;
 
@@ -53,10 +53,6 @@ const PARAM_TAIL_ROW_BASE: u32 = 12u;
 const PARAM_ADMISSION: u32 = 13u;
 const PARAM_ROW_BASE: u32 = 14u;
 const RESIDUAL_INVALID: u32 = 0xFFFFFFFFu;
-
-const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
-const EVIDENCE_HARD_RESIDUAL: u32 = EVIDENCE_BASE + 1u;
-const EVIDENCE_CORRECTIONS: u32 = EVIDENCE_BASE + 2u;
 
 // rows holds each parity row's set columns, row_degree slots per row, so a
 // row's slice starts at j * row_degree; a row shorter than the maximum degree

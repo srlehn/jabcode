@@ -164,7 +164,7 @@ fn round_side(raw: i32) -> RoundedSide {
         }
         default: {}
     }
-    if size < 21 || size > 145 {
+    if size < i32(MIN_SIDE) || size > i32(MAX_SIDE) {
         return RoundedSide(-1, -1);
     }
     return RoundedSide(size, flag);
@@ -316,7 +316,8 @@ fn main() {
     decision[DECISION_DIAGNOSTIC] |= DIAGNOSTIC_GEOMETRY_SEEN;
     let side_x = choose_axis(edge_estimate(0u), edge_estimate(1u));
     let side_y = choose_axis(edge_estimate(2u), edge_estimate(3u));
-    if side_x < 21 || side_y < 21 || side_x > 145 || side_y > 145 {
+    if side_x < i32(MIN_SIDE) || side_y < i32(MIN_SIDE) ||
+        side_x > i32(MAX_SIDE) || side_y > i32(MAX_SIDE) {
         decision[DECISION_DIAGNOSTIC] |= DIAGNOSTIC_SIDE_INVALID;
         return;
     }

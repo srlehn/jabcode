@@ -18,8 +18,8 @@ const crossCheckModulePixels = 4.5
 
 // SmallestVerifiableFrame returns the shorter-side length a frame needs before
 // a maximum-size primary symbol can present its modules at the scale the
-// finder cross-checks require: the largest primary side (side version 32, 145
-// modules) at that module scale, edge to edge with no margin. Below it, no
+// finder cross-checks require: the largest primary side, spec.MaxSideSize
+// modules, at that module scale, edge to edge with no margin. Below it, no
 // primary symbol placement resolves - the frame itself is the limit, not the
 // framing - which is the one case where enlarging the pixels is worth its
 // cost.

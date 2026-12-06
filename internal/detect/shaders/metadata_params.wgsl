@@ -33,8 +33,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let profile = sample[SAMPLE_METADATA_PROFILE] & SAMPLE_METADATA_PROFILE_MASK;
     let side_x = sample[SAMPLE_SIDE_X];
     let side_y = sample[SAMPLE_SIDE_Y];
-    let valid_x = side_x >= 21u && side_x <= 145u && (side_x - 21u) % 4u == 0u;
-    let valid_y = side_y >= 21u && side_y <= 145u && (side_y - 21u) % 4u == 0u;
+    let valid_x = side_x >= MIN_SIDE && side_x <= MAX_SIDE && (side_x - SIDE_BASE) % SIDE_STEP == 0u;
+    let valid_y = side_y >= MIN_SIDE && side_y <= MAX_SIDE && (side_y - SIDE_BASE) % SIDE_STEP == 0u;
     if profile >= PROFILE_COUNT || !valid_x || !valid_y {
         if lane == 0u {
             grid[0] = 0u;
@@ -52,8 +52,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     if lane != 0u {
         return;
     }
-    let version_x = (side_x - 21u) / 4u;
-    let version_y = (side_y - 21u) / 4u;
+    let version_x = (side_x - MIN_SIDE) / SIDE_STEP;
+    let version_y = (side_y - MIN_SIDE) / SIDE_STEP;
     params[PARAM_SIDE_X] = side_x;
     params[PARAM_SIDE_Y] = side_y;
     params[PARAM_PROFILE] = profile;

@@ -6,12 +6,14 @@ import (
 	"fmt"
 
 	"github.com/srlehn/jabcode/internal/ecc"
+	"github.com/srlehn/jabcode/internal/ldpccatalog"
 )
 
-// A payload code has wc < wr <= 11, so no variable participates in more than
-// ten checks. Keeping this format bound beside the allocation makes a future
-// parity construction fail closed instead of indexing beyond resident scratch.
-const gpuLDPCSoftMaxColumnDegree = 10
+// A payload code has wc < wr <= MaxRowWeight, so no variable participates in
+// more checks than this. Keeping this format bound beside the allocation makes a
+// future parity construction fail closed instead of indexing beyond resident
+// scratch.
+const gpuLDPCSoftMaxColumnDegree = ldpccatalog.MaxRowWeight - 1
 
 const (
 	gpuLDPCSoftMaxEdges          = gpuLDPCMaxSub * gpuLDPCSoftMaxColumnDegree

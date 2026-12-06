@@ -7,27 +7,40 @@ import (
 	"math/bits"
 )
 
+// A side of side version v holds SideBase + SideStep*v modules, for v from
+// MinSideVersion to MaxSideVersion.
+const (
+	SideBase       = 17
+	SideStep       = 4
+	MinSideVersion = 1
+	MaxSideVersion = 32
+	MinSideSize    = SideBase + SideStep*MinSideVersion
+	MaxSideSize    = SideBase + SideStep*MaxSideVersion
+)
+
+// MaxBitsPerModule is the bit depth of the largest colour mode.
+const (
+	MaxBitsPerModule = 8
+	MaxColors        = 1 << MaxBitsPerModule
+)
+
+// MaxCodewordBits bounds a symbol's codeword: every module of the largest
+// symbol at the largest bit depth.
+const MaxCodewordBits = MaxSideSize * MaxSideSize * MaxBitsPerModule
+
 // VersionToSize returns the module side length of a symbol of the given side
 // version.
-func VersionToSize(v int) int { return v*4 + 17 }
+func VersionToSize(v int) int { return SideBase + SideStep*v }
 
 // SizeToVersion returns the side version of a symbol with the given module side
 // length.
-func SizeToVersion(s int) int { return (s - 17) / 4 }
-
-// MaxSideVersion is the largest side version a symbol may declare, and
-// MaxSideSize its module side.
-const (
-	MaxSideVersion = 32
-	MaxSideSize    = MaxSideVersion*4 + 17
-)
-
-// MaxBitsPerModule is the bit depth of the largest colour mode, 256 colours.
-const MaxBitsPerModule = 8
+func SizeToVersion(s int) int { return (s - SideBase) / SideStep }
 
 // ValidSideSize reports whether s is a legal module side length, the size of
-// some side version 1..MaxSideVersion (4v+17).
-func ValidSideSize(s int) bool { return s >= 21 && s <= MaxSideSize && s%4 == 1 }
+// some side version from MinSideVersion to MaxSideVersion.
+func ValidSideSize(s int) bool {
+	return s >= MinSideSize && s <= MaxSideSize && (s-SideBase)%SideStep == 0
+}
 
 // BSIErrorCorrectionBitLength returns the width of the BSI E metadata field
 // for a symbol with the given side versions.

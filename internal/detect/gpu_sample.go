@@ -14,15 +14,16 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
+	"github.com/srlehn/jabcode/internal/spec"
 )
 
 //go:embed shaders/sample_symbol.wgsl
 var sampleSymbolWGSL string
 
-// gpuSampleMaxSide bounds the module grid the resident sampler can hold. A JAB
-// side is at most SideSize's upper bound, so one allocation covers every
-// symbol the decoder will ever be asked to sample.
-const gpuSampleMaxSide = 145
+// gpuSampleMaxSide bounds the module grid the resident sampler can hold. It is
+// the largest legal side, so one allocation covers every symbol the decoder
+// will ever be asked to sample.
+const gpuSampleMaxSide = spec.MaxSideSize
 
 // Parameter word indices, matching sample_symbol.wgsl.
 const (

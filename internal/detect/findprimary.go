@@ -12,7 +12,7 @@ const (
 	normalDetect    = 1
 	IntensiveDetect = 2
 
-	maxModules               = 145 // modules in side-version 32
+	maxModules               = spec.MaxSideSize
 	maxSymbolRows            = 3
 	maxFinderPatterns        = 500
 	maxContextualFinderSeeds = 32768

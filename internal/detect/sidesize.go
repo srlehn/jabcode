@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/spec"
 )
 
 // edgeModuleSpan reports the finder-centre distance in modules using the local
@@ -62,7 +63,7 @@ func SideSize(size int) (int, int) {
 		size -= 2
 		flag = 0
 	}
-	if size < 21 || size > 145 {
+	if size < spec.MinSideSize || size > spec.MaxSideSize {
 		return -1, -1
 	}
 	return size, flag

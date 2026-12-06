@@ -157,11 +157,9 @@ func TestGPULDPCMatrixCatalogKeyWiring(t *testing.T) {
 }
 
 // TestGPULDPCMatrixRefusesKeysPastTheCatalog pins the other half of the bounds
-// test. The split that feeds this builder holds its uniform blocks under 2700
-// bits but not its trailing one, which is the uniform length plus a remainder
-// and so runs past MaxCapacity on large symbols. Both routes refuse those
-// shapes before the lookup; if the device stopped doing so it would index a
-// directory it does not have, and read whatever follows as a transcript.
+// test. A key outside the catalog is refused before the lookup; if the device
+// stopped doing so it would index a directory it does not have, and read
+// whatever follows as a transcript.
 func TestGPULDPCMatrixRefusesKeysPastTheCatalog(t *testing.T) {
 	device, err := vulki.Open()
 	if err != nil {

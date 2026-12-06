@@ -157,7 +157,7 @@ fn side_size(size: i32) -> vec2<i32> {
         case 3: { rounded -= 2; flag = 0; }
         default: {}
     }
-    if rounded < 21 || rounded > 145 {
+    if rounded < i32(MIN_SIDE) || rounded > i32(MAX_SIDE) {
         return vec2<i32>(-1, -1);
     }
     return vec2<i32>(rounded, flag);

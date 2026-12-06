@@ -365,16 +365,16 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 
     let direct_side_x = result[base + RESULT_SIDE_X];
     let direct_side_y = result[base + RESULT_SIDE_Y];
-    let valid_side_x = direct_side_x >= 21u && direct_side_x <= 145u &&
-        (direct_side_x - 21u) % 4u == 0u;
-    let valid_side_y = direct_side_y >= 21u && direct_side_y <= 145u &&
-        (direct_side_y - 21u) % 4u == 0u;
+    let valid_side_x = direct_side_x >= MIN_SIDE && direct_side_x <= MAX_SIDE &&
+        (direct_side_x - SIDE_BASE) % SIDE_STEP == 0u;
+    let valid_side_y = direct_side_y >= MIN_SIDE && direct_side_y <= MAX_SIDE &&
+        (direct_side_y - SIDE_BASE) % SIDE_STEP == 0u;
     if !valid_side_x || !valid_side_y {
         indirect[INDIRECT_STATE] = STATE_FAILED;
         return;
     }
-    let initial_x = (direct_side_x - 17u) / 4u;
-    let initial_y = (direct_side_y - 17u) / 4u;
+    let initial_x = (direct_side_x - SIDE_BASE) / SIDE_STEP;
+    let initial_y = (direct_side_y - SIDE_BASE) / SIDE_STEP;
 
     params[PARAM_WIDTH] = sample[SAMPLE_WIDTH];
     params[PARAM_HEIGHT] = sample[SAMPLE_HEIGHT];
@@ -426,7 +426,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         indirect[INDIRECT_STATE] = STATE_FAILED;
         return;
     }
-    if version_x < 1u || version_x > 32u || version_y < 1u || version_y > 32u ||
+    if version_x < MIN_SIDE_VERSION || version_x > MAX_SIDE_VERSION ||
+        version_y < MIN_SIDE_VERSION || version_y > MAX_SIDE_VERSION ||
         (version_x < 6u && version_y < 6u) {
         indirect[INDIRECT_STATE] = STATE_FAILED;
         return;

@@ -55,8 +55,6 @@ const RECORD_PART3_GROSS: u32 = 1698u;
 const RECORD_PENDING_VALUE: u32 = 1699u;
 const RECORD_PENDING_BITS: u32 = 1700u;
 
-const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
-const EVIDENCE_CORRECTIONS: u32 = 180290u;
 const METADATA_START: vec2<i32> = vec2<i32>(6, 1);
 
 const BSI_MAP_16 = array<u32, 16>(
@@ -702,8 +700,10 @@ fn stage_finish() {
     record[RECORD_ECL_X] = ecl_x;
     record[RECORD_ECL_Y] = ecl_y;
     record[RECORD_DOCKED_POSITION] = docked;
-    if version_x < 1u || version_x > 32u || version_y < 1u || version_y > 32u ||
-        version_x * 4u + 17u != params[PARAM_SIDE_X] || version_y * 4u + 17u != params[PARAM_SIDE_Y] {
+    if version_x < MIN_SIDE_VERSION || version_x > MAX_SIDE_VERSION ||
+        version_y < MIN_SIDE_VERSION || version_y > MAX_SIDE_VERSION ||
+        SIDE_BASE + SIDE_STEP * version_x != params[PARAM_SIDE_X] ||
+        SIDE_BASE + SIDE_STEP * version_y != params[PARAM_SIDE_Y] {
         record[RECORD_STATUS] = STATUS_SIZE_MISMATCH;
         return;
     }

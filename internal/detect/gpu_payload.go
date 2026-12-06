@@ -77,10 +77,10 @@ const (
 )
 
 // gpuPayloadMaxColors bounds the colour modes the device chain classifies, which
-// is now every mode a JAB symbol can declare. Above eight colours the classifier
+// is every mode a JAB symbol can declare. Above eight colours the classifier
 // ranks absolute palette distance instead of normalized direction, and the
 // palette it ranks against arrives already reconstructed.
-const gpuPayloadMaxColors = 256
+const gpuPayloadMaxColors = spec.MaxColors
 
 // gpuPayloadGeneratorLCG selects the C-family 64-bit generator for the
 // deinterleaving permutation; zero is the ISO one.
@@ -96,9 +96,8 @@ const (
 // gpuPayloadMapWords is one entry per module of the largest legal symbol.
 const gpuPayloadMapWords = gpuSampleMaxSide * gpuSampleMaxSide
 
-// gpuPayloadMaxBits bounds the codeword the chain can build: every module of the
-// largest symbol carrying the most bits the device classifier admits.
-const gpuPayloadMaxBits = gpuPayloadMapWords * 8
+// gpuPayloadMaxBits bounds the codeword the chain can build.
+const gpuPayloadMaxBits = spec.MaxCodewordBits
 
 // gpuPayloadPermutationCacheWords stores validity, length and generator for
 // the resident permutation. The device owns this key because metadata selects

@@ -62,9 +62,6 @@ const RECORD_PENDING_VALUE: u32 = 1699u;
 const RECORD_PENDING_BITS: u32 = 1700u;
 const RECORD_WORDS: u32 = 1701u;
 
-const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
-const EVIDENCE_CORRECTIONS: u32 = 180290u;
-
 const PALETTE_POS = array<vec2<i32>, 8>(
     vec2<i32>(4, 5), vec2<i32>(4, 6), vec2<i32>(4, 7), vec2<i32>(4, 8),
     vec2<i32>(4, 9), vec2<i32>(4, 10), vec2<i32>(4, 11), vec2<i32>(4, 12),
@@ -392,8 +389,9 @@ fn stage_finish() {
     let vy = record[RECORD_VERSION_Y];
     let wc = record[RECORD_ECL_X];
     let wr = record[RECORD_ECL_Y];
-    if vx < 1u || vx > 32u || vy < 1u || vy > 32u ||
-        wc < 3u || wc >= wr || wr > 35u {
+    if vx < MIN_SIDE_VERSION || vx > MAX_SIDE_VERSION ||
+        vy < MIN_SIDE_VERSION || vy > MAX_SIDE_VERSION ||
+        wc < MIN_COL_WEIGHT || wc >= wr || wr > 35u {
         record[RECORD_STATUS] = STATUS_ECC_ORDER;
     }
 }

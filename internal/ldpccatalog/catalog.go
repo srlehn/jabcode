@@ -17,9 +17,9 @@
 // changes.
 //
 // Production embeds the checked-in artifacts because constructing one on first
-// decode takes seconds;
-// the test-only jabcatalog_runtime build proves the generator carries the same
-// bytes without putting that startup cost in user-facing builds.
+// decode takes seconds; the test-only jabcatalog_runtime build proves the
+// generator carries the same bytes without putting that startup cost in
+// user-facing builds.
 package ldpccatalog
 
 import (
@@ -39,39 +39,40 @@ const (
 	MinRowWeight = 4
 	MaxRowWeight = 11
 
-	// MaxCapacity is the longest sub-block a correction may hold, rounded up to
-	// whole 32-bit words for the device's bit-packed arrays, which receive it as
-	// MAX_SUB. A uniform block stays under ecc.SubBlockLimit; the trailing block
-	// of the longest codeword also absorbs what each other block gives up to the
-	// row-weight rounding and the split's division, at most MaxRowWeight bits.
-	MaxCapacity = (ecc.SubBlockLimit - 1 + (maxSubBlocks-1)*MaxRowWeight + 31) / 32 * 32
+	// MaxSubBlocks is how many sub-blocks the longest codeword splits into.
+	MaxSubBlocks = spec.MaxCodewordBits/ecc.SubBlockLimit + 1
 
-	// maxSubBlocks is how many sub-blocks the longest codeword splits into.
-	maxSubBlocks = maxCodewordBits/ecc.SubBlockLimit + 1
-	// maxCodewordBits is every module of the largest symbol at the largest bit
-	// depth.
-	maxCodewordBits = spec.MaxSideSize * spec.MaxSideSize * spec.MaxBitsPerModule
+	// MaxCapacity is the longest sub-block a correction may hold. A uniform
+	// block stays under ecc.SubBlockLimit; the trailing block of the longest
+	// codeword also absorbs what each other block gives up to the row-weight
+	// rounding and the split's division, at most MaxRowWeight bits.
+	MaxCapacity = ecc.SubBlockLimit - 1 + (MaxSubBlocks-1)*MaxRowWeight
 )
 
-// PivotNone marks a dependent parity row inside a transcript. It is stored in
-// the same twelve bits as a real pivot column, which reach 4095 while the
-// largest column a legal capacity can name is MaxCapacity-1.
+// PivotNone marks a dependent parity row inside a transcript. It is the
+// largest value of the PivotBits-wide field a real pivot column shares, which
+// no column below MaxCapacity reaches.
 //
 // SweepNone is how ecc.PivotSweep spells the same thing. The two differ because
-// the sweep is not bounded by the catalog's twelve-bit field, and Pivots
-// translates between them rather than narrowing the sweep's sentinel.
+// the sweep is not bounded by the catalog's pivot field, and Pivots translates
+// between them rather than narrowing the sweep's sentinel.
 const (
-	PivotNone = 0xFFF
+	PivotNone = 1<<PivotBits - 1
 	SweepNone = 0xFFFF
 )
 
-// Header words and the packing width of the record area.
+// The layout the device reads: each generator's header words and the packing
+// width of its record area, and the combined prefix of magic, format and one
+// base word per generator.
 const (
-	magic       = 0x4A424C50 // "JBLP"
-	formatMajor = 1
+	Magic       = 0x4A424C50 // "JBLP"
+	FormatMajor = 1
 
-	headerWords = 4
-	pivotBits   = 12
+	HeaderWords = 4
+	PivotBits   = 12
+
+	Generators  = int(GeneratorLCG) + 1
+	PrefixWords = 2 + Generators
 )
 
 // Slot numbers a key within one generator's directory. Keys are dense by
@@ -156,11 +157,9 @@ func blob(g Generator) []byte { return catalogBytes(g) }
 // generator by indexing rather than by binding a second resource, and it is what
 // lets the whole catalog ride a single device allocation.
 func Combined() []byte {
-	const generators = 2
-	const prefix = (2 + generators) * 4
-	parts := [generators][]byte{blob(GeneratorISO), blob(GeneratorLCG)}
-	bases := [generators]uint32{}
-	at := prefix
+	parts := [Generators][]byte{blob(GeneratorISO), blob(GeneratorLCG)}
+	bases := [Generators]uint32{}
+	at := PrefixWords * 4
 	for g, part := range parts {
 		if len(part) == 0 || !Wellformed(Generator(g)) {
 			continue
@@ -170,8 +169,8 @@ func Combined() []byte {
 	}
 
 	out := make([]byte, at)
-	binary.LittleEndian.PutUint32(out[0:], magic)
-	binary.LittleEndian.PutUint32(out[4:], formatMajor)
+	binary.LittleEndian.PutUint32(out[0:], Magic)
+	binary.LittleEndian.PutUint32(out[4:], FormatMajor)
 	for g, base := range bases {
 		binary.LittleEndian.PutUint32(out[(2+g)*4:], base)
 		if base != 0 {
@@ -187,38 +186,38 @@ func Combined() []byte {
 // at the boundary rather than as a wrong parity matrix.
 func Wellformed(g Generator) bool {
 	data := blob(g)
-	if len(data) < headerWords*4 ||
-		binary.LittleEndian.Uint32(data[0:]) != magic ||
-		binary.LittleEndian.Uint32(data[4:]) != formatMajor ||
+	if len(data) < HeaderWords*4 ||
+		binary.LittleEndian.Uint32(data[0:]) != Magic ||
+		binary.LittleEndian.Uint32(data[4:]) != FormatMajor ||
 		int(binary.LittleEndian.Uint32(data[8:])) != SlotCount() {
 		return false
 	}
 	pivots := binary.LittleEndian.Uint32(data[12:])
-	want := recordBase(data) + int((uint64(pivots)*pivotBits+31)/32)*4
+	want := recordBase(data) + int((uint64(pivots)*PivotBits+31)/32)*4
 	return len(data) == want
 }
 
 // pivotStart reads the record-area index where a slot's transcript begins.
 func pivotStart(data []byte, slot int) uint32 {
-	return binary.LittleEndian.Uint32(data[(headerWords+slot)*4:])
+	return binary.LittleEndian.Uint32(data[(HeaderWords+slot)*4:])
 }
 
 // recordBase is the byte offset of the packed record area.
 func recordBase(data []byte) int {
-	return (headerWords + int(binary.LittleEndian.Uint32(data[2*4:]))) * 4
+	return (HeaderWords + int(binary.LittleEndian.Uint32(data[2*4:]))) * 4
 }
 
-// pivotAt reads one twelve-bit field from the packed record area. The stream is
-// filled least-significant bits first, so a field that straddles a word
-// boundary continues in the low bits of the next one.
+// pivotAt reads one PivotBits-wide field from the packed record area. The
+// stream is filled least-significant bits first, so a field that straddles a
+// word boundary continues in the low bits of the next one.
 func pivotAt(data []byte, base int, index uint32) uint16 {
-	bit := uint64(index) * pivotBits
+	bit := uint64(index) * PivotBits
 	at := base + int(bit/32)*4
 	value := uint64(binary.LittleEndian.Uint32(data[at:])) >> (bit % 32)
-	if bit%32 > 32-pivotBits {
+	if bit%32 > 32-PivotBits {
 		value |= uint64(binary.LittleEndian.Uint32(data[at+4:])) << (32 - bit%32)
 	}
-	return uint16(value & (1<<pivotBits - 1))
+	return uint16(value & PivotNone)
 }
 
 // Pivots reconstructs one code's full pivot sequence, leading block included,

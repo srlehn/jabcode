@@ -87,7 +87,7 @@ func (set *gpuDecodeKernels) secondaryBSICross() (*vulki.Kernel, error) {
 func (set *gpuDecodeKernels) secondaryBSIMetadata() (*vulki.Kernel, error) {
 	return set.kernel(
 		"BSI secondary metadata",
-		gpuSecondaryBSIShaderSource(gpuLDPCShaderSource(secondaryBSIMetadataWGSL)),
+		gpuSecondaryBSIShaderSource(secondaryBSIMetadataWGSL),
 		[]vulki.BindingLayout{
 			{Binding: 0, Access: vulki.BufferReadOnly},
 			{Binding: 1, Access: vulki.BufferReadOnly},

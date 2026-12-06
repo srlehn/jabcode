@@ -15,7 +15,6 @@
 // having the host send their positions: the walk is geometry plus the number of
 // modules it consumed, and that count is one word in the parameter block.
 
-const MAX_SIDE: u32 = 145u;
 const WORKGROUP: u32 = 256u;
 const NOT_DATA: u32 = 0xffffffffu;
 
@@ -330,7 +329,7 @@ fn write_payload_shape(data_modules: u32) {
     let wc = params[PARAM_WC];
     let wr = params[PARAM_WR];
     let length = data_modules * params[PARAM_BITS_PER_MODULE];
-    if data_modules == 0u || wc < 3u || wc >= wr || wr > 11u {
+    if data_modules == 0u || wc < MIN_COL_WEIGHT || wc >= wr || wr > MAX_ROW_WEIGHT {
         reject_shape();
         return;
     }
@@ -343,7 +342,7 @@ fn write_payload_shape(data_modules: u32) {
 
     var split = 0u;
     for (var candidate = 1u; candidate < 10000u; candidate += 1u) {
-        if gross / candidate < 2700u {
+        if gross / candidate < SUB_BLOCK_LIMIT {
             split = candidate;
             break;
         }

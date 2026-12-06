@@ -115,7 +115,7 @@ func gpuPrimaryResultShaderSource() string {
 		gpuSecondaryControlBase,
 		gpuPrimaryResultCompactBase,
 		gpuPrimaryResultDirectSlots,
-	) + gpuLDPCShaderSource(primaryResultWGSL)
+	) + primaryResultWGSL
 }
 
 // weighedEveryPass reports whether the batch actually covered the prepared-pass

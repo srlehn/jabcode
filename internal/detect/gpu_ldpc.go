@@ -71,25 +71,16 @@ const (
 // is prepended rather than uploaded because it decides which control words the
 // build reads and which branches compile away entirely.
 func gpuLDPCMatrixSource(slot uint32) string {
-	return fmt.Sprintf("const MATRIX_SLOT: u32 = %du;\n", slot) + gpuLDPCShaderSource(ldpcMatrixWGSL)
+	return fmt.Sprintf("const MATRIX_SLOT: u32 = %du;\n", slot) + ldpcMatrixWGSL
 }
 
 // gpuLDPCMaxSub bounds one gross sub-block, the trailing one included, and is
 // the catalog's key space.
 const gpuLDPCMaxSub = ldpccatalog.MaxCapacity
 
-// gpuLDPCShaderSource prepends the correction layout to a shader that reads or
-// writes the LDPC buffers: the sub-block bound as MAX_SUB and the first
-// evidence word as EVIDENCE_BASE.
-func gpuLDPCShaderSource(source string) string {
-	return fmt.Sprintf("const MAX_SUB: u32 = %du;\nconst EVIDENCE_BASE: u32 = %du;\n",
-		gpuLDPCMaxSub, gpuLDPCEvidenceBase) + source
-}
-
-// gpuLDPCMaxBlocks bounds how many sub-blocks one correction may hold. A
-// symbol's gross payload divided into blocks under 2700 bits does not approach
-// this at any legal version.
-const gpuLDPCMaxBlocks = 64
+// gpuLDPCMaxBlocks bounds how many sub-blocks one correction may hold: the
+// split of the longest codeword.
+const gpuLDPCMaxBlocks = ldpccatalog.MaxSubBlocks
 
 // The correction buffer keeps compact message bits at its front and a fixed
 // evidence tail beyond every legal message location. Hard and soft workgroups

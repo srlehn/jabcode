@@ -1,12 +1,10 @@
 // Soft-decision LDPC retry. One workgroup owns one failed gross sub-block and
 // keeps all min-sum iterations on the device. Check rows and variables alternate
 // exclusive ownership of the same compact edge-message array, so neither sweep
-// needs floating-point atomics or a dense row-by-column matrix. MAX_SUB is
-// prepended from Go.
+// needs floating-point atomics or a dense row-by-column matrix.
 
 const WORKGROUP: u32 = 256u;
 const MAX_ITER: u32 = 25u;
-const MAX_COLUMN_DEGREE: u32 = 10u;
 const COLUMN_GRAPH_WORDS: u32 = MAX_SUB * (1u + MAX_COLUMN_DEGREE);
 
 // Classifier margins arrive in [0, 32767]. Iterative sums are clamped well
@@ -28,9 +26,6 @@ const PARAM_TAIL_ROW_DEGREE: u32 = 11u;
 const PARAM_TAIL_ROW_BASE: u32 = 12u;
 const PARAM_ROW_BASE: u32 = 14u;
 
-const EVIDENCE_SOFT_USED: u32 = EVIDENCE_BASE + 3u;
-const EVIDENCE_SOFT_RESIDUAL: u32 = EVIDENCE_BASE + 4u;
-const EVIDENCE_SOFT_ITERATIONS: u32 = EVIDENCE_BASE + 5u;
 const RESIDUAL_INVALID: u32 = 0xFFFFFFFFu;
 
 // rows is the hard corrector's existing row-major parity graph. columns is the

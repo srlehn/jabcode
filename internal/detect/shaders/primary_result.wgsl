@@ -14,7 +14,6 @@ const RESULT_DESCRIPTOR: u32 = 5706u;
 const RESULT_DESCRIPTOR_WORDS: u32 = 20u;
 const RESULT_WORDS: u32 = 5726u;
 const MAX_PALETTE_BYTES: u32 = 1536u;
-const MAX_PAYLOAD_BITS: u32 = 168200u;
 
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_PAYLOAD_STATUS: u32 = 3u;
@@ -115,13 +114,6 @@ const PAYLOAD_EVIDENCE_FLAGS: u32 = 1723u;
 const PAYLOAD_WC: u32 = 1717u;
 const PAYLOAD_WR: u32 = 1718u;
 
-const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
-const EVIDENCE_HARD_RESIDUAL: u32 = EVIDENCE_BASE + 1u;
-const EVIDENCE_CORRECTIONS: u32 = EVIDENCE_BASE + 2u;
-const EVIDENCE_SOFT_USED: u32 = EVIDENCE_BASE + 3u;
-const EVIDENCE_SOFT_RESIDUAL: u32 = EVIDENCE_BASE + 4u;
-const EVIDENCE_SOFT_ITERATIONS: u32 = EVIDENCE_BASE + 5u;
-
 const LDPC_BLOCKS: u32 = 4u;
 
 @group(0) @binding(0) var<storage, read> metadata: array<u32>;
@@ -198,8 +190,8 @@ fn parse_pre_v2_stream(
         if side_x < 21u || side_y < 21u {
             return vec3<u32>(0u);
         }
-        host_version_x = (side_x - 17u) / 4u;
-        host_version_y = (side_y - 17u) / 4u;
+        host_version_x = (side_x - SIDE_BASE) / SIDE_STEP;
+        host_version_y = (side_y - SIDE_BASE) / SIDE_STEP;
         host_ecl_x = payload[PAYLOAD_WC];
         host_ecl_y = payload[PAYLOAD_WR];
     }
@@ -250,8 +242,9 @@ fn parse_pre_v2_stream(
                 index -= 1;
             }
         }
-        if version_x < 1u || version_x > 32u || version_y < 1u || version_y > 32u ||
-            ecl_x < 3u || ecl_x >= ecl_y || ecl_y > 11u {
+        if version_x < MIN_SIDE_VERSION || version_x > MAX_SIDE_VERSION ||
+            version_y < MIN_SIDE_VERSION || version_y > MAX_SIDE_VERSION ||
+            ecl_x < MIN_COL_WEIGHT || ecl_x >= ecl_y || ecl_y > MAX_ROW_WEIGHT {
             return vec3<u32>(0u);
         }
         let descriptor = base + RESULT_DESCRIPTOR + position * 5u;
@@ -282,7 +275,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let palette_len = palette_bytes(colors, profile);
     let net_bits = payload[PAYLOAD_NET_BITS];
     let blocks = ldpc[LDPC_BLOCKS];
-    let payload_valid = net_bits <= MAX_PAYLOAD_BITS && blocks <= 64u;
+    let payload_valid = net_bits <= MAX_PAYLOAD_BITS && blocks <= MAX_BLOCKS;
 
     if lane == 0u {
         atomicStore(&failed, 0u);
@@ -347,8 +340,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
 	var ecl_y = metadata[RECORD_ECL_Y];
 	var mask = metadata[RECORD_MASK];
 	if profile == PROFILE_PRE_V2_C && metadata[RECORD_STATUS] == STATUS_DEFAULT {
-		version_x = (sample[SAMPLE_DEST_WIDTH] - 17u) / 4u;
-		version_y = (sample[SAMPLE_DEST_HEIGHT] - 17u) / 4u;
+		version_x = (sample[SAMPLE_DEST_WIDTH] - SIDE_BASE) / SIDE_STEP;
+		version_y = (sample[SAMPLE_DEST_HEIGHT] - SIDE_BASE) / SIDE_STEP;
 		ecl_x = payload[PAYLOAD_WC];
 		ecl_y = payload[PAYLOAD_WR];
 		mask = payload[PAYLOAD_MASK];

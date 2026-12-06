@@ -1,10 +1,8 @@
 // Builds the reverse Tanner adjacency from the hard corrector's resident parity
 // rows only when a hard syndrome failed. Edges append in parallel, then each
-// variable lane sorts its at-most-ten edge indexes so the fixed-point variable
-// sum has one deterministic order on every device. MAX_SUB is prepended from
-// Go.
+// variable lane sorts its at most MAX_COLUMN_DEGREE edge indexes so the
+// fixed-point variable sum has one deterministic order on every device.
 
-const MAX_COLUMN_DEGREE: u32 = 10u;
 const COLUMN_GRAPH_WORDS: u32 = MAX_SUB * (1u + MAX_COLUMN_DEGREE);
 const WORKGROUP: u32 = 256u;
 
