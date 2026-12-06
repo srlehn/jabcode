@@ -5,7 +5,9 @@ package detect
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"math/rand/v2"
+	"reflect"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -156,11 +158,10 @@ func TestGPUHistoricalCompactCarriesWhatTheHostReads(t *testing.T) {
 	}
 }
 
-// TestGPUHistoricalCompactOverflowLeavesTheFamilyUnjudged holds a section too
-// small for the candidates to the one answer that cannot mislead: the decision
-// stays, the family reads unweighed, and no attempt is offered, so the level
-// falls back to its own locate instead of choosing among part of the set.
-func TestGPUHistoricalCompactOverflowLeavesTheFamilyUnjudged(t *testing.T) {
+// TestGPUHistoricalCompactOverflowReadsTheWholeBatch holds a section too small
+// for the candidates to the same family the host reads from the whole batch,
+// never a verdict taken from part of the set.
+func TestGPUHistoricalCompactOverflowReadsTheWholeBatch(t *testing.T) {
 	_, ctx := newSecondaryQueueContext(t)
 	resident := ctx.resident
 	// Room for one record of a 32-word payload and a 12-word palette, not two.
@@ -182,29 +183,59 @@ func TestGPUHistoricalCompactOverflowLeavesTheFamilyUnjudged(t *testing.T) {
 
 	batch := make([]byte, resident.primaryResult.Size())
 	put := func(word int, value uint32) { binary.LittleEndian.PutUint32(batch[word*4:], value) }
-	// A decision that admitted every pass would read as weighed on its own.
-	put(gpuPrimaryResultBSIStatus+gpuFinderDecisionDiagnostic,
-		uint32(gpuFinderDiagnosticPassSet)<<gpuFinderDiagnosticAdmittedShift)
-	for _, record := range []int{0, 1} {
+	patterns := func(first int) {
+		for pattern := range 4 {
+			at := first + pattern*gpuFinderFoldPatternWords
+			put(at, uint32(pattern))
+			put(at+2, math.Float32bits(float32(10+pattern)))
+			put(at+3, math.Float32bits(float32(20+pattern)))
+			put(at+4, math.Float32bits(3))
+			put(at+5, 1)
+		}
+	}
+	put(gpuPrimaryResultBSIStatus+gpuFinderDecisionHave, 1)
+	put(gpuPrimaryResultBSIStatus+gpuFinderDecisionConsistent, 1)
+	patterns(gpuPrimaryResultBSIStatus + gpuFinderDecisionPatterns)
+	// The two BSI attempts of the first two geometries.
+	for _, record := range []int{0, 2} {
 		base := historicalCompactSlotBase(record)
 		put(base, gpuPrimaryResultMagic)
 		put(base+1, gpuPrimaryResultVersion)
-		put(base+gpuPrimaryResultSideX, 21)
-		put(base+gpuPrimaryResultSideY, 21)
+		put(base+gpuPrimaryResultMetaStatus, gpuMetadataStatusOK)
 		put(base+gpuPrimaryResultPayloadStatus, gpuPrimaryPayloadOK)
+		put(base+gpuPrimaryResultNC, 2)
+		put(base+gpuPrimaryResultColors, 8)
+		put(base+gpuPrimaryResultVersionX, 1)
+		put(base+gpuPrimaryResultVersionY, 1)
+		put(base+gpuPrimaryResultECLX, 3)
+		put(base+gpuPrimaryResultECLY, 7)
 		put(base+gpuPrimaryResultPaletteLen, 48)
 		put(base+gpuPrimaryResultNetBits, 1000)
+		put(base+gpuPrimaryResultSideX, 21)
+		put(base+gpuPrimaryResultSideY, 21)
+		put(base+gpuPrimaryResultProfile, gpuMetadataProfile(wire.BSI))
+		put(base+gpuPrimaryResultSlot, uint32(gpuPrimaryResultFamilySlots+record))
+		put(base+gpuPrimaryResultGeometry, uint32(record/2))
+		patterns(base + gpuPrimaryResultPatterns)
 	}
 	out := runHistoricalCompact(t, ctx, kernel, section, batch)
-	family, use, err := gpuHistoricalCompactFamily(out, []wire.Variant{wire.BSI})
+	variants := []wire.Variant{wire.BSI}
+	family, use, err := resident.historicalFamily(out, variants)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !use.Overflow || use.Records != 1 {
 		t.Errorf("section use = %+v, want an overflow after one record", use)
 	}
-	if family.Weighed || len(family.Attempts) != 0 {
-		t.Errorf("overflowed family weighed %v with %d attempts, want unweighed and none",
-			family.Weighed, len(family.Attempts))
+	want, err := gpuPrimaryBatchSecondFamily(batch[:gpuPrimaryResultBatchBytes], variants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !want.Weighed || len(want.Attempts) != 2 {
+		t.Fatalf("whole batch reads weighed %v with %d attempts, want weighed with both",
+			want.Weighed, len(want.Attempts))
+	}
+	if !reflect.DeepEqual(family, want) {
+		t.Errorf("overflowed family = %+v, want the whole batch's %+v", family, want)
 	}
 }

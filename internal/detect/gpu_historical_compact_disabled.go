@@ -29,6 +29,6 @@ func (resident *gpuResidentBinarizer) recordHistoricalCompact(*vulki.Recorder) e
 	return fmt.Errorf("jabcode: this build has no historical family to pack")
 }
 
-func gpuHistoricalCompactFamily([]byte, []wire.Variant) (PrimaryBatchSecondFamily, gpuHistoricalCompactUse, error) {
+func (*gpuResidentBinarizer) historicalFamily([]byte, []wire.Variant) (PrimaryBatchSecondFamily, gpuHistoricalCompactUse, error) {
 	return PrimaryBatchSecondFamily{}, gpuHistoricalCompactUse{}, nil
 }

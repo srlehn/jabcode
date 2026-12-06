@@ -9,6 +9,7 @@ import (
 
 	"github.com/srlehn/vulki"
 
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -24,9 +25,9 @@ var historicalCompactWGSL string
 //
 // The section's size is fixed when the pass is recorded, since learning a
 // size first would cost a readback of its own. Records that do not fit raise
-// the overflow word instead of being cut. The host then reads the level as
-// unjudged and gives it its own staged locate: a slower read, never a verdict
-// taken from part of the candidates.
+// the overflow word instead of being cut. The host then downloads that level's
+// whole batch, which stays resident beside the section, so the family is still
+// judged on the device from every candidate, at the cost of one more transfer.
 const (
 	gpuHistoricalCompactHeaderWords  = 3
 	gpuHistoricalCompactRecordPrefix = 3
@@ -195,21 +196,42 @@ func gpuHistoricalCompactExpand(out []byte) ([]byte, gpuHistoricalCompactUse, er
 	return batch, use, nil
 }
 
-// gpuHistoricalCompactFamily reads a packed historical section. An overflowed
-// one keeps its decision and reports the family unweighed with no attempts.
-func gpuHistoricalCompactFamily(
-	out []byte,
+// historicalFamily reads the packed historical section this resident packed.
+// An overflowed section is replaced by the historical part of the resident's
+// batch, everything after the current family's slots.
+func (resident *gpuResidentBinarizer) historicalFamily(
+	section []byte,
 	variants []wire.Variant,
 ) (PrimaryBatchSecondFamily, gpuHistoricalCompactUse, error) {
-	batch, use, err := gpuHistoricalCompactExpand(out)
+	batch, use, err := gpuHistoricalCompactExpand(section)
 	if err != nil {
 		return PrimaryBatchSecondFamily{}, use, err
 	}
 	if use.Overflow {
-		family, err := gpuPrimaryBatchSecondFamily(batch, nil)
-		family.Weighed = false
-		return family, use, err
+		if err := resident.downloadHistoricalBatch(batch); err != nil {
+			return PrimaryBatchSecondFamily{}, use, err
+		}
 	}
 	family, err := gpuPrimaryBatchSecondFamily(batch, variants)
 	return family, use, err
+}
+
+func (resident *gpuResidentBinarizer) downloadHistoricalBatch(batch []byte) error {
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	recorder, err := resident.device.NewRecorder()
+	if err != nil {
+		return fmt.Errorf("jabcode: create GPU historical batch recorder: %w", err)
+	}
+	defer recorder.Close()
+	start := gpuPrimaryResultFamilySlots * gpuPrimaryResultWords * 4
+	into := batch[start:gpuPrimaryResultBatchBytes]
+	phaseprobe.Count("download.historical_result_overflow", len(into))
+	if err := recorder.Download(resident.primaryResult, uint64(start), into); err != nil {
+		return fmt.Errorf("jabcode: record GPU historical batch download: %w", err)
+	}
+	if err := submitAndWait(recorder); err != nil {
+		return fmt.Errorf("jabcode: download overflowed GPU historical batch: %w", err)
+	}
+	return nil
 }

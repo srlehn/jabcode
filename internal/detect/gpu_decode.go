@@ -1729,7 +1729,9 @@ func (pass *gpuHistoricalPass) run(
 	}()
 	for _, level := range pass.order {
 		start := (level - first) * resultBytes
-		second, use, err := gpuHistoricalCompactFamily(out[start:start+resultBytes], historical)
+		second, use, err := pass.levels[level].ctx.resident.historicalFamily(
+			out[start:start+resultBytes], historical,
+		)
 		if err != nil {
 			return fmt.Errorf("jabcode: parse GPU historical level %d: %w", level, err)
 		}
@@ -2138,7 +2140,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	case families.Has(FinderFamilyCurrent):
 		secondResult, err = gpuPrimaryBatchSecondFamily(out, secondVariants)
 	default:
-		secondResult, _, err = gpuHistoricalCompactFamily(out, secondVariants)
+		secondResult, _, err = ctx.resident.historicalFamily(out, secondVariants)
 	}
 	if err != nil {
 		return nil, batch, nil, err
