@@ -141,7 +141,8 @@ func (pass rowFoldPass) verticalSource(t *testing.T) (gpuFinderFoldSource, func(
 	if err != nil {
 		t.Fatalf("bind the column assembly: %v", err)
 	}
-	return gpuDirectionalFoldSource(bindings, sweeps[0].slot), func() { _ = bindings.Close() }
+	capacity := gpuFinderDirectionalCapacity(pass.frame.X, pass.frame.Y)
+	return gpuDirectionalFoldSource(bindings, sweeps[0].slot, capacity), func() { _ = bindings.Close() }
 }
 
 // TestGPUFinderVerticalSweepIsResident holds the fact the vertical rescan rests

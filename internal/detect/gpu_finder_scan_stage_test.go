@@ -195,8 +195,8 @@ func TestFinderScanControlUsesEachLanesOwnGate(t *testing.T) {
 				if got := word(argBytes, 0) != 0; got != tc.wantDispatchNonzero {
 					t.Errorf("nonzero scan width = %v, want %v", got, tc.wantDispatchNonzero)
 				}
-				if got := word(paramBytes, 14); got != gpuFinderDirectionalCapacity {
-					t.Errorf("region stride = %d, want %d", got, gpuFinderDirectionalCapacity)
+				if got, want := word(paramBytes, 14), uint32(gpuFinderDirectionalCapacity(width, height)); got != want {
+					t.Errorf("region stride = %d, want %d", got, want)
 				}
 				if got := word(paramBytes, 15+currentFamilySeekChannel); got != 0 {
 					t.Errorf("current channel region = %d, want 0", got)
@@ -269,8 +269,9 @@ func TestFinderDirectionalRegionsOverflowIndependently(t *testing.T) {
 	if err := recorder.Barrier(resident.binarizer.dirParams); err != nil {
 		t.Fatalf("synchronize scan parameters: %v", err)
 	}
+	overflowed := uint32(gpuFinderDirectionalCapacity(width, height) + 1)
 	counters := make([]byte, gpuFinderDirectionalCounterBytes)
-	binary.LittleEndian.PutUint32(counters, gpuFinderDirectionalCapacity+1)
+	binary.LittleEndian.PutUint32(counters, overflowed)
 	binary.LittleEndian.PutUint32(
 		counters[gpuFinderScanCounterWords*4:], 7,
 	)
@@ -320,8 +321,8 @@ func TestFinderDirectionalRegionsOverflowIndependently(t *testing.T) {
 	word := func(raw []byte, index int) uint32 {
 		return binary.LittleEndian.Uint32(raw[index*4:])
 	}
-	if got := word(summaries[0], gpuFinderDirectionalSummaryRequired); got != gpuFinderDirectionalCapacity+1 {
-		t.Errorf("overflowed lane required = %d, want %d", got, gpuFinderDirectionalCapacity+1)
+	if got := word(summaries[0], gpuFinderDirectionalSummaryRequired); got != overflowed {
+		t.Errorf("overflowed lane required = %d, want %d", got, overflowed)
 	}
 	if got := word(args[0], 0); got != 0 {
 		t.Errorf("overflowed lane dispatch width = %d, want 0", got)

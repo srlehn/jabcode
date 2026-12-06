@@ -25,7 +25,6 @@ func wgslUintConstant(t *testing.T, source, name string) uint32 {
 func TestGPUFinderDirectionalControlConstants(t *testing.T) {
 	wants := map[string]uint32{
 		"DIRECTION_COUNT":       gpuFinderDirectionalBatchMax,
-		"SCAN_CAPACITY":         gpuFinderDirectionalCapacity,
 		"COMPACT_CAPACITY":      gpuFinderDirectionalCompactCapacity,
 		"SCAN_SKIP_CROSS_CHECK": finderScanSkipCrossCheck,
 	}
@@ -35,6 +34,15 @@ func TestGPUFinderDirectionalControlConstants(t *testing.T) {
 	wants["CHAIN_CROSS_COLOR_BITS"] = binary.LittleEndian.Uint32(chain[24:])
 	for name, want := range wants {
 		if got := wgslUintConstant(t, finderDirectionalControlWGSL, name); got != want {
+			t.Errorf("%s = %d, want %d", name, got, want)
+		}
+	}
+	// The controls size a region with the expression Go allocates by.
+	for name, want := range map[string]uint32{
+		"SCAN_REGION_FLOOR":      gpuFinderDirectionalFloor,
+		"SCAN_PIXELS_PER_RECORD": gpuFinderScanPixelsPerRecord,
+	} {
+		if got := wgslUintConstant(t, finderRegionCapacityWGSL, name); got != want {
 			t.Errorf("%s = %d, want %d", name, got, want)
 		}
 	}
@@ -72,7 +80,6 @@ func TestGPUFinderFoldControlConstants(t *testing.T) {
 		"DIRECTION_SUMMARY_WORDS":     gpuFinderDirectionalSummaryWords,
 		"DIRECTION_SUMMARY_COMPACTED": gpuFinderDirectionalSummaryCompacted,
 		"DIRECTION_SUMMARY_REQUIRED":  gpuFinderDirectionalSummaryRequired,
-		"DIRECTION_RECORD_CAPACITY":   gpuFinderDirectionalCapacity,
 		"FAMILY_POOL_CAPACITY":        gpuFinderFamilyPoolSlots,
 		"PATTERN_STOP":                maxFinderPatterns - 1,
 		"CONTEXTUAL_CAPACITY":         maxContextualFinderSeeds,

@@ -521,13 +521,11 @@ type gpuRouteContext struct {
 // and search parameters, the preserved masks of a located pass, the alignment
 // search's per-tile scratch,
 // the LDPC corrector's parity rows, codeword and output, the payload chain's
-// data map, deinterleaving permutation and parameters, the initial scan
-// record buffer, the initial chain outcome buffer, the level-success word and
-// its binarizer dispatch block.
+// data map, deinterleaving permutation and parameters, the level-success word
+// and its binarizer dispatch block.
 const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 	4 + gpuPrimaryBinarizerIndirectBytes +
-	gpuBinarizerParamsSize + gpuFinderScanBufferBytes +
-	gpuFinderScanParamsSize + gpuFinderChainBufferBytes +
+	gpuBinarizerParamsSize + gpuFinderScanParamsSize +
 	gpuFinderChainParamsSize + gpuCanvasParamsSize +
 	gpuFinderRetryControlWords*4 + gpuFinderAveragePartialSize + gpuFinderAverageResultSize +
 	gpuDescreenParamsSize + gpuPitchLagLineBytes +
@@ -567,8 +565,9 @@ const gpuRouteContextAllocationAllowance = gpuRouteContextBufferCount * 256
 // (4 B/px), the raw and final masks (4+4), the
 // packed masks (~0.5), the lazy descreen pair (16+4), the block thresholds,
 // the pitch sample and centered-sample buffers, the per-axis autocorrelation
-// output, and the fixed parameter, reduction, scan and chain buffers, plus a
-// per-buffer alignment allowance.
+// output, the initial scan records and chain outcomes, and the fixed
+// parameter, reduction, scan and chain buffers, plus a per-buffer alignment
+// allowance.
 // The lazy descreen and pitch-lag chains are budgeted even though they only
 // materialize on their retry tiers, so an admitted context never fails those
 // retries. Directional records and outcomes and overflow growth of the row
@@ -586,9 +585,11 @@ func gpuRouteContextDeviceBytes(capWidth, capHeight int) uint64 {
 		uint64((capHeight+binMinBlock-1)/binMinBlock)
 	pitchSamples := uint64(gpuPitchSampleCount(capWidth, capHeight))
 	pitchLags := uint64(max(2, min(capWidth, capHeight)/8) + 1)
+	scan := gpuFinderScanInitialCapacity(capWidth, capHeight)
 	// Two packed-mask buffers per context: the pass's own, and the preserved
 	// copy a located pass keeps for a reader that may never come.
 	return 32*area + 2*((area+7)/8*4) +
+		uint64(gpuFinderScanBufferSize(scan)+gpuFinderChainBufferSize(scan)) +
 		blocks*gpuThresholdCellSize +
 		pitchSamples*12 +
 		pitchLags*16 +

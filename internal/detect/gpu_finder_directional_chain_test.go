@@ -121,8 +121,11 @@ func TestGPUFinderDirectionalChainParity(t *testing.T) {
 					len(hits), sweep.summary.rawHits)
 			}
 			if !printLevels && degrees == 15 {
-				if got := retained.Load(); got != gpuFinderDirectionalRetainedBytes {
-					t.Fatalf("directional buffers charged %d bytes, want %d", got, gpuFinderDirectionalRetainedBytes)
+				want := uint64(gpuFinderDirectionalRetainedBytes(gpuFinderDirectionalCapacity(
+					resident.binarizer.maxWidth, resident.binarizer.maxHeight,
+				)))
+				if got := retained.Load(); got != want {
+					t.Fatalf("directional buffers charged %d bytes, want %d", got, want)
 				}
 			}
 			sortDirHits := func(list []finderDirHit) {

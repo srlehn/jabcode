@@ -1176,7 +1176,7 @@ func (set *gpuDecodeKernels) finderDecision() (*vulki.Kernel, error) {
 func (set *gpuDecodeKernels) finderFoldControl() (*vulki.Kernel, error) {
 	return set.kernel(
 		"finder fold control",
-		finderFoldControlWGSL,
+		gpuFinderFoldControlSource(),
 		[]vulki.BindingLayout{
 			{Binding: 0, Access: vulki.BufferReadOnly},
 			{Binding: 1, Access: vulki.BufferReadWrite},

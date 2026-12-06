@@ -9,7 +9,6 @@ const BIN_FLAGS: u32 = 5u;
 const BIN_ROW_STRIDE: u32 = 9u;
 
 const DIRECTION_COUNT: u32 = 6u;
-const SCAN_CAPACITY: u32 = 262144u;
 const COMPACT_CAPACITY: u32 = 33268u;
 const SCAN_SKIP_CROSS_CHECK: u32 = 2u;
 
@@ -109,7 +108,8 @@ fn main() {
     scan_params[12] = 0u;
     scan_params[13] = SCAN_SKIP_CROSS_CHECK;
     // One family per sweep here, so every channel maps to region zero.
-    scan_params[14] = SCAN_REGION_STRIDE;
+    let capacity = scan_region_capacity(width, height);
+    scan_params[14] = capacity;
     scan_params[15] = 0u;
     scan_params[16] = 0u;
     scan_params[17] = 0u;
@@ -117,7 +117,7 @@ fn main() {
 
     chain_params[0] = width;
     chain_params[1] = height;
-    chain_params[2] = SCAN_CAPACITY;
+    chain_params[2] = capacity;
     chain_params[3] = ((binarizer[BIN_FLAGS] & 2u) >> 1u) | CHAIN_COLOR_SOURCE |
         (family[0] << CHAIN_SEEK_CHANNEL_SHIFT);
     chain_params[4] = CHAIN_CLASSIFY_CURRENT;

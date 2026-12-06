@@ -117,7 +117,7 @@ fn main() {
     scan_params[11] = 0u;
     scan_params[12] = 0u;
     scan_params[13] = SCAN_SKIP_CROSS_CHECK;
-    scan_params[14] = SCAN_REGION_STRIDE;
+    scan_params[14] = scan_region_capacity(width, height);
     for (var channel = 0u; channel < 3u; channel++) {
         scan_params[15u + channel] = 0u;
     }

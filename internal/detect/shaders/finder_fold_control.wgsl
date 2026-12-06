@@ -18,7 +18,6 @@ const DIRECTION_STRIDE: u32 = 6u;
 const DIRECTION_SUMMARY_WORDS: u32 = 7u;
 const DIRECTION_SUMMARY_COMPACTED: u32 = 0u;
 const DIRECTION_SUMMARY_REQUIRED: u32 = 6u;
-const DIRECTION_RECORD_CAPACITY: u32 = 262144u;
 
 const FAMILY_POOL_CAPACITY: u32 = 20958u;
 const PATTERN_STOP: u32 = 499u;
@@ -98,7 +97,7 @@ fn main() {
             select(0u, 1u, stage == 2u),
             summary + DIRECTION_SUMMARY_COMPACTED,
             summary + DIRECTION_SUMMARY_REQUIRED,
-            DIRECTION_RECORD_CAPACITY,
+            scan_region_capacity(binarizer[BIN_WIDTH], binarizer[BIN_HEIGHT]),
         );
     }
 

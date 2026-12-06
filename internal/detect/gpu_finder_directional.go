@@ -39,12 +39,19 @@ type finderRunsGeometry struct {
 	lineLength int
 }
 
-// gpuFinderDirectionalCapacity is how many records one direction may produce.
-// A 12 MP capture measures around twenty thousand per angle, so this is an
-// order of magnitude of headroom; a sweep that exceeds it reports the overflow
-// and the caller walks that direction on the CPU rather than acting on a
-// truncated list.
-const gpuFinderDirectionalCapacity = 1 << 18
+// gpuFinderDirectionalFloor is the smallest number of records one direction
+// may produce. Most 12 MP directions measure around twenty thousand.
+const gpuFinderDirectionalFloor = 1 << 18
+
+// gpuFinderDirectionalCapacity is how many records one direction of a canvas
+// may produce: the noisiest full-resolution direction measured reaches 0.022
+// per pixel, and the resident batch cannot grow and rescan, so an overflow
+// there leaves the family unjudged. A staged sweep that exceeds it reports the
+// overflow and the caller walks that direction on the CPU rather than acting
+// on a truncated list. finder_region_capacity.wgsl computes the same value.
+func gpuFinderDirectionalCapacity(width, height int) int {
+	return max(gpuFinderDirectionalFloor, width*height/gpuFinderScanPixelsPerRecord)
+}
 
 // gpuFinderScanRegions is how many families one combined scan records for, each
 // with the full capacity and its own counters. A shared stream would give both
@@ -56,20 +63,19 @@ const gpuFinderScanRegions = 2
 // windows.
 const gpuFinderScanCounterWords = 4
 
-// The scan controls take the region stride from Go so the record buffer's size
-// and the bound the scan clamps to cannot drift apart.
+// The scan, directional and fold controls share one region-capacity expression
+// so the stride the scan writes with and the bound its readers check cannot
+// drift apart.
 func gpuFinderScanControlSource() string {
-	return gpuFinderScanRegionStride() + finderScanControlWGSL
+	return finderRegionCapacityWGSL + finderScanControlWGSL
 }
 
 func gpuFinderDirectionalControlSource() string {
-	return gpuFinderScanRegionStride() + finderDirectionalControlWGSL
+	return finderRegionCapacityWGSL + finderDirectionalControlWGSL
 }
 
-func gpuFinderScanRegionStride() string {
-	return fmt.Sprintf(
-		"const SCAN_REGION_STRIDE: u32 = %du;\n\n", gpuFinderDirectionalCapacity,
-	)
+func gpuFinderFoldControlSource() string {
+	return finderRegionCapacityWGSL + finderFoldControlWGSL
 }
 
 // gpuFinderDirectionalCompactCapacity bounds the candidates one direction may
@@ -130,26 +136,32 @@ const (
 	gpuFinderDirectionalSummaryBytes = gpuFinderDirectionalSummaryWords * 4
 )
 
+// gpuFinderDirectionalRecordBytes is one region per family in one allocation:
+// the allocation keeps binding and lifetime single, the regions keep overflow
+// independent.
+func gpuFinderDirectionalRecordBytes(capacity int) int {
+	return gpuFinderScanRegions * capacity * finderWindowRecordWords * 4
+}
+
+// gpuFinderDirectionalRetainedBytes is what the directional buffers keep on the
+// device for a region capacity.
+func gpuFinderDirectionalRetainedBytes(capacity int) int {
+	return gpuFinderDirectionalRecordBytes(capacity) +
+		gpuFinderDirectionalCounterBytes + finderScanParamsBytes +
+		gpuFinderDirectionalOutcomeBytes + gpuFinderDirectionalChainParamsBytes +
+		gpuFinderDirectionalSummaryBytes + gpuFinderDirectionalArgsBytes
+}
+
 const (
-	// One region per family in one allocation: the allocation keeps binding and
-	// lifetime single, the regions keep overflow independent.
-	gpuFinderDirectionalRegionBytes  = gpuFinderDirectionalCapacity * finderWindowRecordWords * 4
-	gpuFinderDirectionalRecordBytes  = gpuFinderScanRegions * gpuFinderDirectionalRegionBytes
 	gpuFinderDirectionalCounterBytes = gpuFinderScanRegions * gpuFinderScanCounterWords * 4
 	gpuFinderDirectionalOutcomeBytes = gpuFinderDirectionalCompactCapacity * gpuFinderChainOutcomeWords * 4
 	gpuFinderDirectionalPrefixBytes  = gpuFinderDirectionalPrefixCapacity * gpuFinderChainOutcomeWords * 4
 	// Three workgroup counts for the indirect dispatch plus the invocation
 	// bound the chain kernel reads back out of them.
 	gpuFinderDirectionalArgsBytes = 4 * 4
-	// The common block, six sweep-basis scalars and four directions of three
-	// scalars each, all native f32.
 	// The common block, six sweep-basis scalars, four directions of three
 	// scalars each, and the record base this family's chain reads from.
 	gpuFinderDirectionalChainParamsBytes = gpuFinderChainParamsSize + 6*4 + 4*3*4 + 4
-	gpuFinderDirectionalRetainedBytes    = gpuFinderDirectionalRecordBytes +
-		gpuFinderDirectionalCounterBytes + finderScanParamsBytes +
-		gpuFinderDirectionalOutcomeBytes + gpuFinderDirectionalChainParamsBytes +
-		gpuFinderDirectionalSummaryBytes + gpuFinderDirectionalArgsBytes
 )
 
 // scanDirectionHits sweeps one direction over the still resident packed masks
@@ -209,7 +221,7 @@ func (b *gpuBinarizer) scanDirectionHits(
 		return sweep, fmt.Errorf("jabcode: dispatch GPU directional scan: %w", err)
 	}
 	if !chained {
-		return b.downloadDirectionalRecords(recorder, geom, dir)
+		return b.downloadDirectionalRecords(recorder, gpuFinderDirectionalCapacity(width, height), geom, dir)
 	}
 	return b.chainDirectionalSweep(recorder, width, height, geom, dir, channel)
 }
@@ -222,6 +234,7 @@ func (b *gpuBinarizer) scanDirectionHits(
 // consumer and is the reason the chained tail does not have one.
 func (b *gpuBinarizer) downloadDirectionalRecords(
 	recorder *vulki.Recorder,
+	capacity int,
 	geom finderRunsGeometry,
 	dir scanDirection,
 ) (finderDirSweep, error) {
@@ -238,7 +251,7 @@ func (b *gpuBinarizer) downloadDirectionalRecords(
 	// visible here rather than as a short list. A truncated sweep is worse than
 	// no sweep: it looks like a direction that found little.
 	required := int(binary.LittleEndian.Uint32(counts))
-	if required == 0 || required > gpuFinderDirectionalCapacity {
+	if required == 0 || required > capacity {
 		return sweep, nil
 	}
 	download, err := b.device.NewRecorder()
@@ -277,7 +290,7 @@ func (b *gpuBinarizer) chainDirectionalSweep(
 		return sweep, fmt.Errorf("jabcode: no GPU directional chain for seek channel %d", channel)
 	}
 	chainParams := directionalChainParams(
-		width, height, gpuFinderDirectionalCapacity,
+		width, height, gpuFinderDirectionalCapacity(width, height),
 		b.directionalPrintLevels, b.colorSource != nil, geom, dir, channel,
 	)
 	if err := recordGPUUpdate(
@@ -339,7 +352,7 @@ func (b *gpuBinarizer) chainDirectionalSweep(
 		}
 		compact = full
 	}
-	return parseDirectionalSweep(summaryBytes, compact), nil
+	return parseDirectionalSweep(summaryBytes, compact, gpuFinderDirectionalCapacity(width, height)), nil
 }
 
 // scanDirectionBatchHits sweeps every requested direction in one submission.
@@ -452,7 +465,7 @@ func (b *gpuBinarizer) recordDirectionalSweep(
 		return fmt.Errorf("jabcode: no GPU directional chain for seek channel %d", channel)
 	}
 	chainParams := directionalChainParams(
-		width, height, gpuFinderDirectionalCapacity,
+		width, height, gpuFinderDirectionalCapacity(width, height),
 		b.directionalPrintLevels, b.colorSource != nil, geom, dir, channel,
 	)
 	if err := recordGPUUpdate(
@@ -619,12 +632,12 @@ func (b *gpuBinarizer) downloadDirectionalTail(prefix []byte, compacted int) ([]
 //
 // It reports false for a scan that outgrew its record buffer, which never ran
 // the chain at all, so its counters describe nothing.
-func parseDirectionalSummary(summaryBytes []byte) (finderDirSummary, int, bool) {
+func parseDirectionalSummary(summaryBytes []byte, capacity int) (finderDirSummary, int, bool) {
 	word := func(index int) int {
 		return int(binary.LittleEndian.Uint32(summaryBytes[index*4:]))
 	}
 	required := word(gpuFinderDirectionalSummaryRequired)
-	if required == 0 || required > gpuFinderDirectionalCapacity {
+	if required == 0 || required > capacity {
 		return finderDirSummary{}, 0, false
 	}
 	return finderDirSummary{
@@ -636,9 +649,9 @@ func parseDirectionalSummary(summaryBytes []byte) (finderDirSummary, int, bool) 
 	}, word(gpuFinderDirectionalSummaryCompacted), true
 }
 
-func parseDirectionalSweep(summaryBytes, compact []byte) finderDirSweep {
+func parseDirectionalSweep(summaryBytes, compact []byte, capacity int) finderDirSweep {
 	var sweep finderDirSweep
-	summary, compacted, ok := parseDirectionalSummary(summaryBytes)
+	summary, compacted, ok := parseDirectionalSummary(summaryBytes, capacity)
 	if !ok {
 		return sweep
 	}
@@ -665,7 +678,10 @@ func (b *gpuBinarizer) ensureDirectionalBuffers(kernel *vulki.Kernel) error {
 	if b.dirBindings != nil {
 		return nil
 	}
-	records, err := b.device.NewBuffer(gpuFinderDirectionalRecordBytes)
+	// Sized for the largest canvas this binarizer serves: a smaller canvas's
+	// regions are smaller and fit inside it.
+	recordBytes := gpuFinderDirectionalRecordBytes(gpuFinderDirectionalCapacity(b.maxWidth, b.maxHeight))
+	records, err := b.device.NewBuffer(uint64(recordBytes))
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU directional scan records: %w", err)
 	}
@@ -694,7 +710,7 @@ func (b *gpuBinarizer) ensureDirectionalBuffers(kernel *vulki.Kernel) error {
 	}
 	b.dirRecords, b.dirCounters, b.dirParams, b.dirBindings = records, counters, params, bindings
 	if b.onRetainedAllocation != nil {
-		b.onRetainedAllocation(uint64(gpuFinderDirectionalRecordBytes +
+		b.onRetainedAllocation(uint64(recordBytes +
 			gpuFinderDirectionalCounterBytes + finderScanParamsBytes))
 	}
 	return nil
@@ -895,7 +911,7 @@ func directionalScanParams(width, height int, channelMask uint32, geom finderRun
 	put(13, finderScanSkipCrossCheck)
 	// One family, so every channel records into region zero. Written rather than
 	// left, or a previous device sweep's map sends these into the other region.
-	put(14, gpuFinderDirectionalCapacity)
+	put(14, uint32(gpuFinderDirectionalCapacity(width, height)))
 	for channel := range finderScanChannels {
 		put(15+channel, 0)
 	}

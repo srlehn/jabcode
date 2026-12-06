@@ -84,6 +84,12 @@ var finderDispatchArgsWGSL string
 //go:embed shaders/finder_directional_control.wgsl
 var finderDirectionalControlWGSL string
 
+// finderRegionCapacityWGSL is prepended to every control that sizes or bounds a
+// directional record region.
+//
+//go:embed shaders/finder_region_capacity.wgsl
+var finderRegionCapacityWGSL string
+
 // The directional control split in two: the scan half configures the sweep both
 // families share, the chain half one family's consumption of it.
 
@@ -112,19 +118,17 @@ const (
 	gpuBinarizerRetryDemandedOffset = 13 * 4
 	gpuThresholdCellSize            = 32
 
-	// gpuFinderScanCapacity is the initial raw-hit record capacity of one
-	// scan pass. Most passes seed hundreds to a few thousand raw hits, but a
-	// noisy full-resolution adverse capture measures up to about 0.02 records
-	// per pixel; a pass that overflows reads the true count back and retries
-	// once over the still resident masks with grown buffers, so the cap risks
-	// throughput, never correctness.
-	gpuFinderScanCapacity    = 65536
-	gpuFinderScanParamsSize  = 16
-	gpuFinderScanBufferBytes = gpuFinderScanHeaderBytes +
-		gpuFinderScanCapacity*gpuFinderScanRecordWords*4
-	gpuFinderScanWorkgroupSize = 64
+	// gpuFinderScanCapacity is the smallest raw-hit record capacity of one scan
+	// pass. Most passes seed hundreds to a few thousand raw hits.
+	gpuFinderScanCapacity = 65536
+	// gpuFinderScanPixelsPerRecord sizes raw-hit records above the densest
+	// rates measured on a noisy full-resolution capture: 0.017 per pixel in a
+	// row pass and 0.022 in one direction. It must match
+	// SCAN_PIXELS_PER_RECORD in finder_region_capacity.wgsl.
+	gpuFinderScanPixelsPerRecord = 32
+	gpuFinderScanParamsSize      = 16
+	gpuFinderScanWorkgroupSize   = 64
 
-	gpuFinderChainBufferBytes   = gpuFinderScanCapacity * gpuFinderChainOutcomeWords * 4
 	gpuFinderChainParamsSize    = 32
 	gpuFinderChainWorkgroupSize = 64
 
@@ -136,6 +140,17 @@ const (
 	// every channel the scan produced.
 	gpuChainFlagSeekChannelShift = 4
 )
+
+// gpuFinderScanInitialCapacity sizes a canvas's raw-hit records for the
+// densest capture measured. The resident batch cannot read a count back and
+// rescan, so a pass that overflows there leaves its family unjudged and sends
+// the level to the staged search with its readbacks. A staged pass that
+// overflows still reads the true count back and rescans once with grown
+// buffers. The chain dispatch scales with this capacity, which is why it
+// follows the canvas instead of the staged growth bound.
+func gpuFinderScanInitialCapacity(width, height int) int {
+	return max(gpuFinderScanCapacity, width*height/gpuFinderScanPixelsPerRecord)
+}
 
 // gpuFinderScanBufferSize returns the record buffer bytes for a capacity.
 func gpuFinderScanBufferSize(capacity int) int {
@@ -423,12 +438,12 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU mask packer: %w", err)
 	}
-	b.scanCapacity = gpuFinderScanCapacity
-	b.scanRecords, err = b.device.NewBuffer(gpuFinderScanBufferBytes)
+	b.scanCapacity = gpuFinderScanInitialCapacity(b.maxWidth, b.maxHeight)
+	b.scanRecords, err = b.device.NewBuffer(uint64(gpuFinderScanBufferSize(b.scanCapacity)))
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder scan records: %w", err)
 	}
-	b.hostScanRecords = make([]byte, gpuFinderScanBufferBytes)
+	b.hostScanRecords = make([]byte, gpuFinderScanBufferSize(b.scanCapacity))
 	b.scanParams, err = b.device.NewBuffer(gpuFinderScanParamsSize)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder scan parameters: %w", err)
@@ -442,11 +457,11 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU finder row scan: %w", err)
 	}
-	b.chainOutcomes, err = b.device.NewBuffer(gpuFinderChainBufferBytes)
+	b.chainOutcomes, err = b.device.NewBuffer(uint64(gpuFinderChainBufferSize(b.scanCapacity)))
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder chain outcomes: %w", err)
 	}
-	b.hostChainOutcomes = make([]byte, gpuFinderChainBufferBytes)
+	b.hostChainOutcomes = make([]byte, gpuFinderChainBufferSize(b.scanCapacity))
 	b.chainParams, err = b.device.NewBuffer(gpuFinderChainParamsSize)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder chain parameters: %w", err)

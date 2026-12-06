@@ -306,7 +306,7 @@ func (resident *gpuResidentBinarizer) setFinderDecisionModeLanes(
 
 func gpuDirectionalFoldSource(
 	bindings *vulki.BindingSet,
-	slot int,
+	slot, capacity int,
 ) gpuFinderFoldSource {
 	return gpuFinderFoldSource{
 		Bindings:    bindings,
@@ -318,7 +318,7 @@ func gpuDirectionalFoldSource(
 			gpuFinderDirectionalSummaryCompacted,
 		RequiredAt: slot*gpuFinderDirectionalSummaryWords +
 			gpuFinderDirectionalSummaryRequired,
-		RequiredMax: gpuFinderDirectionalCapacity,
+		RequiredMax: capacity,
 	}
 }
 
@@ -716,7 +716,10 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			RequiredAt:  channel*gpuRowSummaryWords + gpuRowSummaryOverflow,
 			RequiredMax: 0,
 		}
-		verticalSource := gpuDirectionalFoldSource(laneAssembly[index].directional, 0)
+		verticalSource := gpuDirectionalFoldSource(
+			laneAssembly[index].directional, 0,
+			gpuFinderDirectionalCapacity(resident.binarizer.maxWidth, resident.binarizer.maxHeight),
+		)
 		if err := validateGPUFinderFoldSources(
 			[]gpuFinderFoldSource{rowSource},
 		); err != nil {
