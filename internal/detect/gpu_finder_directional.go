@@ -40,15 +40,11 @@ type finderRunsGeometry struct {
 }
 
 // gpuFinderDirectionalFloor is the smallest number of records one direction
-// may produce. Most 12 MP directions measure around twenty thousand.
+// may produce.
 const gpuFinderDirectionalFloor = 1 << 18
 
 // gpuFinderDirectionalCapacity is how many records one direction of a canvas
-// may produce: the noisiest full-resolution direction measured reaches 0.022
-// per pixel, and the resident batch cannot grow and rescan, so an overflow
-// there leaves the family unjudged. A staged sweep that exceeds it reports the
-// overflow and the caller walks that direction on the CPU rather than acting
-// on a truncated list. finder_region_capacity.wgsl computes the same value.
+// may produce. finder_region_capacity.wgsl computes the same value.
 func gpuFinderDirectionalCapacity(width, height int) int {
 	return max(gpuFinderDirectionalFloor, width*height/gpuFinderScanPixelsPerRecord)
 }

@@ -119,11 +119,10 @@ const (
 	gpuThresholdCellSize            = 32
 
 	// gpuFinderScanCapacity is the smallest raw-hit record capacity of one scan
-	// pass. Most passes seed hundreds to a few thousand raw hits.
+	// pass.
 	gpuFinderScanCapacity = 65536
-	// gpuFinderScanPixelsPerRecord sizes raw-hit records above the densest
-	// rates measured on a noisy full-resolution capture: 0.017 per pixel in a
-	// row pass and 0.022 in one direction. It must match
+	// gpuFinderScanPixelsPerRecord is the canvas area each raw-hit record slot
+	// covers, for row passes and directional sweeps alike. It must match
 	// SCAN_PIXELS_PER_RECORD in finder_region_capacity.wgsl.
 	gpuFinderScanPixelsPerRecord = 32
 	gpuFinderScanParamsSize      = 16
@@ -141,13 +140,8 @@ const (
 	gpuChainFlagSeekChannelShift = 4
 )
 
-// gpuFinderScanInitialCapacity sizes a canvas's raw-hit records for the
-// densest capture measured. The resident batch cannot read a count back and
-// rescan, so a pass that overflows there leaves its family unjudged and sends
-// the level to the staged search with its readbacks. A staged pass that
-// overflows still reads the true count back and rescans once with grown
-// buffers. The chain dispatch scales with this capacity, which is why it
-// follows the canvas instead of the staged growth bound.
+// gpuFinderScanInitialCapacity is the raw-hit record capacity a binarizer
+// allocates for its largest canvas.
 func gpuFinderScanInitialCapacity(width, height int) int {
 	return max(gpuFinderScanCapacity, width*height/gpuFinderScanPixelsPerRecord)
 }

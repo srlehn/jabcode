@@ -26,18 +26,22 @@ var historicalCompactWGSL string
 // size first would cost a readback of its own. Records that do not fit raise
 // the overflow word instead of being cut. The host then reads the level as
 // unjudged and gives it its own staged locate: a slower read, never a verdict
-// taken from part of the candidates. The capacity holds the decision and two
-// of the largest records, or about sixteen 8-colour records of version 20.
+// taken from part of the candidates.
 const (
-	gpuHistoricalCompactMagic        = 0x4a414248
-	gpuHistoricalCompactHeaderWords  = 4
+	gpuHistoricalCompactHeaderWords  = 3
 	gpuHistoricalCompactRecordPrefix = 3
 	gpuHistoricalCompactRecords      = gpuPrimaryResultSecondSlots + gpuSecondaryResultSlots
 	gpuHistoricalCompactFirstRecord  = gpuHistoricalCompactHeaderWords + gpuPrimaryResultBSIWords
-	gpuHistoricalCompactWords        = 16384
-	gpuHistoricalCompactBytes        = gpuHistoricalCompactWords * 4
-	gpuPrimaryResultPaletteMaxWords  = gpuPrimaryResultPayload - gpuPrimaryResultHeaderWords
-	gpuPrimaryResultPayloadMaxWords  = gpuPrimaryResultDescriptor - gpuPrimaryResultPayload
+	// gpuHistoricalCompactMaxRecordWords is a record with the largest palette
+	// and the largest payload.
+	gpuHistoricalCompactMaxRecordWords = gpuHistoricalCompactRecordPrefix + gpuPrimaryResultHeaderWords +
+		gpuPrimaryResultPaletteMaxWords + gpuPrimaryResultPayloadMaxWords
+	// gpuHistoricalCompactWords holds the decision and two of the largest
+	// records.
+	gpuHistoricalCompactWords       = gpuHistoricalCompactFirstRecord + 2*gpuHistoricalCompactMaxRecordWords
+	gpuHistoricalCompactBytes       = gpuHistoricalCompactWords * 4
+	gpuPrimaryResultPaletteMaxWords = gpuPrimaryResultPayload - gpuPrimaryResultHeaderWords
+	gpuPrimaryResultPayloadMaxWords = gpuPrimaryResultDescriptor - gpuPrimaryResultPayload
 )
 
 // gpuHistoricalCompactUse is how much of a packed section a level filled.
@@ -72,7 +76,6 @@ func gpuHistoricalCompactShaderSource(capacityWords int) string {
 		{"RESULT_NET_BITS", gpuPrimaryResultNetBits},
 		{"META_STATUS_FAILED", gpuMetadataStatusFailed},
 		{"PAYLOAD_OK", gpuPrimaryPayloadOK},
-		{"COMPACT_MAGIC", gpuHistoricalCompactMagic},
 		{"COMPACT_HEADER_WORDS", gpuHistoricalCompactHeaderWords},
 		{"COMPACT_RECORD_PREFIX", gpuHistoricalCompactRecordPrefix},
 		{"COMPACT_WORDS", capacityWords},
@@ -145,10 +148,10 @@ func gpuHistoricalCompactExpand(out []byte) ([]byte, gpuHistoricalCompactUse, er
 		value, _ := gpuPrimaryResultWord(out, index)
 		return value
 	}
-	if len(out) < gpuHistoricalCompactFirstRecord*4 || word(0) != gpuHistoricalCompactMagic {
-		return nil, use, fmt.Errorf("jabcode: GPU historical result section header is invalid")
+	if len(out) < gpuHistoricalCompactFirstRecord*4 {
+		return nil, use, fmt.Errorf("jabcode: GPU historical result section is too short")
 	}
-	count, used, overflow := word(1), word(2), word(3)
+	count, used, overflow := word(0), word(1), word(2)
 	if count > gpuHistoricalCompactRecords || used < gpuHistoricalCompactFirstRecord ||
 		int(used) > len(out)/4 || overflow > 1 {
 		return nil, use, fmt.Errorf("jabcode: GPU historical result section shape is invalid")

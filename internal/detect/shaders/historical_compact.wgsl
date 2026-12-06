@@ -62,10 +62,9 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
             at += words;
         }
         record_count = count;
-        compact[0] = COMPACT_MAGIC;
-        compact[1] = count;
-        compact[2] = at;
-        compact[3] = overflow;
+        compact[0] = count;
+        compact[1] = at;
+        compact[2] = overflow;
     }
     for (var word = lane; word < RESULT_BSI_WORDS; word += WORKGROUP) {
         compact[COMPACT_HEADER_WORDS + word] = result[RESULT_BSI_STATUS + word];
