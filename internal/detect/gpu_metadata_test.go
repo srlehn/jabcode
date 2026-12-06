@@ -114,6 +114,119 @@ func TestGPUMetadataLDPCRowBound(t *testing.T) {
 			}
 		}
 	}
+	// The row constructor writes each historical graph as its rows times half
+	// its length, so a graph past the stride overwrites the next one and the
+	// metadata of every longer code then fails correction on the device.
+	for _, length := range gpuHistoricalMetadataLengths {
+		layout, ok := ecc.ParityRows(2, 0, length, wire.BSI)
+		if !ok {
+			t.Fatalf("host metadata rows for length %d are unavailable", length)
+		}
+		if words := layout.Height * (length / 2); words > gpuMetadataLDPCRowWords {
+			t.Errorf("historical metadata length %d takes %d row words, stride is %d",
+				length, words, gpuMetadataLDPCRowWords)
+		}
+	}
+	for name, source := range map[string]string{
+		"metadata_rows":         metadataRowsWGSL,
+		"metadata_ldpc_control": metadataLDPCControlWGSL,
+	} {
+		if got := wgslUintConstant(t, source, "ROW_SET_WORDS"); got != gpuMetadataLDPCRowWords {
+			t.Errorf("%s row stride = %d, want %d", name, got, gpuMetadataLDPCRowWords)
+		}
+	}
+}
+
+// gpuHistoricalMetadataLengths lists every Part II and Part III code length
+// the historical families can produce, in the shader's retained-set order.
+var gpuHistoricalMetadataLengths = [...]int{10, 12, 14, 16, 18, 20, 24, 28, 32, 34, 36, 40, 42, 44, 48, 52, 60}
+
+// TestGPUMetadataRowSetsMatchHost reads back every parity graph the device
+// retains and holds it to the host decoder's matrix for each code the
+// correction control sends there. The source masks can all be right while a
+// graph outgrows its set or lands in the wrong one, and that corrupts another
+// code's metadata correction on the device and nowhere else.
+func TestGPUMetadataRowSetsMatchHost(t *testing.T) {
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	resident, err := newGPUResidentBinarizerWithDevice(device, 64, 64)
+	if err != nil {
+		_ = device.Close()
+		t.Fatalf("new resident GPU binarizer: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := resident.Close(); err != nil {
+			t.Errorf("close resident GPU binarizer: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU metadata test device: %v", err)
+		}
+	})
+	recorder, err := device.NewRecorder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resident.recordMetadataRows(recorder); err != nil {
+		_ = recorder.Close()
+		t.Fatal(err)
+	}
+	if err := submitAndWait(recorder); err != nil {
+		t.Fatal(err)
+	}
+	raw := make([]byte, resident.metadataRows.Size())
+	if err := resident.metadataRows.Download(raw); err != nil {
+		t.Fatal(err)
+	}
+
+	type code struct {
+		set     int
+		length  int
+		variant wire.Variant
+	}
+	// Historical Part I shares the current six-bit graph in set 2.
+	codes := []code{
+		{0, 6, wire.ISO23634}, {1, 38, wire.ISO23634},
+		{2, 6, wire.CurrentC}, {3, 38, wire.CurrentC},
+		{2, 6, wire.BSI}, {2, 6, wire.PreV2C},
+	}
+	for i, length := range gpuHistoricalMetadataLengths {
+		codes = append(codes, code{4 + i, length, wire.BSI}, code{4 + i, length, wire.PreV2C})
+	}
+	for _, c := range codes {
+		layout, ok := ecc.ParityRows(2, 0, c.length, c.variant)
+		if !ok {
+			t.Fatalf("variant %d length %d: host metadata rows are unavailable", c.variant, c.length)
+		}
+		// The shape the correction control publishes for this length.
+		height, degree := c.length/2, c.length/2
+		if c.length == 6 {
+			degree = 4
+		}
+		if layout.Height != height || layout.Degree > degree {
+			t.Fatalf("variant %d length %d: host graph %dx%d does not fit the device's %dx%d",
+				c.variant, c.length, layout.Height, layout.Degree, height, degree)
+		}
+		for row := range height {
+			want := make([]uint32, 0, degree)
+			for _, column := range layout.Rows[row*layout.Degree : (row+1)*layout.Degree] {
+				if column != ecc.ParityRowPad {
+					want = append(want, column)
+				}
+			}
+			for len(want) < degree {
+				want = append(want, ecc.ParityRowPad)
+			}
+			for slot, column := range want {
+				at := (c.set*gpuMetadataLDPCRowWords + row*degree + slot) * 4
+				if got := binary.LittleEndian.Uint32(raw[at:]); got != column {
+					t.Fatalf("variant %d length %d set %d row %d slot %d = %#x, want %#x",
+						c.variant, c.length, c.set, row, slot, got, column)
+				}
+			}
+		}
+	}
 }
 
 func TestGPUMetadataResidentRowMasks(t *testing.T) {
@@ -164,7 +277,6 @@ func TestGPUMetadataResidentRowMasks(t *testing.T) {
 }
 
 func TestGPUHistoricalMetadataResidentRowMasks(t *testing.T) {
-	lengths := [...]int{10, 12, 14, 16, 18, 20, 24, 28, 32, 34, 36, 40, 42, 44, 48, 52, 60}
 	block := regexp.MustCompile(
 		`(?s)const HIST_ROWS = array<vec2<u32>, [0-9]+>\((.*?)\);`,
 	).FindStringSubmatch(metadataRowsHistoricalWGSL)
@@ -173,7 +285,7 @@ func TestGPUHistoricalMetadataResidentRowMasks(t *testing.T) {
 	}
 	words := regexp.MustCompile(`0x([0-9a-f]+)u`).FindAllStringSubmatch(block[1], -1)
 	offset := 0
-	for _, length := range lengths {
+	for _, length := range gpuHistoricalMetadataLengths {
 		layout, ok := ecc.ParityRows(2, 0, length, wire.BSI)
 		if !ok {
 			t.Fatalf("host metadata rows for length %d are unavailable", length)

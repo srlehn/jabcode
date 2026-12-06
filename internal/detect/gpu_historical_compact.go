@@ -15,20 +15,19 @@ import (
 //go:embed shaders/historical_compact.wgsl
 var historicalCompactWGSL string
 
-// The historical-only batch is what a failed current pyramid downloads, and
-// its fixed layout is mostly reserve: every attempt and secondary slot sized
-// for the largest payload, about 2.6 MB a level, moved whole even when the
-// family found nothing. It crosses packed instead: the family's decision, then
-// one record per filled slot, holding the slot, its palette and payload
-// lengths, its header, its palette and, where correction succeeded, its
-// corrected payload. Those are the only bytes of the batch the host reads.
+// The historical-only batch is what a failed current pyramid downloads. Its
+// fixed layout sizes every attempt and secondary slot for the largest
+// payload, so it crosses packed: the family's decision, then one record per
+// filled slot, holding the slot, its palette and payload lengths, its header,
+// its palette and, where correction succeeded, its corrected payload. Those
+// are the only bytes of the batch the host reads.
 //
 // The section's size is fixed when the pass is recorded, since learning a
 // size first would cost a readback of its own. Records that do not fit raise
 // the overflow word instead of being cut. The host then reads the level as
 // unjudged and gives it its own staged locate: a slower read, never a verdict
-// taken from part of the candidates. The capacity holds the decision and a
-// few of the largest records, or dozens of ordinary ones.
+// taken from part of the candidates. The capacity holds the decision and two
+// of the largest records, or about sixteen 8-colour records of version 20.
 const (
 	gpuHistoricalCompactMagic        = 0x4a414248
 	gpuHistoricalCompactHeaderWords  = 4

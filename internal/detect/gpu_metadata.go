@@ -96,7 +96,7 @@ const (
 // rows of thirty columns. The fixed stride keeps graph selection branch-free
 // while retaining every length used by the compiled wire families.
 const (
-	gpuMetadataLDPCRowWords = 512
+	gpuMetadataLDPCRowWords = 30 * 30
 	gpuMetadataLDPCRowSets  = 21
 )
 

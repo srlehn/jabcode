@@ -3,7 +3,7 @@
 // and emit their ascending column indexes in parallel. This avoids both a host
 // row upload and the payload constructor's much larger elimination workspace.
 
-const ROW_SET_WORDS: u32 = 512u;
+const ROW_SET_WORDS: u32 = 900u;
 const ROW_PAD: u32 = 0xffffffffu;
 
 const ISO_PART1 = array<u32, 6>(

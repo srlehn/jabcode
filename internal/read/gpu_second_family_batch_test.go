@@ -273,22 +273,33 @@ func TestResidentBatchWeighsTheHistoricalFamilyAlone(t *testing.T) {
 // crosses per direction, and the payload must be exact.
 func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 	const payload = "a historical pyramid read answers in two downloads"
+	v20 := image.Pt(20, 20)
 	for _, tc := range []struct {
 		name    string
 		symbols encode.Config
+		module  int
 	}{
-		{"a BSI symbol", encode.Config{SymbolNumber: 1}},
+		{"a BSI symbol", encode.Config{SymbolNumber: 1}, 32},
 		{"a docked BSI symbol", encode.Config{
 			SymbolNumber:    2,
 			SymbolPositions: []int{0, 4},
 			SymbolVersions:  []image.Point{image.Pt(3, 2), image.Pt(5, 2)},
 			SymbolECCLevels: []int{0, 0},
-		}},
+		}, 32},
+		// A host of version 17 or more that docks secondaries carries the
+		// longest square Part III, 48 bits, which only fits a full-size
+		// retained metadata graph.
+		{"a BSI host of version 20 docking four", encode.Config{
+			SymbolNumber:    5,
+			SymbolPositions: []int{0, 1, 2, 3, 4},
+			SymbolVersions:  []image.Point{v20, v20, v20, v20, v20},
+			SymbolECCLevels: []int{0, 0, 0, 0, 0},
+		}, 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := tc.symbols
 			config.Colors = 8
-			config.ModuleSize = 32
+			config.ModuleSize = tc.module
 			config.Format = wire.EncodeBSI
 			img, err := encode.Run(config, []byte(payload))
 			if err != nil {
@@ -359,8 +370,8 @@ func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 						label, counts[label].Ops, ops)
 				}
 			}
-			// The historical result crosses packed. The fixed batch it replaced
-			// moved about 2.6 MB a level whatever the family found.
+			// The historical result crosses as one packed section a level, not
+			// as the fixed result batch.
 			historical := counts["download.historical_result_batch"].Bytes
 			t.Logf("historical result %d bytes over %d levels", historical, p.count())
 			if historical > 1<<20 {
