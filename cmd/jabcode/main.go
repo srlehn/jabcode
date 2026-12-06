@@ -577,9 +577,10 @@ flags:
                           ISO/IEC 23634 support in this port is experimental
   -r, --route             write the winning search route to stderr
   -f, --format            write the decoded code's format to stderr; a symbol
-                          line gives its ordinal in stream order, its cascade
-                          position as --symbols takes it on encode, and the
-                          ordinal of the host it docks to
+                          line gives its ordinal, the zero-based decode order
+                          within this message, its cascade position as
+                          --symbols takes it on encode, and the ordinal of
+                          the host it docks to
   -t, --time              write decode times to stderr, last
       --time-warm         also time a second decode of the same image, the
                           warm per-frame cost; reports its rate as fps and
