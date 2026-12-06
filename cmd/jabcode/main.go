@@ -479,15 +479,22 @@ func writeFormat(w io.Writer, report read.RouteReport) {
 	fmt.Fprintf(w, "format: profile=%s colors=%d mask=%d symbols=%d\n",
 		report.Variant, 1<<(primary.NC+1), primary.MaskType, len(symbols))
 	for i, s := range symbols {
+		// The ordinal counts symbols in stream order and the position is the
+		// standard's cascade number. They differ, so the host reference names
+		// which of the two it is.
+		position := "none"
+		if s.Position >= 0 {
+			position = strconv.Itoa(s.Position)
+		}
 		dock := "primary"
 		if s.Host >= 0 {
-			dock = fmt.Sprintf("%d:%s", s.Host, dockSides[s.Side])
+			dock = fmt.Sprintf("%s host-ordinal=%d", dockSides[s.Side], s.Host)
 		}
 		// The wire carries LDPC weights, not the encoder's ECC level: an encoder
 		// may trade a requested level for any stronger pair that fills the
 		// symbol, so a level is not recoverable from a read.
-		fmt.Fprintf(w, "symbol: index=%d dock=%s modules=%dx%d version=%dx%d ecc=wc%d,wr%d coderate=%.2f\n",
-			i, dock, s.Modules.X, s.Modules.Y, s.Meta.SideVersion.X, s.Meta.SideVersion.Y,
+		fmt.Fprintf(w, "symbol: ordinal=%d position=%s dock=%s modules=%dx%d version=%dx%d ecc=wc%d,wr%d coderate=%.2f\n",
+			i, position, dock, s.Modules.X, s.Modules.Y, s.Meta.SideVersion.X, s.Meta.SideVersion.Y,
 			s.Meta.ECL.X, s.Meta.ECL.Y, 1-float64(s.Meta.ECL.X)/float64(s.Meta.ECL.Y))
 	}
 }
@@ -569,7 +576,10 @@ flags:
                           default: try every compiled decoder
                           ISO/IEC 23634 support in this port is experimental
   -r, --route             write the winning search route to stderr
-  -f, --format            write the decoded code's format to stderr
+  -f, --format            write the decoded code's format to stderr; a symbol
+                          line gives its ordinal in stream order, its cascade
+                          position as --symbols takes it on encode, and the
+                          ordinal of the host it docks to
   -t, --time              write decode times to stderr, last
       --time-warm         also time a second decode of the same image, the
                           warm per-frame cost; reports its rate as fps and

@@ -319,16 +319,20 @@ func TestDecodeFormatReport(t *testing.T) {
 			{Host: -1, Side: -1, Modules: image.Pt(33, 33), Meta: core.Metadata{
 				NC: 3, MaskType: 2, SideVersion: image.Pt(4, 4), ECL: image.Pt(4, 7),
 			}},
-			{Host: 0, Side: 3, Modules: image.Pt(29, 33), Meta: core.Metadata{
+			{Host: 0, Side: 3, Position: 4, Modules: image.Pt(29, 33), Meta: core.Metadata{
+				SideVersion: image.Pt(3, 4), ECL: image.Pt(3, 4),
+			}},
+			{Host: 1, Side: 3, Position: -1, Modules: image.Pt(29, 33), Meta: core.Metadata{
 				SideVersion: image.Pt(3, 4), ECL: image.Pt(3, 4),
 			}},
 		},
 	}
 	var out bytes.Buffer
 	writeFormat(&out, report)
-	want := "format: profile=bsi colors=16 mask=2 symbols=2\n" +
-		"symbol: index=0 dock=primary modules=33x33 version=4x4 ecc=wc4,wr7 coderate=0.43\n" +
-		"symbol: index=1 dock=0:right modules=29x33 version=3x4 ecc=wc3,wr4 coderate=0.25\n"
+	want := "format: profile=bsi colors=16 mask=2 symbols=3\n" +
+		"symbol: ordinal=0 position=0 dock=primary modules=33x33 version=4x4 ecc=wc4,wr7 coderate=0.43\n" +
+		"symbol: ordinal=1 position=4 dock=right host-ordinal=0 modules=29x33 version=3x4 ecc=wc3,wr4 coderate=0.25\n" +
+		"symbol: ordinal=2 position=none dock=right host-ordinal=1 modules=29x33 version=3x4 ecc=wc3,wr4 coderate=0.25\n"
 	if out.String() != want {
 		t.Fatalf("format report:\n%s\nwant:\n%s", out.String(), want)
 	}

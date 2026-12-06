@@ -55,14 +55,21 @@ type Message struct {
 // SymbolInfo describes one symbol of a decoded code for reporting: where it
 // docks and the parameters its metadata declared. No decode decision reads it.
 type SymbolInfo struct {
-	// Host is the index of the symbol this one docks to, -1 for the primary.
+	// Host is the stream ordinal, the index in Message.Symbols, of the symbol
+	// this one docks to, -1 for the primary. It is not the host's Position.
 	Host int
 	// Side is the host side this symbol docks on, in the bit order of
 	// core.Metadata.DockedPosition: 0 top, 1 bottom, 2 left, 3 right. It is -1
 	// for the primary.
-	Side    int
-	Modules image.Point
-	Meta    core.Metadata
+	Side int
+	// Position is the symbol's cascade position, its index in tables.SymbolPos,
+	// which is what the standard and the encoder number symbols by. It follows
+	// from where the symbol sits, so it skips absent neighbours and generally
+	// differs from the stream ordinal. It is -1 for a symbol docked outside the
+	// numbered positions.
+	Position int
+	Modules  image.Point
+	Meta     core.Metadata
 }
 
 // Decoding tables mapping mode values to output bytes.

@@ -137,41 +137,60 @@ func TestDecodeWithRouteAttributesTheLadder(t *testing.T) {
 	}
 }
 
-// TestDecodeWithRouteReportsTheSymbolLayout reads a code whose secondaries
+// TestDecodeWithRouteReportsTheSymbolLayout reads codes whose secondaries
 // differ in size from their host and from each other, so a report that took a
 // symbol's geometry from a neighbour, or listed the docks in an order other
-// than the bit stream's, would show.
+// than the bit stream's, would show. Both layouts leave cascade positions
+// empty and the second docks to a secondary, so a position that was the
+// stream ordinal, or that ignored the host's own position, would show too.
 func TestDecodeWithRouteReportsTheSymbolLayout(t *testing.T) {
-	img, err := encode.Run(encode.Config{
-		Colors: 8, ModuleSize: 8, SymbolNumber: 3,
-		SymbolPositions: []int{0, 1, 3},
-		SymbolVersions:  []image.Point{image.Pt(4, 4), image.Pt(4, 2), image.Pt(3, 4)},
-		SymbolECCLevels: []int{3, 3, 3},
-	}, []byte("symbol layout report"))
-	if err != nil {
-		t.Fatalf("encode: %v", err)
+	type symbol struct {
+		host, side, position int
+		version              image.Point
 	}
-	_, report, err := DecodeWithRouteCapabilities(img, wire.ISO23634.Mask())
-	if err != nil {
-		t.Fatalf("DecodeWithRouteCapabilities: %v", err)
-	}
-	want := []struct {
-		host, side int
-		version    image.Point
+	for _, tc := range []struct {
+		name    string
+		symbols []symbol
 	}{
-		{-1, -1, image.Pt(4, 4)},
-		{0, 0, image.Pt(4, 2)}, // top
-		{0, 2, image.Pt(3, 4)}, // left
-	}
-	if report.Variant != wire.ISO23634 || len(report.Symbols) != len(want) {
-		t.Fatalf("report names %v with %d symbols, want iso with %d", report.Variant, len(report.Symbols), len(want))
-	}
-	for i, w := range want {
-		got := report.Symbols[i]
-		modules := image.Pt(spec.VersionToSize(w.version.X), spec.VersionToSize(w.version.Y))
-		if got.Host != w.host || got.Side != w.side || got.Meta.SideVersion != w.version || got.Modules != modules {
-			t.Errorf("symbol %d: host %d side %d version %v modules %v, want host %d side %d version %v modules %v",
-				i, got.Host, got.Side, got.Meta.SideVersion, got.Modules, w.host, w.side, w.version, modules)
-		}
+		{"sparse", []symbol{
+			{-1, -1, 0, image.Pt(4, 4)},
+			{0, 0, 1, image.Pt(4, 2)}, // top
+			{0, 2, 3, image.Pt(3, 4)}, // left
+		}},
+		{"nested", []symbol{
+			{-1, -1, 0, image.Pt(4, 4)},
+			{0, 3, 4, image.Pt(3, 4)},  // right of the primary
+			{1, 1, 10, image.Pt(3, 2)}, // below position 4
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := encode.Config{Colors: 8, ModuleSize: 8, SymbolNumber: len(tc.symbols)}
+			for _, s := range tc.symbols {
+				cfg.SymbolPositions = append(cfg.SymbolPositions, s.position)
+				cfg.SymbolVersions = append(cfg.SymbolVersions, s.version)
+				cfg.SymbolECCLevels = append(cfg.SymbolECCLevels, 3)
+			}
+			img, err := encode.Run(cfg, []byte("symbol layout report"))
+			if err != nil {
+				t.Fatalf("encode: %v", err)
+			}
+			_, report, err := DecodeWithRouteCapabilities(img, wire.ISO23634.Mask())
+			if err != nil {
+				t.Fatalf("DecodeWithRouteCapabilities: %v", err)
+			}
+			if report.Variant != wire.ISO23634 || len(report.Symbols) != len(tc.symbols) {
+				t.Fatalf("report names %v with %d symbols, want iso with %d", report.Variant, len(report.Symbols), len(tc.symbols))
+			}
+			for i, w := range tc.symbols {
+				got := report.Symbols[i]
+				modules := image.Pt(spec.VersionToSize(w.version.X), spec.VersionToSize(w.version.Y))
+				if got.Host != w.host || got.Side != w.side || got.Position != w.position ||
+					got.Meta.SideVersion != w.version || got.Modules != modules {
+					t.Errorf("symbol %d: host %d side %d position %d version %v modules %v, want host %d side %d position %d version %v modules %v",
+						i, got.Host, got.Side, got.Position, got.Meta.SideVersion, got.Modules,
+						w.host, w.side, w.position, w.version, modules)
+				}
+			}
+		})
 	}
 }

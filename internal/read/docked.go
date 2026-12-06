@@ -1,9 +1,13 @@
 package read
 
 import (
+	"image"
+	"slices"
+
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/tables"
 )
 
 // decodeSymbols finishes a read whose primary symbol is decoded in symbols[0]:
@@ -38,6 +42,10 @@ func decodeSymbolsTraced(balanced func() *core.Bitmap, ch [3]*core.Bitmap, symbo
 	return &message, true
 }
 
+// dockStep is the cascade grid step from a host to the symbol docked on each
+// side, in the side order of decode.SymbolInfo.Side.
+var dockStep = [4]image.Point{{0, -1}, {0, 1}, {-1, 0}, {1, 0}}
+
 // symbolInfos describes symbols laid out in the breadth-first docking order
 // every assembler concatenates bits in. Each secondary's host and side come from
 // the host's dock mask, which every route sets, rather than from per-secondary
@@ -47,13 +55,19 @@ func symbolInfos(symbols []core.DecodedSymbol) []decode.SymbolInfo {
 		return nil
 	}
 	infos := []decode.SymbolInfo{{Host: -1, Side: -1, Modules: symbols[0].SideSize, Meta: symbols[0].Meta}}
+	grid := []image.Point{{}}
 	for host := 0; host < len(infos); host++ {
 		for side, mask := range [...]int{0x08, 0x04, 0x02, 0x01} {
 			if symbols[host].Meta.DockedPosition&mask == 0 || len(infos) == len(symbols) {
 				continue
 			}
 			next := symbols[len(infos)]
-			infos = append(infos, decode.SymbolInfo{Host: host, Side: side, Modules: next.SideSize, Meta: next.Meta})
+			at := grid[host].Add(dockStep[side])
+			grid = append(grid, at)
+			infos = append(infos, decode.SymbolInfo{
+				Host: host, Side: side, Position: slices.Index(tables.SymbolPos[:], at),
+				Modules: next.SideSize, Meta: next.Meta,
+			})
 		}
 	}
 	return infos
