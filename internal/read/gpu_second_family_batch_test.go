@@ -273,19 +273,23 @@ func TestResidentBatchWeighsTheHistoricalFamilyAlone(t *testing.T) {
 // crosses per direction, and the payload must be exact.
 func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 	const payload = "a historical pyramid read answers in two downloads"
-	v20 := image.Pt(20, 20)
+	v20, v32 := image.Pt(20, 20), image.Pt(32, 32)
 	for _, tc := range []struct {
 		name    string
 		symbols encode.Config
+		colors  int
 		module  int
+		// overflow is how many levels fill their packed section and read their
+		// historical batch instead.
+		overflow int64
 	}{
-		{"a BSI symbol", encode.Config{SymbolNumber: 1}, 32},
+		{"a BSI symbol", encode.Config{SymbolNumber: 1}, 8, 32, 0},
 		{"a docked BSI symbol", encode.Config{
 			SymbolNumber:    2,
 			SymbolPositions: []int{0, 4},
 			SymbolVersions:  []image.Point{image.Pt(3, 2), image.Pt(5, 2)},
 			SymbolECCLevels: []int{0, 0},
-		}, 32},
+		}, 8, 32, 0},
 		// A host of version 17 or more that docks secondaries carries the
 		// longest square Part III, 48 bits, which only fits a full-size
 		// retained metadata graph.
@@ -294,11 +298,19 @@ func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 			SymbolPositions: []int{0, 1, 2, 3, 4},
 			SymbolVersions:  []image.Point{v20, v20, v20, v20, v20},
 			SymbolECCLevels: []int{0, 0, 0, 0, 0},
-		}, 8},
+		}, 8, 8, 0},
+		// Four 256-colour symbols of version 32 yield more records than the
+		// packed section holds.
+		{"a 256-colour BSI host of version 32 docking three", encode.Config{
+			SymbolNumber:    4,
+			SymbolPositions: []int{0, 1, 2, 3},
+			SymbolVersions:  []image.Point{v32, v32, v32, v32},
+			SymbolECCLevels: []int{1, 1, 1, 1},
+		}, 256, 4, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			config := tc.symbols
-			config.Colors = 8
+			config.Colors = tc.colors
 			config.ModuleSize = tc.module
 			config.Format = wire.EncodeBSI
 			img, err := encode.Run(config, []byte(payload))
@@ -354,6 +366,9 @@ func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 				"upload.frame_base":                1,
 				"download.primary_result_batch":    1,
 				"download.historical_result_batch": 1,
+			}
+			if tc.overflow != 0 {
+				want["download.historical_result_overflow"] = tc.overflow
 			}
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") {

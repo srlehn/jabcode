@@ -219,6 +219,9 @@ func (resident *gpuResidentBinarizer) historicalFamily(
 func (resident *gpuResidentBinarizer) downloadHistoricalBatch(batch []byte) error {
 	resident.mu.Lock()
 	defer resident.mu.Unlock()
+	if resident.closed || resident.device == nil || resident.device.Closed() {
+		return fmt.Errorf("jabcode: resident GPU historical batch is unavailable")
+	}
 	recorder, err := resident.device.NewRecorder()
 	if err != nil {
 		return fmt.Errorf("jabcode: create GPU historical batch recorder: %w", err)
