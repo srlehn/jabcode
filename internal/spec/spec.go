@@ -15,9 +15,19 @@ func VersionToSize(v int) int { return v*4 + 17 }
 // length.
 func SizeToVersion(s int) int { return (s - 17) / 4 }
 
+// MaxSideVersion is the largest side version a symbol may declare, and
+// MaxSideSize its module side.
+const (
+	MaxSideVersion = 32
+	MaxSideSize    = MaxSideVersion*4 + 17
+)
+
+// MaxBitsPerModule is the bit depth of the largest colour mode, 256 colours.
+const MaxBitsPerModule = 8
+
 // ValidSideSize reports whether s is a legal module side length, the size of
-// some side version 1..32 (4v+17).
-func ValidSideSize(s int) bool { return s >= 21 && s <= 145 && s%4 == 1 }
+// some side version 1..MaxSideVersion (4v+17).
+func ValidSideSize(s int) bool { return s >= 21 && s <= MaxSideSize && s%4 == 1 }
 
 // BSIErrorCorrectionBitLength returns the width of the BSI E metadata field
 // for a symbol with the given side versions.

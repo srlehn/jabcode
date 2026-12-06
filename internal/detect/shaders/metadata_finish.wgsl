@@ -35,7 +35,7 @@ const RECORD_PART2_CORRECTIONS: u32 = 1693u;
 @group(0) @binding(2) var<storage, read_write> record: array<u32>;
 @group(0) @binding(3) var<storage, read> evidence: array<atomic<u32>>;
 
-const EVIDENCE_INITIAL: u32 = 180288u;
+const EVIDENCE_INITIAL: u32 = EVIDENCE_BASE;
 const EVIDENCE_CORRECTIONS: u32 = 180290u;
 
 // message_bit reads one corrected bit. The corrector writes a status word per

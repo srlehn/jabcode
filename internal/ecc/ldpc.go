@@ -247,11 +247,15 @@ func (m *bitMatrix) generatorMatrix(capacity, Pn int) *bitMatrix {
 	return G
 }
 
-// subBlockCount splits a gross length into encoding sub-blocks, each below the
-// 2700-bit working limit the reference uses to bound matrix sizes.
+// SubBlockLimit is the working limit the reference uses to bound matrix sizes:
+// a gross length splits into the fewest sub-blocks whose share stays below it.
+const SubBlockLimit = 2700
+
+// subBlockCount splits a gross length into encoding sub-blocks, each below
+// SubBlockLimit.
 func subBlockCount(Pg int) int {
 	for i := 1; i < 10000; i++ {
-		if Pg/i < 2700 {
+		if Pg/i < SubBlockLimit {
 			return i
 		}
 	}

@@ -4,6 +4,7 @@ package detect
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"testing"
 
@@ -17,20 +18,38 @@ import (
 
 // TestGPUBSIPrimaryPayloadMatchesHost isolates the historical metadata and
 // payload graph from finder retry scheduling. A clean rendered symbol must
-// survive the same resident sample and correction path used by the batch.
+// survive the same resident sample and correction path used by the batch, up
+// to the largest version, whose trailing sub-block is the longest.
 func TestGPUBSIPrimaryPayloadMatchesHost(t *testing.T) {
+	for _, tc := range []struct {
+		colors  int
+		version int
+	}{
+		{8, 8},
+		{8, 32},
+		{64, 32},
+		{256, 26},
+		{256, 32},
+	} {
+		t.Run(fmt.Sprintf("%dc_v%d", tc.colors, tc.version), func(t *testing.T) {
+			testGPUBSIPrimaryPayloadMatchesHost(t, tc.colors, tc.version)
+		})
+	}
+}
+
+func testGPUBSIPrimaryPayloadMatchesHost(t *testing.T, colors, version int) {
 	want := []byte("resident BSI primary payload")
 	rendered, err := encode.Render(encode.Config{
-		Colors:         8,
+		Colors:         colors,
 		ModuleSize:     1,
 		Format:         wire.EncodeBSI,
 		SymbolNumber:   1,
-		SymbolVersions: []image.Point{{X: 8, Y: 8}},
+		SymbolVersions: []image.Point{{X: version, Y: version}},
 	}, want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := gpuPayloadFixtureOf(t, rendered, 8, 0)
+	fixture := gpuPayloadFixtureOf(t, rendered, colors, 0)
 	device, err := vulki.Open()
 	if err != nil {
 		t.Skipf("Vulkan unavailable: %v", err)

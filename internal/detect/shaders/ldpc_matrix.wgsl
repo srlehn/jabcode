@@ -24,7 +24,7 @@
 // whatever width is declared.
 const WORKGROUP: u32 = 256u;
 
-const MAX_SUB: u32 = 2816u;
+// MAX_SUB, the catalog's capacity bound, is prepended from Go.
 const MAX_ROW_DEGREE: u32 = 16u;
 const MAX_STRIDE: u32 = (MAX_SUB + 31u) / 32u;
 const SOURCE_WORDS: u32 = MAX_SUB * MAX_ROW_DEGREE;

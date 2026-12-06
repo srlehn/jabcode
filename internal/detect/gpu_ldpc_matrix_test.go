@@ -7,8 +7,31 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/ldpccatalog"
 )
+
+// TestGPULDPCMaxSubCoversEverySubBlock checks the catalog's derived sub-block
+// bound against the split itself, over every codeword the payload chain can
+// build and every code it admits.
+func TestGPULDPCMaxSubCoversEverySubBlock(t *testing.T) {
+	longest := 0
+	for wr := ldpccatalog.MinRowWeight; wr <= ldpccatalog.MaxRowWeight; wr++ {
+		for wc := ldpccatalog.MinColWeight; wc < wr; wc++ {
+			for length := wr; length <= gpuPayloadMaxBits; length += wr {
+				layout := ecc.HardBlockSplit(length, wc, wr)
+				if layout.Blocks > gpuLDPCMaxBlocks {
+					t.Fatalf("wc %d wr %d gross %d splits into %d blocks, bound %d",
+						wc, wr, layout.Pg, layout.Blocks, gpuLDPCMaxBlocks)
+				}
+				longest = max(longest, layout.GrossSub, layout.TrailingGrossSub())
+			}
+		}
+	}
+	if longest > gpuLDPCMaxSub {
+		t.Fatalf("a sub-block reaches %d bits, bound %d", longest, gpuLDPCMaxSub)
+	}
+}
 
 // TestGPULDPCMatrixConstantsMatchShader pins the numbers the host and the
 // catalog duplicate from the shader.
@@ -23,8 +46,6 @@ func TestGPULDPCMatrixConstantsMatchShader(t *testing.T) {
 		name  string
 		value int
 	}{
-		{"MAX_SUB", gpuLDPCMaxSub},
-		{"MAX_SUB", ldpccatalog.MaxCapacity},
 		{"MIN_COL_WEIGHT", ldpccatalog.MinColWeight},
 		{"MIN_ROW_WEIGHT", ldpccatalog.MinRowWeight},
 		{"PIVOT_BITS", 12},

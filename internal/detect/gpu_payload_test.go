@@ -695,7 +695,7 @@ func TestGPUDeinterleavePermutationMatchesHost(t *testing.T) {
 		{name: "C family", variant: wire.CurrentC, generator: gpuPayloadGeneratorLCG},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			for _, length := range []int{1, 2, 63, 4097} {
+			for _, length := range []int{1, 2, 63, 4097, gpuPayloadMaxBits} {
 				var params [gpuPayloadParamWords * 4]byte
 				binary.LittleEndian.PutUint32(
 					params[gpuPayloadParamGrossBits*4:], uint32(length))
@@ -741,6 +741,10 @@ func TestGPUPayloadChainMatchesHost(t *testing.T) {
 		"64 colour":  gpuPayloadRender(t, 64, 6, payload),
 		"128 colour": gpuPayloadRender(t, 128, 6, payload),
 		"256 colour": gpuPayloadRender(t, 256, 6, payload),
+		// The largest symbols split into enough sub-blocks that the trailing one
+		// outgrows the uniform blocks by the most.
+		"64 colour v32":  gpuPayloadRenderVersion(t, 64, 0, image.Pt(32, 32), payload),
+		"256 colour v32": gpuPayloadRenderVersion(t, 256, 0, image.Pt(32, 32), payload),
 		// A symbol carrying no explicit metadata at all, which the device walk
 		// used to decline outright and which now runs the whole chain.
 		"default mode": gpuPayloadRender(t, 8, spec.DefaultECCLevel, payload),

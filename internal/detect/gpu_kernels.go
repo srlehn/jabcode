@@ -852,7 +852,7 @@ var gpuKernelLayoutAlignment = []vulki.BindingLayout{
 }
 
 func (set *gpuDecodeKernels) ldpcHard() (*vulki.Kernel, error) {
-	return set.kernel("hard LDPC correction", ldpcHardWGSL, gpuKernelLayoutAlignment)
+	return set.kernel("hard LDPC correction", gpuLDPCShaderSource(ldpcHardWGSL), gpuKernelLayoutAlignment)
 }
 
 var gpuKernelLayoutLDPCMatrix = []vulki.BindingLayout{
@@ -887,7 +887,7 @@ var gpuKernelLayoutLDPCSoft = []vulki.BindingLayout{
 }
 
 func (set *gpuDecodeKernels) ldpcSoft() (*vulki.Kernel, error) {
-	return set.kernel("soft LDPC correction", ldpcSoftWGSL, gpuKernelLayoutLDPCSoft)
+	return set.kernel("soft LDPC correction", gpuLDPCShaderSource(ldpcSoftWGSL), gpuKernelLayoutLDPCSoft)
 }
 
 var gpuKernelLayoutLDPCSoftControl = []vulki.BindingLayout{
@@ -898,7 +898,9 @@ var gpuKernelLayoutLDPCSoftControl = []vulki.BindingLayout{
 }
 
 func (set *gpuDecodeKernels) ldpcSoftGraph() (*vulki.Kernel, error) {
-	return set.kernel("soft LDPC reverse graph", ldpcSoftGraphWGSL, gpuKernelLayoutLDPCSoftControl)
+	return set.kernel(
+		"soft LDPC reverse graph", gpuLDPCShaderSource(ldpcSoftGraphWGSL), gpuKernelLayoutLDPCSoftControl,
+	)
 }
 
 func (set *gpuDecodeKernels) ldpcSoftPrepare() (*vulki.Kernel, error) {
@@ -1123,7 +1125,7 @@ func (set *gpuDecodeKernels) metadataLDPCControl() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) metadataHistorical() (*vulki.Kernel, error) {
-	return set.kernel("historical metadata", metadataHistoricalWGSL, []vulki.BindingLayout{
+	return set.kernel("historical metadata", gpuLDPCShaderSource(metadataHistoricalWGSL), []vulki.BindingLayout{
 		{Binding: 0, Access: vulki.BufferReadOnly},
 		{Binding: 1, Access: vulki.BufferReadOnly},
 		{Binding: 2, Access: vulki.BufferReadWrite},
@@ -1134,7 +1136,7 @@ func (set *gpuDecodeKernels) metadataHistorical() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) metadataPalette() (*vulki.Kernel, error) {
-	return set.kernel("metadata palette", metadataPaletteWGSL, gpuKernelLayoutMetadataPalette)
+	return set.kernel("metadata palette", gpuLDPCShaderSource(metadataPaletteWGSL), gpuKernelLayoutMetadataPalette)
 }
 
 func (set *gpuDecodeKernels) metadataPart2() (*vulki.Kernel, error) {
@@ -1142,7 +1144,7 @@ func (set *gpuDecodeKernels) metadataPart2() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) metadataFinish() (*vulki.Kernel, error) {
-	return set.kernel("metadata fields", metadataFinishWGSL, gpuKernelLayoutMetadataFinish)
+	return set.kernel("metadata fields", gpuLDPCShaderSource(metadataFinishWGSL), gpuKernelLayoutMetadataFinish)
 }
 
 func (set *gpuDecodeKernels) metadataPayload() (*vulki.Kernel, error) {

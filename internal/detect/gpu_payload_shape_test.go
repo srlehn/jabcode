@@ -98,7 +98,7 @@ func TestGPUPayloadShapeDerivationMatchesHost(t *testing.T) {
 	// A square symbol at one size cannot show a version pair being read from the
 	// wrong axis, and a small one never reaches a trailing block, so the sweep
 	// crosses the colour depths and ECC levels with a few explicit shapes.
-	shapes := []image.Point{{}, {X: 6, Y: 14}, {X: 14, Y: 6}, {X: 21, Y: 21}}
+	shapes := []image.Point{{}, {X: 6, Y: 14}, {X: 14, Y: 6}, {X: 21, Y: 21}, {X: 32, Y: 32}}
 	for _, colors := range []int{4, 8, 16, 32, 64, 128, 256} {
 		for _, level := range []int{6, 10, spec.DefaultECCLevel} {
 			for _, shape := range shapes {
@@ -143,10 +143,7 @@ func runGPUPayloadShapeCase(
 			PaletteThresholds: make([]float64, 3*spec.ColorPaletteNumber),
 		})
 		if err != nil {
-			// A trailing block past MaxCapacity is refused by both routes before
-			// any key is looked up, which large high-colour symbols reach. There
-			// is no device shape to compare against for those.
-			t.Skipf("host payload shape declined this case: %v", err)
+			t.Fatalf("host payload shape declined a legal symbol: %v", err)
 		}
 		gotPayload, gotLDPC, err := resident.mapPayloadShape(shape.params[:])
 		if err != nil {

@@ -16,8 +16,8 @@
 // by an enumeration that would have to be re-proved whenever a symbol shape
 // changes.
 //
-// Complete coverage costs roughly 13 MB per generator. Production embeds the
-// checked-in artifacts because constructing one on first decode takes seconds;
+// Production embeds the checked-in artifacts because constructing one on first
+// decode takes seconds;
 // the test-only jabcatalog_runtime build proves the generator carries the same
 // bytes without putting that startup cost in user-facing builds.
 package ldpccatalog
@@ -25,6 +25,8 @@ package ldpccatalog
 import (
 	"encoding/binary"
 
+	"github.com/srlehn/jabcode/internal/ecc"
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -37,10 +39,18 @@ const (
 	MinRowWeight = 4
 	MaxRowWeight = 11
 
-	// MaxCapacity is the longest sub-block a correction may hold. It matches
-	// MAX_SUB in the device shaders, which
-	// detect.TestGPULDPCMatrixConstantsMatchShader holds together.
-	MaxCapacity = 2816
+	// MaxCapacity is the longest sub-block a correction may hold, rounded up to
+	// whole 32-bit words for the device's bit-packed arrays, which receive it as
+	// MAX_SUB. A uniform block stays under ecc.SubBlockLimit; the trailing block
+	// of the longest codeword also absorbs what each other block gives up to the
+	// row-weight rounding and the split's division, at most MaxRowWeight bits.
+	MaxCapacity = (ecc.SubBlockLimit - 1 + (maxSubBlocks-1)*MaxRowWeight + 31) / 32 * 32
+
+	// maxSubBlocks is how many sub-blocks the longest codeword splits into.
+	maxSubBlocks = maxCodewordBits/ecc.SubBlockLimit + 1
+	// maxCodewordBits is every module of the largest symbol at the largest bit
+	// depth.
+	maxCodewordBits = spec.MaxSideSize * spec.MaxSideSize * spec.MaxBitsPerModule
 )
 
 // PivotNone marks a dependent parity row inside a transcript. It is stored in

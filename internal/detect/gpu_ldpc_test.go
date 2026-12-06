@@ -94,8 +94,14 @@ func TestGPULDPCSoftGraphFitsColumnSlots(t *testing.T) {
 	}
 }
 
+// TestGPULDPCSoftResidentBound holds the soft retry to sparse state: per
+// resident codeword bit one reliability word and at most one message per
+// check, plus a column view of one sub-block for each parity shape and the
+// indirect records.
 func TestGPULDPCSoftResidentBound(t *testing.T) {
-	const wantBytes = 8_177_712
+	const perBit = 1 + gpuLDPCSoftMaxColumnDegree
+	const wantBytes = (gpuLDPCMaxBlocks*gpuLDPCMaxSub*perBit + 2*gpuLDPCMaxSub*perBit +
+		gpuLDPCSoftIndirectWords) * 4
 	if gpuLDPCSoftRetainedBytes != wantBytes {
 		t.Fatalf("soft retry retains %d bytes, want %d", gpuLDPCSoftRetainedBytes, wantBytes)
 	}

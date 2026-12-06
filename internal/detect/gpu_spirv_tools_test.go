@@ -50,9 +50,9 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "alignment_confirm", source: alignmentConfirmWGSL},
 		{name: "alignment_rects", source: alignmentRectsWGSL},
 		{name: "alignment_sample", source: alignmentSampleWGSL},
-		{name: "ldpc_hard", source: ldpcHardWGSL},
-		{name: "ldpc_soft", source: ldpcSoftWGSL},
-		{name: "ldpc_soft_graph", source: ldpcSoftGraphWGSL},
+		{name: "ldpc_hard", source: gpuLDPCShaderSource(ldpcHardWGSL)},
+		{name: "ldpc_soft", source: gpuLDPCShaderSource(ldpcSoftWGSL)},
+		{name: "ldpc_soft_graph", source: gpuLDPCShaderSource(ldpcSoftGraphWGSL)},
 		{name: "ldpc_soft_prepare", source: ldpcSoftPrepareWGSL},
 		{name: "ldpc_matrix_regular", source: gpuLDPCMatrixSource(0)},
 		{name: "ldpc_matrix_tail", source: gpuLDPCMatrixSource(1)},
@@ -60,9 +60,9 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "metadata_rows", source: metadataRowsHistoricalWGSL + metadataRowsWGSL},
 		{name: "metadata_ldpc_control", source: metadataLDPCControlWGSL},
 		{name: "metadata_part1", source: metadataPart1WGSL},
-		{name: "metadata_palette", source: metadataPaletteWGSL},
-		{name: "metadata_finish", source: metadataFinishWGSL},
-		{name: "metadata_historical", source: metadataHistoricalWGSL},
+		{name: "metadata_palette", source: gpuLDPCShaderSource(metadataPaletteWGSL)},
+		{name: "metadata_finish", source: gpuLDPCShaderSource(metadataFinishWGSL)},
+		{name: "metadata_historical", source: gpuLDPCShaderSource(metadataHistoricalWGSL)},
 		{name: "metadata_payload", source: metadataPayloadWGSL},
 		{name: "payload_map", source: payloadMapWGSL},
 		{name: "payload_permute", source: payloadPermuteWGSL},
@@ -104,7 +104,7 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 			struct {
 				name   string
 				source string
-			}{name: "secondary_bsi_metadata", source: gpuSecondaryBSIShaderSource(secondaryBSIMetadataWGSL)},
+			}{name: "secondary_bsi_metadata", source: gpuSecondaryBSIShaderSource(gpuLDPCShaderSource(secondaryBSIMetadataWGSL))},
 			struct {
 				name   string
 				source string

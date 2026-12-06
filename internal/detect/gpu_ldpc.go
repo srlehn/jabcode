@@ -9,6 +9,7 @@ import (
 
 	"github.com/srlehn/vulki"
 
+	"github.com/srlehn/jabcode/internal/ldpccatalog"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
 )
 
@@ -70,13 +71,20 @@ const (
 // is prepended rather than uploaded because it decides which control words the
 // build reads and which branches compile away entirely.
 func gpuLDPCMatrixSource(slot uint32) string {
-	return fmt.Sprintf("const MATRIX_SLOT: u32 = %du;\n", slot) + ldpcMatrixWGSL
+	return fmt.Sprintf("const MATRIX_SLOT: u32 = %du;\n", slot) + gpuLDPCShaderSource(ldpcMatrixWGSL)
 }
 
-// gpuLDPCMaxSub must match MAX_SUB in ldpc_hard.wgsl: the bound on one gross
-// sub-block. The sub-block split runs until a block is under 2700 bits, so no
-// block reaches this.
-const gpuLDPCMaxSub = 2816
+// gpuLDPCMaxSub bounds one gross sub-block, the trailing one included, and is
+// the catalog's key space.
+const gpuLDPCMaxSub = ldpccatalog.MaxCapacity
+
+// gpuLDPCShaderSource prepends the correction layout to a shader that reads or
+// writes the LDPC buffers: the sub-block bound as MAX_SUB and the first
+// evidence word as EVIDENCE_BASE.
+func gpuLDPCShaderSource(source string) string {
+	return fmt.Sprintf("const MAX_SUB: u32 = %du;\nconst EVIDENCE_BASE: u32 = %du;\n",
+		gpuLDPCMaxSub, gpuLDPCEvidenceBase) + source
+}
 
 // gpuLDPCMaxBlocks bounds how many sub-blocks one correction may hold. A
 // symbol's gross payload divided into blocks under 2700 bits does not approach
