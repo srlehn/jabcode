@@ -13,6 +13,7 @@ import (
 	"math"
 	"reflect"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -789,6 +790,9 @@ func decodeBitmapFindingGPUCapabilities(
 	if session == nil {
 		return nil, readNoFinders, false, false, capabilities
 	}
+	// A level that holds one of the pyramid's hypotheses releases the levels
+	// waiting for its verdict on every return.
+	defer func() { session.SettleHypothesis(level, data != nil && stage == readDecoded) }()
 	remaining = capabilities
 	wantedFinders := finderFamiliesForCapabilities(capabilities)
 	priorStage := readNoFinders
@@ -809,25 +813,60 @@ func decodeBitmapFindingGPUCapabilities(
 			data, stage, evidence, decisive := decodeGPUPrimaryBatch(
 				d, batch.Attempts, f, capabilities, detect.FinderFamilyCurrent,
 			)
-			if decisive {
-				if stage == readDecoded || stage == readAborted ||
-					!wantedFinders.Has(detect.FinderFamilyBSI) {
-					release()
-					return data, stage, evidence, true, 0
+			levelCorrected := slices.ContainsFunc(batch.Attempts,
+				func(attempt detect.PrimaryBatchAttempt) bool { return attempt.Result.PayloadOK })
+			if levelCorrected {
+				session.SettleHypothesis(level, decisive && stage == readDecoded)
+			}
+			if decisive && (stage == readDecoded || stage == readAborted ||
+				!wantedFinders.Has(detect.FinderFamilyBSI)) {
+				release()
+				return data, stage, evidence, true, 0
+			}
+			if session.CurrentPyramidCorrected() && !levelCorrected {
+				// Historical work waits for the whole current pyramid to fail.
+				// LDPC success stopped it from being recorded, but a correction can
+				// still fail its final parse or its docked tree, so this level
+				// waits for every corrected level's verdict and goes on as if
+				// nothing had corrected only when none became a message.
+				release()
+				if session.AwaitHypotheses() || quit != nil && quit() {
+					return nil, stage, evidence, true, 0
 				}
-				if len(batch.Attempts) == 0 && session.CurrentPyramidBatchHasWork() {
+			} else if session.HistoricalPassCovers(level) {
+				// The pyramid's historical pass holds this level's answer. Beside a
+				// current hypothesis the historical route reads it while this level
+				// goes on to its CPU searches. Without one, that answer is the
+				// level's only evidence, so the level waits for it. A family the
+				// pass neither judged nor found anything in falls to the level's
+				// own locate below, once every level the pass did return attempts
+				// for has failed to read them.
+				if len(batch.Attempts) != 0 || session.CurrentPyramidBatchHasWork() {
 					release()
 					return nil, stage, evidence, true, 0
 				}
+				historical, historicalRelease, err := session.TakeHistoricalLevel(level)
+				if err == nil {
+					release()
+					d, release, batch.Second = historical.Detector, historicalRelease, historical.Second
+					if !batch.Second.Weighed && len(batch.Second.Attempts) == 0 {
+						release()
+						if session.AwaitHypotheses() || quit != nil && quit() {
+							return nil, stage, evidence, true, 0
+						}
+					}
+				}
+			} else if len(batch.Attempts) == 0 && session.CurrentPyramidBatchHasWork() {
+				release()
+				return nil, stage, evidence, true, 0
 			}
 			// The stage and evidence the batch reached are this level's, decisive
 			// or not: narrowing takes the family away from the level's own
 			// locate, so nothing else will report them.
 			priorStage, priorEvidence = stage, evidence
-			// A caller may supply a combined batch, but the pyramid fast path
-			// deliberately leaves the second family empty. Historical families
-			// then retain the ordinary fallback below without burdening a
-			// successful current-family read.
+			// The second family is the historical pass's answer, which a level
+			// takes only where the current pyramid corrected nothing. A level it
+			// did not weigh keeps the ordinary fallback below.
 			if bsiData, bsiStage, bsiEvidence, tried := decodeGPUSecondFamilyBatch(
 				d, batch, wantedFinders, f, capabilities,
 			); tried {

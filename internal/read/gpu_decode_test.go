@@ -133,7 +133,7 @@ func TestGPUResidentSelectedResultDecodes(t *testing.T) {
 	families := detect.FinderFamilyCurrent.Mask()
 	phaseprobe.Enable()
 	if err := session.PrepareCurrentPyramidBatch(
-		variants, nil, families, detect.IntensiveDetect,
+		variants, nil, detect.IntensiveDetect, nil,
 	); err != nil {
 		t.Fatalf("prepare GPU selected-result batch: %v", err)
 	}

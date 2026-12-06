@@ -213,19 +213,6 @@ func decodePyramidCapabilitiesWithGPU(
 		gpuSession, _ = newGPUSession(gpuBase, p.count())
 		phaseprobe.Markf("pyramid.session.end", "available=%t", gpuSession != nil)
 	}
-	if gpuSession != nil && (tr == nil || !tr.detailed) &&
-		capabilities&currentFamilyCapabilities != 0 {
-		variants, count := currentObservationVariants(capabilities)
-		if count > 0 {
-			phaseprobe.Mark("pyramid.primary_batch.start")
-			err := gpuSession.PrepareCurrentPyramidBatch(
-				variants[:count], nil,
-				detect.FinderFamilyCurrent.Mask(),
-				detect.IntensiveDetect,
-			)
-			phaseprobe.Markf("pyramid.primary_batch.end", "error=%v", err)
-		}
-	}
 	if gpuSession != nil {
 		retireWinner := false
 		defer func() {
@@ -255,7 +242,8 @@ func decodePyramidCapabilitiesWithGPU(
 		ok   bool
 	}
 	// Slot 0 is the coarsest whole-frame route, slot 1 the seeded route, 2..n
-	// the finer whole-frame routes, n+1..2n the searches (coarsest first).
+	// the finer whole-frame routes, n+1..2n the searches (coarsest first), and
+	// 2n+1 the historical route.
 	n := p.count()
 	frameSlot := func(i int) int {
 		if i == 0 {
@@ -264,8 +252,9 @@ func decodePyramidCapabilitiesWithGPU(
 		return i + 1
 	}
 	searchSlot := func(i int) int { return n + 1 + i }
-	results := make([]result, 2*n+1)
-	done := make([]chan struct{}, 2*n+1)
+	historicalSlot := 2*n + 1
+	results := make([]result, 2*n+2)
+	done := make([]chan struct{}, 2*n+2)
 	for s := range done {
 		done[s] = make(chan struct{})
 	}
@@ -274,9 +263,10 @@ func decodePyramidCapabilitiesWithGPU(
 	// closes - merged into tr in slot order below, so the collected order is
 	// deterministic. A nil tr leaves every slot trace nil; add and merge are
 	// nil-safe no-ops then.
-	traces := make([]*routeTrace, 2*n+1)
+	traces := make([]*routeTrace, 2*n+2)
 	if tr != nil {
 		traces[1] = &routeTrace{level: -1, detailed: tr.detailed}
+		traces[historicalSlot] = &routeTrace{level: -1, detailed: tr.detailed}
 		for i := range n {
 			traces[frameSlot(i)] = &routeTrace{level: i, detailed: tr.detailed}
 			traces[searchSlot(i)] = &routeTrace{level: i, detailed: tr.detailed}
@@ -315,6 +305,43 @@ func decodePyramidCapabilitiesWithGPU(
 				return
 			}
 		}
+	}
+
+	if gpuSession != nil && !exhaustive && capabilities&currentFamilyCapabilities != 0 {
+		variants, count := currentObservationVariants(capabilities)
+		if count > 0 {
+			historical, historicalCount := historicalObservationVariants(capabilities)
+			phaseprobe.Mark("pyramid.primary_batch.start")
+			err := gpuSession.PrepareCurrentPyramidBatch(
+				variants[:count], historical[:historicalCount],
+				detect.IntensiveDetect,
+				func() bool { return winner.Load() < int64(len(done)) },
+			)
+			phaseprobe.Markf("pyramid.primary_batch.end", "error=%v", err)
+		}
+	}
+	// Beside a current hypothesis the level routes leave the historical pass's
+	// answers to this route and go on to their CPU searches; without one, each
+	// level reads its own answer.
+	historicalRoute := false
+	if gpuSession.CurrentPyramidBatchHasWork() {
+		for level := range n {
+			historicalRoute = historicalRoute || gpuSession.HistoricalPassCovers(level)
+		}
+	}
+	if historicalRoute {
+		go func() {
+			hs := historicalSlot
+			data, side, ok := decodeHistoricalPass(p, gpuSession, quit(hs), traces[hs], capabilities)
+			results[hs] = result{data, side, ok}
+			if ok {
+				commit(hs)
+				publish(hs)
+			}
+			close(done[hs])
+		}()
+	} else {
+		close(done[historicalSlot])
 	}
 
 	// The coarsest level sends its finding exactly once - after its whole-frame
@@ -426,6 +453,81 @@ func decodePyramidCapabilitiesWithGPU(
 		if r := results[s]; r.ok {
 			phaseprobe.Markf("pyramid.return", "slot=%d", s)
 			return r.data, r.side, true
+		}
+	}
+	return nil, 0, false
+}
+
+// decodeHistoricalPass is the pyramid's historical route: it reads the
+// historical pass's answer for every level the pass covers, coarsest first,
+// while the level routes go on with their CPU searches. A level whose family
+// the pass did not judge, an unfinished tree or a failed pass, takes its own
+// staged locate, but only once every judged answer has been read and none
+// decoded.
+func decodeHistoricalPass(
+	p *pyramid,
+	session *detect.GPUDecodeSession,
+	quit func() bool,
+	tr *routeTrace,
+	capabilities wire.Capabilities,
+) (data *Message, side int, ok bool) {
+	wanted := finderFamiliesForCapabilities(capabilities)
+	families, historical := narrowAfterCurrentBatch(wanted, capabilities)
+	n := p.count()
+	attempt := func(i int, f *finding, stage readStage, data *Message) bool {
+		var levelTrace *routeTrace
+		if tr != nil {
+			levelTrace = &routeTrace{level: i, detailed: tr.detailed}
+		}
+		levelTrace.finishAttempt(
+			routeAttempt{kind: "frame", roi: -1, stage: stage, side: f.side, deg: attemptDeg(f)},
+			nil, messageTransmission(data),
+		)
+		tr.merge(levelTrace)
+		return stage == readDecoded
+	}
+	var unjudged []int
+	for i := range n {
+		level := n - 1 - i
+		if quit() {
+			return nil, 0, false
+		}
+		if !session.HistoricalPassCovers(level) {
+			continue
+		}
+		answer, release, err := session.TakeHistoricalLevel(level)
+		if err != nil || !answer.Second.Weighed {
+			if err == nil {
+				release()
+			}
+			unjudged = append(unjudged, i)
+			continue
+		}
+		var f finding
+		data, stage, _, _ := decodeGPUSecondFamilyBatch(
+			answer.Detector, detect.PrimaryBatch{Second: answer.Second}, wanted, &f, capabilities,
+		)
+		release()
+		if attempt(i, &f, stage, data) {
+			return data, p.side(i), true
+		}
+	}
+	for _, i := range unjudged {
+		if quit() {
+			return nil, 0, false
+		}
+		var f finding
+		stage := readNoFinders
+		var data *Message
+		d, found, release, err := session.LocateLevelFamilies(
+			n-1-i, families, detect.IntensiveDetect, quit, nil,
+		)
+		if err == nil && d != nil {
+			data, stage, _ = decodeGPUDetectorCapabilities(d, found, &f, nil, historical)
+			release()
+		}
+		if attempt(i, &f, stage, data) {
+			return data, p.side(i), true
 		}
 	}
 	return nil, 0, false

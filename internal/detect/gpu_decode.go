@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -65,20 +66,26 @@ type GPUDecodeSession struct {
 	closeDone chan struct{}
 	closeErr  error
 
-	primaryMu       sync.Mutex
-	primaryPrepared map[int]gpuPreparedPrimaryLevel
-	primaryHasWork  atomic.Bool
+	primaryMu        sync.Mutex
+	primaryPrepared  map[int]gpuPreparedPrimaryLevel
+	primaryHasWork   atomic.Bool
+	primaryCorrected atomic.Bool
+	// historical is the prepared pyramid's historical pass, nil unless its
+	// current pass corrected nothing, and hypotheses the verdicts of its
+	// corrected levels or of the levels the pass returned attempts for. Both
+	// guarded by primaryMu.
+	historical *gpuHistoricalPass
+	hypotheses *gpuHypotheses
 }
 
+// gpuPreparedPrimaryLevel is one level of a prepared pyramid.
 type gpuPreparedPrimaryLevel struct {
-	detector       *PrimaryDetector
-	attempts       []PrimaryBatchAttempt
-	second         PrimaryBatchSecondFamily
-	state          gpuPrimaryBatchState
-	ctx            *gpuRouteContext
-	mode           int
-	variants       []wire.Variant
-	secondVariants []wire.Variant
+	detector *PrimaryDetector
+	attempts []PrimaryBatchAttempt
+	state    gpuPrimaryBatchState
+	ctx      *gpuRouteContext
+	mode     int
+	variants []wire.Variant
 }
 
 // NewAutomaticGPUDecodeSession starts a resident decode workspace when the
@@ -383,6 +390,10 @@ type gpuDecodeWorkspace struct {
 	// primaryResults joins one winning attempt and the finder state from each
 	// level before the sole host-facing result download.
 	primaryResults *vulki.Buffer
+	// historicalResults joins every level's historical-family batch, nil in a
+	// build without a historical family. Only a current pyramid that corrected
+	// nothing fills and downloads it.
+	historicalResults *vulki.Buffer
 	// primarySuccess stays on the device. Once correction succeeds, later
 	// pyramid levels suppress their finder retry scans.
 	primarySuccess *vulki.Buffer
@@ -402,8 +413,22 @@ func newGPUDecodeWorkspace(
 		_ = ladder.Close()
 		return nil, fmt.Errorf("jabcode: allocate GPU pyramid primary results: %w", err)
 	}
+	var historicalResults *vulki.Buffer
+	var historicalBytes uint64
+	if bsiFamilyFinderEnabled {
+		historicalBytes = uint64(levelCount * gpuPrimaryResultBatchBytes)
+		historicalResults, err = device.NewBuffer(historicalBytes)
+		if err != nil {
+			_ = primaryResults.Close()
+			_ = ladder.Close()
+			return nil, fmt.Errorf("jabcode: allocate GPU pyramid historical results: %w", err)
+		}
+	}
 	primarySuccess, err := device.NewBuffer(4)
 	if err != nil {
+		if historicalResults != nil {
+			_ = historicalResults.Close()
+		}
 		_ = primaryResults.Close()
 		_ = ladder.Close()
 		return nil, fmt.Errorf("jabcode: allocate GPU pyramid primary success: %w", err)
@@ -413,10 +438,12 @@ func newGPUDecodeWorkspace(
 		kernels: kernels,
 		ladder:  ladder,
 		contexts: newGPURouteContextPool(
-			device, kernels, ladder, uint64(levelCount*gpuPrimaryCompactBytes),
+			device, kernels, ladder,
+			uint64(levelCount*gpuPrimaryCompactBytes), historicalBytes,
 		),
-		primaryResults: primaryResults,
-		primarySuccess: primarySuccess,
+		primaryResults:    primaryResults,
+		historicalResults: historicalResults,
+		primarySuccess:    primarySuccess,
 	}, nil
 }
 
@@ -434,6 +461,10 @@ func (workspace *gpuDecodeWorkspace) Close() error {
 	if workspace.primaryResults != nil {
 		primaryErr = workspace.primaryResults.Close()
 	}
+	var historicalErr error
+	if workspace.historicalResults != nil {
+		historicalErr = workspace.historicalResults.Close()
+	}
 	var successErr error
 	if workspace.primarySuccess != nil {
 		successErr = workspace.primarySuccess.Close()
@@ -441,6 +472,7 @@ func (workspace *gpuDecodeWorkspace) Close() error {
 	err := errors.Join(
 		contextErr,
 		primaryErr,
+		historicalErr,
 		successErr,
 		workspace.ladder.Close(),
 	)
@@ -1263,8 +1295,10 @@ func (session *GPUDecodeSession) DownloadLevel(level int) (*core.Bitmap, error) 
 }
 
 // gpuRunningPrimaryLevel is one pyramid level's binarize and fold, submitted
-// and not yet observed complete.
+// and not yet observed complete. pass names the pyramid pass, primary or
+// historical, in phase marks and errors.
 type gpuRunningPrimaryLevel struct {
+	pass       string
 	level      int
 	recording  *vulki.Recording
 	submission *vulki.Submission
@@ -1272,6 +1306,7 @@ type gpuRunningPrimaryLevel struct {
 }
 
 func startGPUPrimaryLevel(
+	pass string,
 	level int,
 	recording *vulki.Recording,
 	resident *gpuResidentBinarizer,
@@ -1280,10 +1315,11 @@ func startGPUPrimaryLevel(
 	if err != nil {
 		_ = recording.Close()
 		resident.settleFoldLocateBatch(false)
-		return nil, fmt.Errorf("jabcode: submit GPU primary level %d: %w", level, err)
+		return nil, fmt.Errorf("jabcode: submit GPU %s level %d: %w", pass, level, err)
 	}
 	return &gpuRunningPrimaryLevel{
-		level: level, recording: recording, submission: submission, resident: resident,
+		pass: pass, level: level, recording: recording, submission: submission,
+		resident: resident,
 	}, nil
 }
 
@@ -1293,16 +1329,153 @@ func (running *gpuRunningPrimaryLevel) finish() error {
 	if running == nil || running.submission == nil {
 		return nil
 	}
-	phaseprobe.Markf("pyramid.primary_batch.wait.start", "level=%d", running.level)
+	mark := "pyramid." + running.pass + "_batch.wait"
+	phaseprobe.Markf(mark+".start", "level=%d", running.level)
 	err := running.submission.Wait()
-	phaseprobe.Markf("pyramid.primary_batch.wait.end", "level=%d error=%t", running.level, err != nil)
+	phaseprobe.Markf(mark+".end", "level=%d error=%t", running.level, err != nil)
 	running.submission = nil
 	_ = running.recording.Close()
 	running.resident.settleFoldLocateBatch(err == nil)
 	if err != nil {
-		return fmt.Errorf("jabcode: run GPU primary level %d: %w", running.level, err)
+		return fmt.Errorf("jabcode: run GPU %s level %d: %w", running.pass, running.level, err)
 	}
 	return nil
+}
+
+// pyramidLevelsCoarseFirst lists every ladder level in the order a pass
+// records them.
+func (workspace *gpuDecodeWorkspace) pyramidLevelsCoarseFirst() []int {
+	levels := make([]int, workspace.levelCount)
+	for ordinal := range levels {
+		levels[ordinal] = workspace.levelCount - 1 - ordinal
+	}
+	return levels
+}
+
+// recordPyramidPass runs one pass over levels, in order, into destination at
+// stride bytes a level, and leaves each level's detector in prepared. A level
+// without an entry there leases its context into one, so the caller's release
+// covers every return. The first level clears the pyramid success word.
+//
+// Each level records while the one before it runs on the device, which hides
+// most of the recording. A level is queued only once the one before it is
+// observed complete: consecutive levels share the pyramid success word, and
+// vulki holds a conflicting submission until the earlier one's completion has
+// been observed, so queuing first would never return.
+func (workspace *gpuDecodeWorkspace) recordPyramidPass(
+	pass string,
+	levels []int,
+	prepared map[int]gpuPreparedPrimaryLevel,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+	mode int,
+	destination *vulki.Buffer,
+	stride int,
+	quit func() bool,
+) (err error) {
+	var running *gpuRunningPrimaryLevel
+	defer func() {
+		// Only an early return leaves a level running. Its device failure is
+		// reported beside the error that cut the pass short.
+		if finishErr := running.finish(); finishErr != nil {
+			err = errors.Join(err, finishErr)
+		}
+	}()
+	mark := "pyramid." + pass + "_batch"
+	for ordinal, level := range levels {
+		if quit != nil && quit() {
+			return fmt.Errorf("jabcode: GPU %s pass was cancelled before level %d", pass, level)
+		}
+		retained := workspace.ladder.levels[level]
+		entry, leased := prepared[level]
+		if !leased {
+			ctx, err := workspace.contexts.acquireWaiting(
+				retained.width, retained.height, nil, false,
+			)
+			if err != nil {
+				return fmt.Errorf("jabcode: acquire GPU %s level %d context: %w", pass, level, err)
+			}
+			entry = gpuPreparedPrimaryLevel{ctx: ctx}
+			prepared[level] = entry
+		}
+		ctx := entry.ctx
+		recorder, err := workspace.ladder.device.NewRecorder()
+		if err != nil {
+			return fmt.Errorf("jabcode: create GPU %s level %d recorder: %w", pass, level, err)
+		}
+		phaseprobe.Markf(mark+".binarize.start", "level=%d", level)
+		detector, err := ctx.bufferPrimaryBatchDetector(
+			retained.buffer, retained.width, retained.height, mode, nil,
+			families,
+			workspace.primarySuccess, ordinal == 0, recorder,
+		)
+		phaseprobe.Markf(mark+".binarize.end", "level=%d error=%t", level, err != nil)
+		if err != nil {
+			_ = recorder.Close()
+			return fmt.Errorf("jabcode: prepare GPU %s level %d: %w", pass, level, err)
+		}
+		phaseprobe.Markf(mark+".fold.start", "level=%d", level)
+		if err := ctx.resident.foldLocateBatchResidentInto(
+			variants, secondVariants, families, quit, ctx.preparer, destination,
+			uint64(level*stride), recorder,
+		); err != nil {
+			_ = recorder.Close()
+			ctx.resident.settleFoldLocateBatch(false)
+			phaseprobe.Markf(mark+".fold.end", "level=%d error=true", level)
+			return fmt.Errorf("jabcode: record GPU %s level %d: %w", pass, level, err)
+		}
+		phaseprobe.Markf(mark+".fold.end", "level=%d error=false", level)
+		recording, err := recorder.Seal()
+		if err != nil {
+			// Seal can refuse before it takes the commands over, and the fold's
+			// bindings must not be released while the recorder still holds them.
+			_ = recorder.Close()
+			ctx.resident.settleFoldLocateBatch(false)
+			return fmt.Errorf("jabcode: seal GPU %s level %d: %w", pass, level, err)
+		}
+		if err := running.finish(); err != nil {
+			_ = recording.Close()
+			ctx.resident.settleFoldLocateBatch(false)
+			return err
+		}
+		running, err = startGPUPrimaryLevel(pass, level, recording, ctx.resident)
+		if err != nil {
+			return err
+		}
+		entry.detector = detector
+		prepared[level] = entry
+	}
+	return running.finish()
+}
+
+// downloadPyramidPass is a pass's one host-facing transfer: size bytes of
+// source from offset, every level's section in one operation.
+func (workspace *gpuDecodeWorkspace) downloadPyramidPass(
+	pass string,
+	label string,
+	source *vulki.Buffer,
+	offset int,
+	size int,
+) ([]byte, error) {
+	out := make([]byte, size)
+	recorder, err := workspace.ladder.device.NewRecorder()
+	if err != nil {
+		return nil, fmt.Errorf("jabcode: create GPU pyramid %s result recorder: %w", pass, err)
+	}
+	defer recorder.Close()
+	phaseprobe.Count(label, len(out))
+	if err := recorder.Download(source, uint64(offset), out); err != nil {
+		return nil, fmt.Errorf("jabcode: record GPU pyramid %s result download: %w", pass, err)
+	}
+	mark := "pyramid." + pass + "_batch.download"
+	phaseprobe.Mark(mark + ".start")
+	if err := submitAndWait(recorder); err != nil {
+		phaseprobe.Markf(mark+".end", "error=true")
+		return nil, fmt.Errorf("jabcode: download GPU pyramid %s results: %w", pass, err)
+	}
+	phaseprobe.Markf(mark+".end", "error=false")
+	return out, nil
 }
 
 // PrepareCurrentPyramidBatch runs every current-family pyramid level into one
@@ -1310,23 +1483,42 @@ func (running *gpuRunningPrimaryLevel) finish() error {
 // ordinary level routes consume the prepared entries through
 // DecodeLevelCurrentBatch, retaining their context leases only as long as
 // final message parsing can still need resident pixels.
+//
+// LDPC success is where the current pyramid stops recording, and so it is
+// where the historical families start. When no level's selected attempt
+// corrected and historical variants are given, every level whose current
+// batch weighed its whole retry graph goes to a historical pass. That pass
+// runs the BSI-era family alone beside the level routes, which do not wait for
+// it, and downloads its results once more; TakeHistoricalLevel hands each
+// level's answer over. quit ends the pass between levels. A read the current
+// family corrects never records it, but a correction is not yet a message:
+// the corrected levels report their final verdicts through SettleCorrection,
+// and AwaitCorrections lets the other levels wait for them.
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	variants []wire.Variant,
-	secondVariants []wire.Variant,
-	families FinderFamilySet,
+	historical []wire.Variant,
 	mode int,
+	quit func() bool,
 ) (err error) {
 	workspace, err := session.enter()
 	if err != nil {
 		return err
 	}
 	defer session.leave()
-	if len(variants) < 1 || len(variants) > 2 || len(secondVariants) != 0 ||
-		families != FinderFamilyCurrent.Mask() || mode != IntensiveDetect {
+	if len(variants) < 1 || len(variants) > 2 || len(historical) > 2 ||
+		mode != IntensiveDetect {
 		return fmt.Errorf("jabcode: invalid GPU current pyramid batch request")
+	}
+	for _, variant := range historical {
+		if variant != wire.BSI && variant != wire.PreV2C {
+			return fmt.Errorf("jabcode: GPU historical pyramid pass does not cover variant %d", variant)
+		}
 	}
 	if workspace.primaryResults == nil {
 		return fmt.Errorf("jabcode: GPU pyramid primary result buffer is unavailable")
+	}
+	if len(historical) != 0 && workspace.historicalResults == nil {
+		return fmt.Errorf("jabcode: GPU pyramid historical result buffer is unavailable")
 	}
 	if !workspace.kernels.finderChainsReady() ||
 		!workspace.kernels.pitchLagKernelsReady() ||
@@ -1346,6 +1538,7 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	prepared := make(map[int]gpuPreparedPrimaryLevel, workspace.levelCount)
 	resultBytes := gpuPrimaryCompactBytes
 	hasWork := false
+	corrected := make(map[int]bool)
 	published := false
 	defer func() {
 		if published {
@@ -1355,100 +1548,20 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			workspace.contexts.release(level.ctx)
 		}
 	}()
-	// Each level records while the level before it runs on the device, which
-	// hides most of the recording. A level is queued only once the one before
-	// it is observed complete: consecutive levels share the pyramid success
-	// word, and vulki holds a conflicting submission until the earlier one's
-	// completion has been observed, so queuing first would never return.
-	// Declared after the context release above, so it runs first and no
-	// context goes back to the pool with work in flight.
-	var running *gpuRunningPrimaryLevel
-	defer func() {
-		// Only an early return leaves a level running. Its device failure is
-		// reported beside the error that cut the batch short.
-		if finishErr := running.finish(); finishErr != nil {
-			err = errors.Join(err, finishErr)
-		}
-	}()
-	for ordinal := range workspace.levelCount {
-		level := workspace.levelCount - 1 - ordinal
-		retained := workspace.ladder.levels[level]
-		ctx, err := workspace.contexts.acquireWaiting(
-			retained.width, retained.height, nil, false,
-		)
-		if err != nil {
-			return fmt.Errorf("jabcode: acquire GPU primary level %d context: %w", level, err)
-		}
-		prepared[level] = gpuPreparedPrimaryLevel{ctx: ctx}
-		recorder, err := workspace.ladder.device.NewRecorder()
-		if err != nil {
-			return fmt.Errorf("jabcode: create GPU primary level %d recorder: %w", level, err)
-		}
-		phaseprobe.Markf("pyramid.primary_batch.binarize.start", "level=%d", level)
-		detector, err := ctx.bufferPrimaryBatchDetector(
-			retained.buffer, retained.width, retained.height, mode, nil,
-			families,
-			workspace.primarySuccess, ordinal == 0, recorder,
-		)
-		phaseprobe.Markf(
-			"pyramid.primary_batch.binarize.end", "level=%d error=%t", level, err != nil,
-		)
-		if err != nil {
-			_ = recorder.Close()
-			return fmt.Errorf("jabcode: prepare GPU primary level %d: %w", level, err)
-		}
-		phaseprobe.Markf("pyramid.primary_batch.fold.start", "level=%d", level)
-		if err := ctx.resident.foldLocateBatchResidentInto(
-			variants, secondVariants, families, nil, ctx.preparer, workspace.primaryResults,
-			uint64(level*resultBytes), recorder,
-		); err != nil {
-			_ = recorder.Close()
-			ctx.resident.settleFoldLocateBatch(false)
-			phaseprobe.Markf("pyramid.primary_batch.fold.end", "level=%d error=true", level)
-			return fmt.Errorf("jabcode: record GPU primary level %d: %w", level, err)
-		}
-		phaseprobe.Markf("pyramid.primary_batch.fold.end", "level=%d error=false", level)
-		recording, err := recorder.Seal()
-		if err != nil {
-			// Seal can refuse before it takes the commands over, and the fold's
-			// bindings must not be released while the recorder still holds them.
-			_ = recorder.Close()
-			ctx.resident.settleFoldLocateBatch(false)
-			return fmt.Errorf("jabcode: seal GPU primary level %d: %w", level, err)
-		}
-		if err := running.finish(); err != nil {
-			_ = recording.Close()
-			ctx.resident.settleFoldLocateBatch(false)
-			return err
-		}
-		running, err = startGPUPrimaryLevel(level, recording, ctx.resident)
-		if err != nil {
-			return err
-		}
-		entry := prepared[level]
-		entry.detector = detector
-		prepared[level] = entry
-	}
-	if err := running.finish(); err != nil {
+	if err := workspace.recordPyramidPass(
+		"primary", workspace.pyramidLevelsCoarseFirst(), prepared,
+		variants, nil, FinderFamilyCurrent.Mask(), mode,
+		workspace.primaryResults, resultBytes, nil,
+	); err != nil {
 		return err
 	}
-
-	out := make([]byte, workspace.levelCount*resultBytes)
-	recorder, err := workspace.ladder.device.NewRecorder()
+	out, err := workspace.downloadPyramidPass(
+		"primary", "download.primary_result_batch",
+		workspace.primaryResults, 0, workspace.levelCount*resultBytes,
+	)
 	if err != nil {
-		return fmt.Errorf("jabcode: create GPU pyramid primary result recorder: %w", err)
+		return err
 	}
-	defer recorder.Close()
-	phaseprobe.Count("download.primary_result_batch", len(out))
-	if err := recorder.Download(workspace.primaryResults, 0, out); err != nil {
-		return fmt.Errorf("jabcode: record GPU pyramid primary result download: %w", err)
-	}
-	phaseprobe.Mark("pyramid.primary_batch.download.start")
-	if err := submitAndWait(recorder); err != nil {
-		phaseprobe.Markf("pyramid.primary_batch.download.end", "error=true")
-		return fmt.Errorf("jabcode: download GPU pyramid primary results: %w", err)
-	}
-	phaseprobe.Markf("pyramid.primary_batch.download.end", "error=false")
 	for level := range workspace.levelCount {
 		start := level * resultBytes
 		attempts, state, err := gpuPrimaryCompactResults(
@@ -1480,20 +1593,255 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 			state.Unsupported, len(attempts), payloads, state.Decline,
 		)
 		hasWork = hasWork || len(attempts) != 0
+		if payloads != 0 {
+			corrected[level] = true
+		}
 		entry.mode = mode
 		entry.variants = append([]wire.Variant(nil), variants...)
-		entry.secondVariants = append([]wire.Variant(nil), secondVariants...)
 		prepared[level] = entry
 	}
 	if session.closing.Load() {
 		return fmt.Errorf("jabcode: GPU decode session is closing")
 	}
+	var pass *gpuHistoricalPass
+	hypotheses := newGPUHypotheses()
+	if len(corrected) != 0 {
+		hypotheses.arm(corrected)
+	} else if len(historical) != 0 {
+		pass = newGPUHistoricalPass(workspace, prepared, hypotheses)
+	}
+	if pass == nil && len(corrected) == 0 {
+		hypotheses = nil
+	}
 	session.primaryMu.Lock()
 	session.primaryPrepared = prepared
+	session.historical = pass
+	session.hypotheses = hypotheses
 	session.primaryMu.Unlock()
 	session.primaryHasWork.Store(hasWork)
+	session.primaryCorrected.Store(len(corrected) != 0)
 	published = true
+	if pass != nil {
+		if _, err := session.enter(); err != nil {
+			pass.finish(err)
+			return nil
+		}
+		go func() {
+			defer session.leave()
+			pass.finish(pass.run(workspace, historical, mode, func() bool {
+				return session.closing.Load() || quit != nil && quit()
+			}))
+		}()
+	}
 	return nil
+}
+
+// gpuHistoricalPass is the historical families' pass over a prepared pyramid
+// whose current pass corrected nothing. It covers the levels whose current
+// batch weighed the whole retry graph, owns their contexts while it runs, and
+// hands each level's answer over with that lease. A level it does not cover
+// keeps its prepared context and its own route.
+type gpuHistoricalPass struct {
+	contexts   *gpuRouteContextPool
+	hypotheses *gpuHypotheses
+	order      []int
+	done       chan struct{}
+
+	mu     sync.Mutex
+	levels map[int]gpuHistoricalLevel
+	err    error
+}
+
+type gpuHistoricalLevel struct {
+	ctx      *gpuRouteContext
+	detector *PrimaryDetector
+	second   PrimaryBatchSecondFamily
+	taken    bool
+}
+
+// newGPUHistoricalPass moves the covered levels' contexts out of prepared, or
+// returns nil when no level qualifies. A covered level's prepared detector
+// stays for the current attempts, which are host data once nothing corrected.
+func newGPUHistoricalPass(
+	workspace *gpuDecodeWorkspace,
+	prepared map[int]gpuPreparedPrimaryLevel,
+	hypotheses *gpuHypotheses,
+) *gpuHistoricalPass {
+	pass := &gpuHistoricalPass{
+		contexts:   workspace.contexts,
+		hypotheses: hypotheses,
+		done:       make(chan struct{}),
+		levels:     make(map[int]gpuHistoricalLevel),
+	}
+	for _, level := range workspace.pyramidLevelsCoarseFirst() {
+		entry := prepared[level]
+		if !entry.state.weighedEveryPass() {
+			continue
+		}
+		pass.order = append(pass.order, level)
+		pass.levels[level] = gpuHistoricalLevel{ctx: entry.ctx}
+		entry.ctx = nil
+		prepared[level] = entry
+	}
+	if len(pass.order) == 0 {
+		return nil
+	}
+	return pass
+}
+
+// run records the BSI-era family alone over the covered levels, downloads
+// their sections in one transfer and parses each into its level.
+func (pass *gpuHistoricalPass) run(
+	workspace *gpuDecodeWorkspace,
+	historical []wire.Variant,
+	mode int,
+	quit func() bool,
+) (err error) {
+	phaseprobe.Mark("pyramid.historical_batch.start")
+	defer func() { phaseprobe.Markf("pyramid.historical_batch.end", "error=%v", err) }()
+	leases := make(map[int]gpuPreparedPrimaryLevel, len(pass.order))
+	for _, level := range pass.order {
+		leases[level] = gpuPreparedPrimaryLevel{ctx: pass.levels[level].ctx}
+	}
+	resultBytes := gpuPrimaryResultBatchBytes
+	if err := workspace.recordPyramidPass(
+		"historical", pass.order, leases, nil, historical, FinderFamilyBSI.Mask(), mode,
+		workspace.historicalResults, resultBytes, quit,
+	); err != nil {
+		return err
+	}
+	first, last := slices.Min(pass.order), slices.Max(pass.order)
+	out, err := workspace.downloadPyramidPass(
+		"historical", "download.historical_result_batch", workspace.historicalResults,
+		first*resultBytes, (last+1-first)*resultBytes,
+	)
+	if err != nil {
+		return err
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	hypotheses := make(map[int]bool)
+	defer func() {
+		if err == nil {
+			pass.hypotheses.arm(hypotheses)
+		}
+	}()
+	for _, level := range pass.order {
+		start := (level - first) * resultBytes
+		second, err := gpuPrimaryBatchSecondFamily(out[start:start+resultBytes], historical)
+		if err != nil {
+			return fmt.Errorf("jabcode: parse GPU historical level %d: %w", level, err)
+		}
+		phaseprobe.Markf(
+			"pyramid.historical_batch.level",
+			"level=%d have=%t consistent=%t weighed=%t admitted=%#x declined=%#x attempts=%d",
+			level, second.Have, second.Consistent, second.Weighed, second.Admitted,
+			second.Declined, len(second.Attempts),
+		)
+		if len(second.Attempts) != 0 {
+			hypotheses[level] = true
+		}
+		entry := pass.levels[level]
+		entry.detector = leases[level].detector
+		entry.second = second
+		pass.levels[level] = entry
+	}
+	return nil
+}
+
+// finish ends the pass. A failed pass hands no level over, so its contexts
+// return to the pool before any route waiting on the pass can ask for one.
+func (pass *gpuHistoricalPass) finish(err error) {
+	pass.mu.Lock()
+	pass.err = err
+	if err != nil {
+		pass.releaseLocked()
+		pass.hypotheses.arm(nil)
+	}
+	pass.mu.Unlock()
+	close(pass.done)
+}
+
+// release returns every context no route took, once the pass has ended.
+func (pass *gpuHistoricalPass) release() {
+	<-pass.done
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	pass.releaseLocked()
+}
+
+func (pass *gpuHistoricalPass) releaseLocked() {
+	for level, entry := range pass.levels {
+		if !entry.taken {
+			pass.contexts.release(entry.ctx)
+			entry.taken = true
+			pass.levels[level] = entry
+		}
+	}
+}
+
+// HistoricalLevel is one level's answer from the historical pass.
+type HistoricalLevel struct {
+	Detector *PrimaryDetector
+	Second   PrimaryBatchSecondFamily
+}
+
+// HistoricalPassCovers reports whether the prepared pyramid's historical pass
+// owns level's historical families.
+func (session *GPUDecodeSession) HistoricalPassCovers(level int) bool {
+	if session == nil {
+		return false
+	}
+	session.primaryMu.Lock()
+	pass := session.historical
+	session.primaryMu.Unlock()
+	if pass == nil {
+		return false
+	}
+	pass.mu.Lock()
+	defer pass.mu.Unlock()
+	_, covered := pass.levels[level]
+	return covered
+}
+
+// TakeHistoricalLevel waits for the historical pass and hands over level's
+// answer with its context's lease, which the returned release ends. It fails
+// when the pass does not cover level, has failed, or was cancelled, and a
+// level is handed over once.
+func (session *GPUDecodeSession) TakeHistoricalLevel(level int) (HistoricalLevel, func(), error) {
+	workspace, err := session.enter()
+	if err != nil {
+		return HistoricalLevel{}, nil, err
+	}
+	session.primaryMu.Lock()
+	pass := session.historical
+	session.primaryMu.Unlock()
+	if pass == nil {
+		session.leave()
+		return HistoricalLevel{}, nil, fmt.Errorf("jabcode: GPU pyramid has no historical pass")
+	}
+	<-pass.done
+	pass.mu.Lock()
+	entry, covered := pass.levels[level]
+	if !covered || entry.taken || pass.err != nil {
+		err := pass.err
+		pass.mu.Unlock()
+		session.leave()
+		if err == nil {
+			err = fmt.Errorf("jabcode: GPU historical pass does not hold level %d", level)
+		}
+		return HistoricalLevel{}, nil, err
+	}
+	entry.taken = true
+	pass.levels[level] = entry
+	pass.mu.Unlock()
+	var once sync.Once
+	return HistoricalLevel{Detector: entry.detector, Second: entry.second}, func() {
+		once.Do(func() {
+			workspace.contexts.release(entry.ctx)
+			session.leave()
+		})
+	}, nil
 }
 
 // CurrentPyramidBatchHasWork reports whether any prepared level returned a
@@ -1501,6 +1849,128 @@ func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 // starting historical materializing routes while that hypothesis is parsed.
 func (session *GPUDecodeSession) CurrentPyramidBatchHasWork() bool {
 	return session != nil && session.primaryHasWork.Load()
+}
+
+// gpuHypotheses holds the verdicts of a prepared pyramid's hypotheses: the
+// levels whose current attempt corrected or, where none did, the levels the
+// historical pass returned attempts for. Neither is yet a message, since a
+// corrected payload can still fail its final parse or its docked tree. The
+// pass arms the set only once it has run, so a verdict that arrives earlier is
+// kept until then. settled closes once one hypothesis became a message or all
+// of them failed.
+type gpuHypotheses struct {
+	mu       sync.Mutex
+	armed    bool
+	pending  map[int]bool
+	early    map[int]bool
+	accepted bool
+	settled  chan struct{}
+}
+
+func newGPUHypotheses() *gpuHypotheses {
+	return &gpuHypotheses{early: make(map[int]bool), settled: make(chan struct{})}
+}
+
+// arm fixes the pending levels; the first call counts.
+func (hypotheses *gpuHypotheses) arm(pending map[int]bool) {
+	hypotheses.mu.Lock()
+	defer hypotheses.mu.Unlock()
+	if hypotheses.armed {
+		return
+	}
+	hypotheses.armed = true
+	hypotheses.pending = make(map[int]bool, len(pending))
+	for level := range pending {
+		if accepted, settled := hypotheses.early[level]; settled {
+			hypotheses.accepted = hypotheses.accepted || accepted
+		} else {
+			hypotheses.pending[level] = true
+		}
+	}
+	hypotheses.early = nil
+	hypotheses.closeIfSettledLocked()
+}
+
+// settle records level's verdict; the first verdict of a level counts, and a
+// level that holds no hypothesis has none to record.
+func (hypotheses *gpuHypotheses) settle(level int, accepted bool) {
+	hypotheses.mu.Lock()
+	defer hypotheses.mu.Unlock()
+	if !hypotheses.armed {
+		if _, settled := hypotheses.early[level]; !settled {
+			hypotheses.early[level] = accepted
+		}
+		return
+	}
+	if !hypotheses.pending[level] {
+		return
+	}
+	delete(hypotheses.pending, level)
+	hypotheses.accepted = hypotheses.accepted || accepted
+	hypotheses.closeIfSettledLocked()
+}
+
+func (hypotheses *gpuHypotheses) closeIfSettledLocked() {
+	select {
+	case <-hypotheses.settled:
+	default:
+		if hypotheses.accepted || len(hypotheses.pending) == 0 {
+			close(hypotheses.settled)
+		}
+	}
+}
+
+// abandon settles every hypothesis still open as failed, so no waiter
+// outlives the prepared pyramid.
+func (hypotheses *gpuHypotheses) abandon() {
+	hypotheses.mu.Lock()
+	defer hypotheses.mu.Unlock()
+	hypotheses.armed = true
+	hypotheses.pending = nil
+	hypotheses.early = nil
+	hypotheses.closeIfSettledLocked()
+}
+
+// CurrentPyramidCorrected reports whether any prepared level's current attempt
+// reached LDPC success. The pyramid then recorded no historical pass, and a
+// level that did not correct has its historical families left to it only if
+// no correction becomes a message; AwaitHypotheses tells it which.
+func (session *GPUDecodeSession) CurrentPyramidCorrected() bool {
+	return session != nil && session.primaryCorrected.Load()
+}
+
+// SettleHypothesis records whether level's hypothesis became a message: its
+// corrected current attempt, or the attempts the historical pass returned for
+// it. A level that holds no hypothesis has no verdict, and only a level's
+// first verdict counts.
+func (session *GPUDecodeSession) SettleHypothesis(level int, accepted bool) {
+	if hypotheses := session.currentHypotheses(); hypotheses != nil {
+		hypotheses.settle(level, accepted)
+	}
+}
+
+// AwaitHypotheses waits until one of the prepared pyramid's hypotheses became
+// a message or all of them failed, and reports whether one did. Without a
+// hypothesis it reports false at once. A waiter must hold no lease, since the
+// levels it waits for may need one to reach their verdicts.
+func (session *GPUDecodeSession) AwaitHypotheses() bool {
+	hypotheses := session.currentHypotheses()
+	if hypotheses == nil {
+		return false
+	}
+	<-hypotheses.settled
+	hypotheses.mu.Lock()
+	defer hypotheses.mu.Unlock()
+	return hypotheses.accepted
+}
+
+func (session *GPUDecodeSession) currentHypotheses() *gpuHypotheses {
+	if session == nil {
+		return nil
+	}
+	session.primaryMu.Lock()
+	defer session.primaryMu.Unlock()
+	return session.hypotheses
 }
 
 func samePrimaryVariants(left, right []wire.Variant) bool {
@@ -1524,9 +1994,8 @@ func (session *GPUDecodeSession) takePreparedPrimaryLevel(
 	session.primaryMu.Lock()
 	defer session.primaryMu.Unlock()
 	prepared, ok := session.primaryPrepared[level]
-	if !ok || prepared.mode != mode ||
-		!samePrimaryVariants(prepared.variants, variants) ||
-		!samePrimaryVariants(prepared.secondVariants, secondVariants) {
+	if !ok || prepared.mode != mode || len(secondVariants) != 0 ||
+		!samePrimaryVariants(prepared.variants, variants) {
 		return gpuPreparedPrimaryLevel{}, false
 	}
 	delete(session.primaryPrepared, level)
@@ -1540,10 +2009,21 @@ func (session *GPUDecodeSession) releaseUnusedPrimaryLevels() {
 	session.primaryMu.Lock()
 	prepared := session.primaryPrepared
 	session.primaryPrepared = nil
+	pass := session.historical
+	session.historical = nil
+	hypotheses := session.hypotheses
+	session.hypotheses = nil
 	session.primaryMu.Unlock()
 	session.primaryHasWork.Store(false)
+	session.primaryCorrected.Store(false)
 	for _, level := range prepared {
 		session.workspace.contexts.release(level.ctx)
+	}
+	if pass != nil {
+		pass.release()
+	}
+	if hypotheses != nil {
+		hypotheses.abandon()
 	}
 }
 
@@ -1593,7 +2073,6 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		return prepared.detector, PrimaryBatch{
 			Attempts: prepared.attempts,
 			Weighed:  prepared.state.weighedEveryPass(),
-			Second:   prepared.second,
 		}, func() {
 			once.Do(func() {
 				workspace.contexts.release(prepared.ctx)

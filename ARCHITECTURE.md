@@ -267,12 +267,23 @@ current-family levels use that word to zero their histogram, balance,
 binarization, row-chain and finder-retry dispatches. A current-only batch scans
 only the current family's seek channel, and its final transfer omits the
 historical primary and recursive-secondary sections that its graph could not
-have populated. If no current-family message decodes, the normal
-family-specific fallback runs the compiled historical families automatically;
-their large resident primary and recursive-secondary graphs are never recorded
-on a successful ISO path. No message parser, integrity field or verification
-pass is added, and the corrected bits still return in the existing fixed result
-batch.
+have populated. When no level's selected attempt reached `PayloadOK`, a
+historical pass runs the compiled historical families alone, primary and
+recursive-secondary graphs included, over every level whose current batch
+weighed its whole retry graph, and downloads its results once more; its graphs
+are never recorded on a read the current family corrects. The pass runs beside
+the level routes rather than ahead of them. Where the current family located
+something, the levels go on to their CPU searches and a historical route reads
+the pass's answers; where it located nothing, each level waits for its own
+answer, which is then its only evidence. A level whose historical family the
+pass did not judge, an unfinished tree or a failed pass, keeps its own staged
+locate, and so does a corrected level whose message does not parse. LDPC
+success stops the pass from being recorded but is not a message, so a level
+that corrected nothing waits for the corrected levels' final verdicts and
+takes its own fallback when none of them parsed; a level the pass left empty
+likewise waits for the levels it returned attempts for. No message parser,
+integrity field or verification pass is added, and the corrected bits still
+return in the fixed result batches.
 
 **The transfers that remain are violations of the transfer contract, not
 permitted behaviour.** The contract for the device decode route is one

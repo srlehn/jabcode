@@ -3,7 +3,11 @@
 package read
 
 import (
+	"fmt"
 	"image"
+	"image/color"
+	"image/draw"
+	"strings"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -11,6 +15,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -258,6 +263,290 @@ func TestResidentBatchWeighsTheHistoricalFamilyAlone(t *testing.T) {
 					messageTransmission(message), stage, payload)
 			}
 		})
+	}
+}
+
+// TestGPUDecodePyramidHistoricalTransferBudget holds the whole pyramid read of
+// a historical symbol. The current pyramid corrects nothing on it, so the
+// historical pass runs over every level and has to answer with its own one
+// result download: no level may fall back to its own staged locate, which
+// crosses per direction, and the payload must be exact.
+func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
+	const payload = "a historical pyramid read answers in two downloads"
+	for _, tc := range []struct {
+		name    string
+		symbols encode.Config
+	}{
+		{"a BSI symbol", encode.Config{SymbolNumber: 1}},
+		{"a docked BSI symbol", encode.Config{
+			SymbolNumber:    2,
+			SymbolPositions: []int{0, 4},
+			SymbolVersions:  []image.Point{image.Pt(3, 2), image.Pt(5, 2)},
+			SymbolECCLevels: []int{0, 0},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := tc.symbols
+			config.Colors = 8
+			config.ModuleSize = 32
+			config.Format = wire.EncodeBSI
+			img, err := encode.Run(config, []byte(payload))
+			if err != nil {
+				t.Fatalf("encode the historical symbol: %v", err)
+			}
+			p := newPyramid(img)
+			if p == nil || p.count() < 2 {
+				t.Fatal("the historical symbol does not hold at least two pyramid levels")
+			}
+			device, err := vulki.Open()
+			if err != nil {
+				t.Skipf("Vulkan unavailable: %v", err)
+			}
+			base := core.BitmapFromImage(img)
+			session, err := detect.NewGPUDecodeSessionWithDevice(device, base, p.count())
+			if err != nil {
+				_ = device.Close()
+				t.Fatalf("new GPU historical pyramid session: %v", err)
+			}
+			t.Cleanup(func() {
+				phaseprobe.Disable()
+				if err := session.Close(); err != nil {
+					t.Errorf("close GPU historical pyramid session: %v", err)
+				}
+				if err := device.Close(); err != nil {
+					t.Errorf("close GPU historical pyramid device: %v", err)
+				}
+			})
+			if err := session.WaitReplayKernels(); err != nil {
+				t.Fatalf("compile GPU historical pyramid kernels: %v", err)
+			}
+
+			phaseprobe.Enable()
+			data, _, ok := decodePyramidCapabilitiesWithGPU(
+				p, nil, compiledCapabilities(),
+				func(got *core.Bitmap, levels int) (*detect.GPUDecodeSession, error) {
+					if levels != p.count() || got.Width != base.Width || got.Height != base.Height {
+						return nil, fmt.Errorf("unexpected GPU historical pyramid session request")
+					}
+					if err := session.ReplaceBase(got); err != nil {
+						return nil, err
+					}
+					return session, nil
+				},
+			)
+			counts := phaseprobe.SnapshotCounts()
+			phaseprobe.Disable()
+			if !ok || string(messageTransmission(data)) != payload {
+				t.Fatalf("historical pyramid decode = %q, ok=%v", messageTransmission(data), ok)
+			}
+			want := map[string]int64{
+				"upload.frame_base":                1,
+				"download.primary_result_batch":    1,
+				"download.historical_result_batch": 1,
+			}
+			for label, count := range counts {
+				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") {
+					continue
+				}
+				if count.Ops != want[label] {
+					t.Errorf("historical pyramid crossed %s %d times, want %d",
+						label, count.Ops, want[label])
+				}
+			}
+			for label, ops := range want {
+				if counts[label].Ops != ops {
+					t.Errorf("historical pyramid crossed %s %d times, want %d",
+						label, counts[label].Ops, ops)
+				}
+			}
+		})
+	}
+}
+
+// TestGPUHistoricalRouteReadsBesideACurrentHypothesis holds the historical
+// route the pyramid starts when the current family located something it could
+// not correct. The level routes leave the historical answers to that route and
+// go on to their CPU searches, so the route itself has to read a historical
+// symbol out of the pass, from the one historical download. Where the pass
+// judged nothing, here because it failed, the route still owes the levels it
+// covers their own staged locate.
+func TestGPUHistoricalRouteReadsBesideACurrentHypothesis(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{
+		{"from the pass", false},
+		{"by staged locate after the pass failed", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readHistoricalBesideACurrentHypothesis(t, tc.cancel)
+		})
+	}
+}
+
+func readHistoricalBesideACurrentHypothesis(t *testing.T, cancel bool) {
+	const payload = "the historical route reads beside a current hypothesis"
+	current, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 24, SymbolNumber: 1, Format: wire.EncodeISO23634,
+	}, []byte("a current symbol whose payload cannot correct"))
+	if err != nil {
+		t.Fatalf("encode the current symbol: %v", err)
+	}
+	historical, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 24, SymbolNumber: 1, Format: wire.EncodeBSI,
+	}, []byte(payload))
+	if err != nil {
+		t.Fatalf("encode the historical symbol: %v", err)
+	}
+	cb, hb := current.Bounds(), historical.Bounds()
+	gap := cb.Dx() / 4
+	frame := image.NewNRGBA(image.Rect(0, 0, cb.Dx()+gap+hb.Dx(), max(cb.Dy(), hb.Dy())))
+	draw.Draw(frame, frame.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(frame, cb.Sub(cb.Min), current, cb.Min, draw.Src)
+	draw.Draw(frame, hb.Sub(hb.Min).Add(image.Pt(cb.Dx()+gap, 0)), historical, hb.Min, draw.Src)
+	// Blacking out the middle of the current symbol keeps its finders and
+	// metadata, so the current family locates a quad whose payload cannot
+	// correct.
+	damage := image.Rect(cb.Dx()*3/10, cb.Dy()*3/10, cb.Dx()*7/10, cb.Dy()*7/10)
+	draw.Draw(frame, damage, image.NewUniform(color.Black), image.Point{}, draw.Src)
+
+	p := newPyramid(frame)
+	if p == nil || p.count() < 2 {
+		t.Fatal("the composite frame does not hold at least two pyramid levels")
+	}
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	base := core.BitmapFromImage(frame)
+	session, err := detect.NewGPUDecodeSessionWithDevice(device, base, p.count())
+	if err != nil {
+		_ = device.Close()
+		t.Fatalf("new GPU composite session: %v", err)
+	}
+	t.Cleanup(func() {
+		phaseprobe.Disable()
+		if err := session.Close(); err != nil {
+			t.Errorf("close GPU composite session: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU composite device: %v", err)
+		}
+	})
+	if err := session.WaitReplayKernels(); err != nil {
+		t.Fatalf("compile GPU composite kernels: %v", err)
+	}
+
+	phaseprobe.Enable()
+	capabilities := compiledCapabilities()
+	variants, count := currentObservationVariants(capabilities)
+	historicalVariants, historicalCount := historicalObservationVariants(capabilities)
+	if err := session.PrepareCurrentPyramidBatch(
+		variants[:count], historicalVariants[:historicalCount], detect.IntensiveDetect,
+		func() bool { return cancel },
+	); err != nil {
+		t.Fatalf("prepare the composite pyramid: %v", err)
+	}
+	if session.CurrentPyramidCorrected() || !session.CurrentPyramidBatchHasWork() {
+		t.Fatalf("current pyramid corrected %v, has work %v; want an uncorrected hypothesis",
+			session.CurrentPyramidCorrected(), session.CurrentPyramidBatchHasWork())
+	}
+	data, _, ok := decodeHistoricalPass(p, session, func() bool { return false }, nil, capabilities)
+	counts := phaseprobe.SnapshotCounts()
+	phaseprobe.Disable()
+	if !ok || string(messageTransmission(data)) != payload {
+		t.Fatalf("historical route = %q, ok=%v, want %q", messageTransmission(data), ok, payload)
+	}
+	if cancel {
+		return
+	}
+	for label, count := range counts {
+		if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") {
+			continue
+		}
+		if label != "download.primary_result_batch" &&
+			label != "download.historical_result_batch" || count.Ops != 1 {
+			t.Errorf("composite pyramid crossed %s %d times", label, count.Ops)
+		}
+	}
+}
+
+// TestGPUPyramidReadsHistoricalBesideAFailedCorrection holds the pyramid to
+// what LDPC success does not establish. A docked current-family pair whose
+// secondary is destroyed corrects its primary on the coarse level, which stops
+// the historical pass from being recorded, yet its docked tree fails. The only
+// valid message is a historical symbol too fine for that level, so the read
+// has to come from a level that corrected nothing.
+func TestGPUPyramidReadsHistoricalBesideAFailedCorrection(t *testing.T) {
+	const payload = "the historical symbol a failed correction must not hide"
+	current, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 16, Format: wire.EncodeISO23634,
+		SymbolNumber:    2,
+		SymbolPositions: []int{0, 3},
+		SymbolVersions:  []image.Point{image.Pt(3, 3), image.Pt(3, 3)},
+		SymbolECCLevels: []int{0, 0},
+	}, []byte("a corrected primary whose docked secondary is gone"))
+	if err != nil {
+		t.Fatalf("encode the current pair: %v", err)
+	}
+	historical, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 3, SymbolNumber: 1, Format: wire.EncodeBSI,
+	}, []byte(payload))
+	if err != nil {
+		t.Fatalf("encode the historical symbol: %v", err)
+	}
+	cb, hb := current.Bounds(), historical.Bounds()
+	frame := image.NewNRGBA(image.Rect(0, 0, cb.Dx()+64+hb.Dx(), 2*cb.Dy()))
+	draw.Draw(frame, frame.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	draw.Draw(frame, cb.Sub(cb.Min), current, cb.Min, draw.Src)
+	draw.Draw(frame, hb.Sub(hb.Min).Add(image.Pt(cb.Dx()+64, cb.Dy()/2)), historical, hb.Min, draw.Src)
+	// The secondary docks on the primary's left.
+	draw.Draw(frame, image.Rect(0, 0, cb.Dx()/2, cb.Dy()), image.NewUniform(color.White), image.Point{}, draw.Src)
+
+	p := newPyramid(frame)
+	if p == nil || p.count() < 2 {
+		t.Fatal("the composite frame does not hold at least two pyramid levels")
+	}
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	base := core.BitmapFromImage(frame)
+	session, err := detect.NewGPUDecodeSessionWithDevice(device, base, p.count())
+	if err != nil {
+		_ = device.Close()
+		t.Fatalf("new GPU composite session: %v", err)
+	}
+	t.Cleanup(func() {
+		phaseprobe.Disable()
+		if err := session.Close(); err != nil {
+			t.Errorf("close GPU composite session: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU composite device: %v", err)
+		}
+	})
+	if err := session.WaitReplayKernels(); err != nil {
+		t.Fatalf("compile GPU composite kernels: %v", err)
+	}
+	phaseprobe.Enable()
+	data, _, ok := decodePyramidCapabilitiesWithGPU(
+		p, nil, compiledCapabilities(),
+		func(got *core.Bitmap, levels int) (*detect.GPUDecodeSession, error) {
+			if err := session.ReplaceBase(got); err != nil {
+				return nil, err
+			}
+			return session, nil
+		},
+	)
+	var phases strings.Builder
+	phaseprobe.Dump(&phases)
+	phaseprobe.Disable()
+	if !strings.Contains(phases.String(), "pyramid.primary_batch.payload") {
+		t.Fatal("no level corrected the current primary, so the read does not exercise a failed correction")
+	}
+	if !ok || string(messageTransmission(data)) != payload {
+		t.Fatalf("pyramid decode = %q, ok=%v, want %q", messageTransmission(data), ok, payload)
 	}
 }
 

@@ -112,14 +112,32 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	variants []wire.Variant,
-	secondVariants []wire.Variant,
-	families FinderFamilySet,
+	historical []wire.Variant,
 	mode int,
+	quit func() bool,
 ) error {
 	return errGPUDecodeUnavailable
 }
 
 func (session *GPUDecodeSession) CurrentPyramidBatchHasWork() bool { return false }
+
+func (session *GPUDecodeSession) CurrentPyramidCorrected() bool { return false }
+
+func (session *GPUDecodeSession) SettleHypothesis(int, bool) {}
+
+func (session *GPUDecodeSession) AwaitHypotheses() bool { return false }
+
+// HistoricalLevel is one level's answer from the historical pass.
+type HistoricalLevel struct {
+	Detector *PrimaryDetector
+	Second   PrimaryBatchSecondFamily
+}
+
+func (session *GPUDecodeSession) HistoricalPassCovers(int) bool { return false }
+
+func (session *GPUDecodeSession) TakeHistoricalLevel(int) (HistoricalLevel, func(), error) {
+	return HistoricalLevel{}, nil, errGPUDecodeUnavailable
+}
 
 // LocateLevelFamilies runs the existing finder ladder over GPU-prepared masks.
 // Route and probe methods remain on the CPU fallback until their shared
