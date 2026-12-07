@@ -40,10 +40,11 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 	}
 }
 
-// fails lists, per wire, the positions whose one error neither route reads on
-// the test symbol: the metadata code leaves the error uncorrected or corrects
-// it to another reading, and no admission saves the payload.
-var fails = map[wire.Variant]map[string]bool{
+// metadataParityFailures lists, per wire, the positions whose one error
+// neither route reads on the test symbol: the metadata code leaves the error
+// uncorrected or corrects it to another reading, and no admission saves the
+// payload.
+var metadataParityFailures = map[wire.Variant]map[string]bool{
 	wire.ISO23634: {
 		"part1/bit3": true, "part1/bit4": true, "part1/bit5": true,
 		"part2/bit11": true, "part2/bit12": true, "part2/bit14": true,
@@ -120,7 +121,7 @@ func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding)
 			if (cpuErr == nil) != (gpuErr == nil) || !bytes.Equal(cpu, gpu) {
 				t.Fatalf("CPU read %q (err %v), GPU read %q (err %v)", cpu, cpuErr, gpu, gpuErr)
 			}
-			if wantFail := fails[format.Variant()][c.name]; (cpuErr != nil) != wantFail {
+			if wantFail := metadataParityFailures[format.Variant()][c.name]; (cpuErr != nil) != wantFail {
 				t.Fatalf("both routes decoded=%v, want %v", cpuErr == nil, !wantFail)
 			}
 			if cpuErr == nil && !bytes.Equal(cpu, want) {
