@@ -21,9 +21,9 @@ build:
 		-buildmode pie \
 		-o "$(BINARY)" "$(CMD)"
 
-# go test runs every test binary from a fresh path, so the shader cache files
-# the NVIDIA driver writes for them are never read again and only crowd out
-# the entries the built binary uses.
+# The NVIDIA driver keeps a shader cache file per executable name. Every test
+# binary is another name, whose entries the built binary never reads, so the
+# tests stay out of the cache the built binary depends on.
 test test-full: export __GL_SHADER_DISK_CACHE := 0
 
 # Production embeds the LDPC catalogs, so the baseline suites exercise the
