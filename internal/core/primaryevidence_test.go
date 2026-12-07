@@ -37,6 +37,28 @@ func TestPrimaryEvidenceAdmission(t *testing.T) {
 	if fixed.Admitted() {
 		t.Fatal("weak fixed-pattern evidence was admitted")
 	}
+	// Explicit metadata whose parity failed takes the fixed-pattern route, as
+	// the host's admission does, and is refused without it.
+	residual := clean
+	residual.MetadataPartIResidual = 2
+	if residual.Admitted() {
+		t.Fatal("explicit metadata with a Part I residual was admitted without fixed-pattern evidence")
+	}
+	residual.FixedPatternUsed = true
+	residual.FixedAgreements = 12
+	residual.FixedChecks = 24
+	if !residual.Admitted() {
+		t.Fatal("explicit metadata with a Part I residual and fixed-pattern evidence was rejected")
+	}
+	residual.MetadataPartIResidual = 0
+	residual.MetadataPartIIResidual = 1
+	if !residual.Admitted() {
+		t.Fatal("explicit metadata with a Part II residual and fixed-pattern evidence was rejected")
+	}
+	residual.FixedAgreements = 9
+	if residual.Admitted() {
+		t.Fatal("explicit metadata with a residual and weak fixed-pattern evidence was admitted")
+	}
 	soft := clean
 	soft.SoftFallbackUsed = true
 	soft.PayloadHardResidual = 4

@@ -35,16 +35,18 @@ type PrimaryEvidence struct {
 }
 
 // Admitted reports whether the evidence itself permits final message parsing.
-// Explicit metadata needs clean parity. A default or weak-metadata route must
-// instead carry the fixed-pattern evidence that admitted it. Payload correction
-// always ends at zero residual, including a soft retry when one was used.
+// Explicit metadata with clean parity is admitted on that alone. Explicit
+// metadata whose parity failed, and a default route, must instead carry the
+// fixed-pattern evidence that admitted it, which is the host's rule in
+// decode's AdmitPayloadCorrection. Payload correction always ends at zero
+// residual, including a soft retry when one was used.
 func (e PrimaryEvidence) Admitted() bool {
 	if !e.Available || !finiteNonnegative(e.PaletteSeparation) ||
 		!finiteNonnegative(e.PaletteDisagreement) {
 		return false
 	}
 	if e.MetadataExplicit {
-		if e.MetadataPartIResidual != 0 || e.MetadataPartIIResidual != 0 {
+		if (e.MetadataPartIResidual != 0 || e.MetadataPartIIResidual != 0) && !e.FixedPatternUsed {
 			return false
 		}
 	} else if !e.FixedPatternUsed && !e.MetadataDefaultAllowed {
