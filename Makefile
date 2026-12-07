@@ -21,6 +21,11 @@ build:
 		-buildmode pie \
 		-o "$(BINARY)" "$(CMD)"
 
+# go test runs every test binary from a fresh path, so the shader cache files
+# the NVIDIA driver writes for them are never read again and only crowd out
+# the entries the built binary uses.
+test test-full: export __GL_SHADER_DISK_CACHE := 0
+
 # Production embeds the LDPC catalogs, so the baseline suites exercise the
 # user-facing startup path without a first-decode catalog sweep.
 .PHONY: test
