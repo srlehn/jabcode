@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/detect"
@@ -19,13 +20,29 @@ import (
 
 // TestMetadataErrorReadsAlikeOnBothRoutes holds the CPU and GPU routes to the
 // same status and payload for a symbol with one error at each position of its
-// Part I and Part II metadata codewords. A part that ends with failing checks
-// goes to the palette and fixed-pattern admission on both routes, so neither
-// route may read a symbol the other refuses.
+// Part I and Part II metadata codewords, on every compiled wire with explicit
+// primary metadata. A part that ends with failing checks goes to the palette
+// and fixed-pattern admission on both routes, so neither route may read a
+// symbol the other refuses.
 func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
+	formats := []wire.Encoding{wire.EncodeISO23634}
+	if currentCReadEnabled {
+		formats = append(formats, wire.EncodeCurrentC)
+	}
+	defer detect.SetGPURoutesDisabled(false)
+	phaseprobe.Enable()
+	t.Cleanup(phaseprobe.Disable)
+	for _, format := range formats {
+		t.Run(format.Variant().String(), func(t *testing.T) {
+			testMetadataErrorReadsAlikeOnBothRoutes(t, format)
+		})
+	}
+}
+
+func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding) {
 	const colors = 8
 	rendered, err := encode.Render(encode.Config{
-		Colors: colors, ModuleSize: 1, ECCLevel: 10, SymbolNumber: 1, Format: wire.EncodeISO23634,
+		Colors: colors, ModuleSize: 1, ECCLevel: 10, SymbolNumber: 1, Format: format,
 	}, bytes.Repeat([]byte("route parity "), 3))
 	if err != nil {
 		t.Fatalf("render: %v", err)
@@ -35,9 +52,6 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 	if err := detect.AutomaticGPURouteAvailable(bounds.Dx(), bounds.Dy()); err != nil {
 		t.Skipf("automatic device route unavailable: %v", err)
 	}
-	defer detect.SetGPURoutesDisabled(false)
-	phaseprobe.Enable()
-	t.Cleanup(phaseprobe.Disable)
 
 	type flipCase struct {
 		name   string
@@ -46,7 +60,7 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 	cases := []flipCase{{"clean", rendered.Matrix}}
 	for bit := range spec.PrimaryMetadataPart1Length {
 		cases = append(cases, flipCase{
-			"part1/bit" + strconv.Itoa(bit), withPartIBitFlipped(t, rendered, colors, bit),
+			"part1/bit" + strconv.Itoa(bit), withPartIBitFlipped(t, rendered, colors, format.Variant(), bit),
 		})
 	}
 	for bit := range spec.PrimaryMetadataPart2Length {
@@ -60,18 +74,36 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 			detect.SetGPURoutesDisabled(true)
 			cpu, cpuRoute, cpuErr := DecodeWithRouteCapabilities(img, compiledCapabilities())
 			detect.SetGPURoutesDisabled(false)
-			uploads := phaseprobe.SnapshotCounts()["upload.frame_base"].Ops
+			before := phaseprobe.SnapshotCounts()
 			gpu, gpuRoute, gpuErr := DecodeWithRouteCapabilities(img, compiledCapabilities())
-			if phaseprobe.SnapshotCounts()["upload.frame_base"].Ops == uploads {
+			after := phaseprobe.SnapshotCounts()
+			if after["upload.frame_base"].Ops == before["upload.frame_base"].Ops {
 				t.Fatal("the GPU decode did not take the device route")
+			}
+			// A read the GPU decodes crosses one upload and one download. A
+			// device that refused the reading would send the level to the
+			// staged locate, whose per-step transfers show here.
+			if gpuErr == nil {
+				for label, count := range after {
+					ops := count.Ops - before[label].Ops
+					want := int64(0)
+					if label == "upload.frame_base" || label == "download.primary_result_batch" {
+						want = 1
+					}
+					if (strings.HasPrefix(label, "upload.") || strings.HasPrefix(label, "download.")) &&
+						ops != want {
+						t.Fatalf("the GPU read crossed %s %d times, want %d", label, ops, want)
+					}
+				}
 			}
 			if (cpuErr == nil) != (gpuErr == nil) || !bytes.Equal(cpu, gpu) {
 				t.Fatalf("CPU read %q (err %v), GPU read %q (err %v)", cpu, cpuErr, gpu, gpuErr)
 			}
-			// A read both routes decode is answered on the same rung and level:
-			// a device that refused the reading would leave it to a later host
-			// search, which a real capture need not find.
-			if cpuErr == nil && (cpuRoute.Kind != gpuRoute.Kind || cpuRoute.Level != gpuRoute.Level) {
+			// A read both routes decode is answered on the same rung: a device
+			// that refused the reading would leave it to a later host search,
+			// which a real capture need not find. The pyramid level may differ,
+			// because the two routes walk the levels in different orders.
+			if cpuErr == nil && cpuRoute.Kind != gpuRoute.Kind {
 				t.Fatalf("CPU answered on %s level %d, GPU on %s level %d",
 					cpuRoute.Kind, cpuRoute.Level, gpuRoute.Kind, gpuRoute.Level)
 			}
@@ -81,7 +113,7 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 
 // withPartIBitFlipped flips one Part I codeword bit. A module pair stores
 // three codeword bits as the NcColorEncode entry of their value.
-func withPartIBitFlipped(t *testing.T, rendered encode.Rendered, colors, bit int) []byte {
+func withPartIBitFlipped(t *testing.T, rendered encode.Rendered, colors int, variant wire.Variant, bit int) []byte {
 	t.Helper()
 	const pairBits = 3
 	side := rendered.SideSize
@@ -94,8 +126,8 @@ func withPartIBitFlipped(t *testing.T, rendered encode.Rendered, colors, bit int
 	}
 	pair := func(value int) [2]byte {
 		return [2]byte{
-			byte(tables.NcMetadataColorIndexVariant(tables.NcColorEncode[value][0], nc, wire.ISO23634)),
-			byte(tables.NcMetadataColorIndexVariant(tables.NcColorEncode[value][1], nc, wire.ISO23634)),
+			byte(tables.NcMetadataColorIndexVariant(tables.NcColorEncode[value][0], nc, variant)),
+			byte(tables.NcMetadataColorIndexVariant(tables.NcColorEncode[value][1], nc, variant)),
 		}
 	}
 	matrix := append([]byte(nil), rendered.Matrix...)
