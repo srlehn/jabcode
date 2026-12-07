@@ -9,8 +9,9 @@
 
 const STATUS_OK: u32 = 0u;
 // The declared side does not match the grid the sampler produced, or the ECC
-// weights are not ordered. The host treats both as metadata failures with
-// ladders of their own rather than as a lost read.
+// weights are not ordered or exceed what the profile's reader accepts. The host
+// treats both as metadata failures with ladders of their own rather than as a
+// lost read.
 const STATUS_SIZE_MISMATCH: u32 = 4u;
 const STATUS_ECC_ORDER: u32 = 5u;
 
@@ -75,7 +76,7 @@ fn main() {
         record[RECORD_STATUS] = STATUS_SIZE_MISMATCH;
         return;
     }
-    if ecl_x >= ecl_y {
+    if ecl_x >= ecl_y || ecl_y > params[METADATA_PARAM_MAX_ROW_WEIGHT] {
         record[RECORD_STATUS] = STATUS_ECC_ORDER;
     }
 }

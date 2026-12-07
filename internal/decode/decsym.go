@@ -237,7 +237,7 @@ func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol
 	if matrix.Width != symbol.SideSize.X || matrix.Height != symbol.SideSize.Y {
 		return core.Failure, syndromeOK
 	}
-	if symbol.Meta.ECL.X >= symbol.Meta.ECL.Y {
+	if symbol.Meta.ECL.X >= symbol.Meta.ECL.Y || symbol.Meta.ECL.Y > symbol.WireVariant.MaxRowWeight() {
 		return MetadataFailed, syndromeOK
 	}
 	return core.Success, syndromeOK
@@ -304,7 +304,7 @@ func decodeSecondaryMetadata(symbol *core.DecodedSymbol, dockedPosition int, dat
 			index--
 		}
 		symbol.SecondaryMeta[dockedPosition].ECL.Y = e + spec.MinRowWeight
-		if symbol.SecondaryMeta[dockedPosition].ECL.X >= symbol.SecondaryMeta[dockedPosition].ECL.Y {
+		if ecl := symbol.SecondaryMeta[dockedPosition].ECL; ecl.X >= ecl.Y || ecl.Y > symbol.WireVariant.MaxRowWeight() {
 			return MetadataFailed
 		}
 	}
@@ -417,8 +417,10 @@ func validSymbolStructure(matrix *core.Bitmap, symbol *core.DecodedSymbol) bool 
 		// after the palette was read is structurally inconsistent.
 		return false
 	}
+	// This path's matrices cover the 6-bit field's codes, whatever the wire's
+	// own bound admits.
 	wc, wr := symbol.Meta.ECL.X, symbol.Meta.ECL.Y
-	return wc >= spec.MinColWeight && wc < wr && wr <= spec.MaxRowWeight
+	return wc >= spec.MinColWeight && wc < wr && wr <= min(symbol.WireVariant.MaxRowWeight(), spec.MaxRowWeight)
 }
 
 // DecodeSymbol reads, demasks, deinterleaves and error-corrects a symbol's data

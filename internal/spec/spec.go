@@ -45,22 +45,26 @@ func ValidSideSize(s int) bool {
 // The E metadata field stores wc-MinColWeight in its first half and
 // wr-MinRowWeight in its second, so these are the smallest weights a symbol
 // can state, and the field's width fixes the largest.
-//
-// ISO/IEC 23634 section 5.4.2 and BSI TR-03137 Part 2 section 4.4.1 have
-// encoders choose wc from 3 to 8 and wr from 4 to 9. That range binds what an
-// encoder writes. The readers here bound a decoded weight by what its E field
-// can state instead and require wc below wr, so a symbol whose weights lie
-// outside the encoder range still decodes.
 const (
 	MinColWeight = 3
 	MinRowWeight = 4
 )
 
-// ErrorCorrectionBits is the width of the ISO E metadata field.
+// StandardMaxRowWeight is the largest row weight ISO/IEC 23634 section 5.4.2
+// and BSI TR-03137 Part 2 section 4.4.1 let an encoder choose. Both give wc 3
+// to 8 and wr 4 to 9, and a usable code has wc below wr, so this one bound
+// implies the column weight's. ISO section 6.6 h) 3) fails decoding on an
+// invalid parameter, and section 5.4.2's range is the only one ISO gives, so
+// ISO-base readers apply this bound too. wire.Variant.MaxRowWeight gives each
+// family's reader bound.
+const StandardMaxRowWeight = 9
+
+// ErrorCorrectionBits is the width of the E metadata field of ISO and of the
+// C-lineage formats that share its layout.
 const ErrorCorrectionBits = 6
 
-// MaxRowWeight is the largest row weight the ISO E field can state, and the
-// largest an ISO reader accepts.
+// MaxRowWeight is the largest row weight a 6-bit E field can state. The LDPC
+// catalog covers every code up to it.
 const MaxRowWeight = 1<<(ErrorCorrectionBits/2) - 1 + MinRowWeight
 
 // bsiMinErrorCorrectionBits is the narrowest BSI E field, the width the

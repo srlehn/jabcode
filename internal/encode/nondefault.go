@@ -11,8 +11,8 @@ import (
 func optimalECC(capacity, netDataLength int, wcwr *[2]int) {
 	// Ports getOptimalECC in encoder.c.
 	best := float64(capacity)
-	for k := 3; k <= 8; k++ {
-		for j := k + 1; j <= 9; j++ {
+	for k := spec.MinColWeight; k < spec.StandardMaxRowWeight; k++ {
+		for j := k + 1; j <= spec.StandardMaxRowWeight; j++ {
 			dist := (capacity/j)*j - (capacity/j)*k - netDataLength
 			if float64(dist) < best && dist >= 0 {
 				wcwr[1] = j

@@ -17,10 +17,6 @@ const PARAM_AP_NUM_Y: u32 = 577u;
 const PARAM_AP_POS_X: u32 = 578u;
 const PARAM_AP_POS_Y: u32 = 587u;
 const PARAM_PROFILE: u32 = 596u;
-const PARAM_WORDS: u32 = 597u;
-
-const STATIC_AP_NUM_BASE: u32 = 2985u;
-const STATIC_AP_POS_BASE: u32 = 3017u;
 
 @group(0) @binding(0) var<storage, read> sample: array<u32>;
 @group(0) @binding(1) var<storage, read_write> grid: array<u32>;
@@ -42,8 +38,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         return;
     }
 
-    let template = profile * PARAM_WORDS;
-    for (var word = lane; word < PARAM_WORDS; word += 64u) {
+    let template = profile * METADATA_PARAM_WORDS;
+    for (var word = lane; word < METADATA_PARAM_WORDS; word += 64u) {
         params[word] = tables[template + word];
     }
     storageBarrier();
@@ -58,10 +54,10 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     params[PARAM_SIDE_X] = side_x;
     params[PARAM_SIDE_Y] = side_y;
     params[PARAM_PROFILE] = profile;
-    params[PARAM_AP_NUM_X] = tables[STATIC_AP_NUM_BASE + index_x];
-    params[PARAM_AP_NUM_Y] = tables[STATIC_AP_NUM_BASE + index_y];
+    params[PARAM_AP_NUM_X] = tables[METADATA_STATIC_AP_NUM_BASE + index_x];
+    params[PARAM_AP_NUM_Y] = tables[METADATA_STATIC_AP_NUM_BASE + index_y];
     for (var at = 0u; at < 9u; at += 1u) {
-        params[PARAM_AP_POS_X + at] = tables[STATIC_AP_POS_BASE + index_x * 9u + at];
-        params[PARAM_AP_POS_Y + at] = tables[STATIC_AP_POS_BASE + index_y * 9u + at];
+        params[PARAM_AP_POS_X + at] = tables[METADATA_STATIC_AP_POS_BASE + index_x * 9u + at];
+        params[PARAM_AP_POS_Y + at] = tables[METADATA_STATIC_AP_POS_BASE + index_y * 9u + at];
     }
 }

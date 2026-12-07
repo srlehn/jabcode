@@ -34,7 +34,9 @@ import (
 // is refused before it reaches the catalog, so a missing slot is a defect and
 // never an ordinary outcome.
 const (
-	// MinColWeight and MaxRowWeight bound the ECC parameters a symbol may name.
+	// MinColWeight and MaxRowWeight bound the codes the catalog covers: every
+	// code a 6-bit E field can state. BSI readers accept larger row weights,
+	// which the catalog does not cover.
 	MinColWeight = spec.MinColWeight
 	MinRowWeight = spec.MinRowWeight
 	MaxRowWeight = spec.MaxRowWeight

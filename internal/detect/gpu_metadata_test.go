@@ -96,15 +96,6 @@ func TestGPUMetadataStaticTablesRebuildHostParams(t *testing.T) {
 			}
 		}
 	}
-	if got := wgslUintConstant(t, metadataParamsWGSL, "PARAM_WORDS"); got != gpuMetadataParamWords {
-		t.Fatalf("shader metadata words = %d, want %d", got, gpuMetadataParamWords)
-	}
-	if got := wgslUintConstant(t, metadataParamsWGSL, "STATIC_AP_NUM_BASE"); got != uint32(gpuMetadataStaticAPNumBase) {
-		t.Fatalf("shader AP count base = %d, want %d", got, gpuMetadataStaticAPNumBase)
-	}
-	if got := wgslUintConstant(t, metadataParamsWGSL, "STATIC_AP_POS_BASE"); got != uint32(gpuMetadataStaticAPPosBase) {
-		t.Fatalf("shader AP position base = %d, want %d", got, gpuMetadataStaticAPPosBase)
-	}
 }
 
 func TestGPUMetadataLDPCRowBound(t *testing.T) {
@@ -600,8 +591,9 @@ func TestGPUMetadataWalkMatchesHost(t *testing.T) {
 }
 
 // metadataPartIIStart is where the host walk of a clean module grid leaves off
-// after Part I and the palette, which is the first module Part II reads.
-func metadataPartIIStart(t *testing.T, modules *core.Bitmap, variant wire.Variant) image.Point {
+// after Part I and the palette, which is the first module Part II reads, and
+// the module count the walk continues from.
+func metadataPartIIStart(t *testing.T, modules *core.Bitmap, variant wire.Variant) (image.Point, int) {
 	t.Helper()
 	symbol := &core.DecodedSymbol{
 		SideSize:    image.Pt(modules.Width, modules.Height),
@@ -616,7 +608,95 @@ func metadataPartIIStart(t *testing.T, modules *core.Bitmap, variant wire.Varian
 	if got := decode.ReadColorPaletteInPrimary(modules, symbol, dataMap, &count, &x, &y); got < 0 {
 		t.Fatalf("host palette read failed on the clean grid: %d", got)
 	}
-	return image.Pt(x, y)
+	return image.Pt(x, y), count
+}
+
+// TestGPUMetadataRowWeightBound holds the host and device metadata readers to
+// the per-wire row-weight bound. A Part II stating a row weight above the
+// standard range is rejected on ISO, whose decoder clause fails it, and still
+// read on current C, whose reader accepts what the field can state.
+func TestGPUMetadataRowWeightBound(t *testing.T) {
+	const colors, eccLevel, wr = 8, 10, spec.StandardMaxRowWeight + 1
+	for _, c := range []struct {
+		format   wire.Encoding
+		rejected bool
+	}{
+		{wire.EncodeISO23634, true},
+		{wire.EncodeCurrentC, false},
+	} {
+		variant := c.format.Variant()
+		rendered, err := encode.Render(encode.Config{
+			Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1, Format: c.format,
+		}, bytes.Repeat([]byte("row weight "), 4))
+		if err != nil {
+			t.Fatalf("render %v symbol: %v", variant, err)
+		}
+		clean := gpuPayloadFixtureOf(t, rendered, colors, eccLevel)
+		if clean.defaulted {
+			t.Fatal("the fixture carries no explicit metadata, so Part II is never read")
+		}
+		restated := withPartIIRowWeight(t, rendered, clean, variant, wr)
+		testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
+			{variant.String(), gpuPayloadFixtureOf(t, restated, colors, eccLevel), 0, 0, c.rejected},
+		}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
+			want := hostMetadataWalk(t, matrix, variant)
+			if want.Rejected != c.rejected {
+				t.Fatalf("host rejected=%t, want %t", want.Rejected, c.rejected)
+			}
+			if want.ECL.Y != wr || got.ECL != want.ECL {
+				t.Fatalf("device ECL %v, host %v, want row weight %d", got.ECL, want.ECL, wr)
+			}
+		})
+	}
+}
+
+// withPartIIRowWeight rewrites a rendered symbol's Part II to state row weight
+// wr, keeping its side versions, column weight and mask. The payload keeps the
+// code it was written with, so only the metadata readers are under test.
+func withPartIIRowWeight(
+	t *testing.T,
+	rendered encode.Rendered,
+	clean gpuPayloadFixture,
+	variant wire.Variant,
+	wr int,
+) encode.Rendered {
+	t.Helper()
+	walk := hostMetadataWalk(t, clean.modules, variant)
+	const versionBits, half = 5, spec.ErrorCorrectionBits / 2
+	message := make([]byte, spec.PrimaryMetadataPart2Length/2)
+	at := 0
+	put := func(value, width int) {
+		for i := range width {
+			message[at+i] = byte(value >> (width - 1 - i) & 1)
+		}
+		at += width
+	}
+	put(walk.SideVersion.X-1, versionBits)
+	put(walk.SideVersion.Y-1, versionBits)
+	put(walk.ECL.X-spec.MinColWeight, half)
+	put(wr-spec.MinRowWeight, half)
+	put(walk.MaskType, 3)
+	codeword := ecc.EncodeLDPCVariant(message, 2, -1, variant)
+
+	// Part II stores each module's palette index as plain binary, high bit
+	// first, as the encoder places it.
+	out := rendered
+	out.Matrix = slices.Clone(rendered.Matrix)
+	side := rendered.SideSize
+	bits := spec.Log2Int(clean.colors)
+	start, count := metadataPartIIStart(t, clean.modules, variant)
+	x, y := start.X, start.Y
+	for first := 0; first < len(codeword); first += bits {
+		index := int(out.Matrix[y*side.X+x])
+		for j := range min(bits, len(codeword)-first) {
+			shift := bits - 1 - j
+			index = index&^(1<<shift) | int(codeword[first+j])<<shift
+		}
+		out.Matrix[y*side.X+x] = byte(index)
+		count++
+		spec.NextMetadataModuleInPrimary(side.Y, side.X, count, &x, &y)
+	}
+	return out
 }
 
 // TestGPUMetadataCorrectionCounts holds the device's metadata correction counts
@@ -640,13 +720,13 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 	}
 	// Part II reads each module's palette index as plain binary, so the low
 	// bit of one index is one bit of the codeword.
-	start := metadataPartIIStart(t, cleanFixture.modules, variant)
+	start, _ := metadataPartIIStart(t, cleanFixture.modules, variant)
 	flipped := clean
 	flipped.Matrix = slices.Clone(clean.Matrix)
 	flipped.Matrix[start.Y*clean.SideSize.X+start.X] ^= 1
 	testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
-		{"clean", cleanFixture, 0, 0},
-		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 0, 1},
+		{"clean", cleanFixture, 0, 0, false},
+		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 0, 1, false},
 	}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
 		if !got.PartIISyndromeOK {
 			t.Fatal("device walk left a Part II syndrome")
@@ -656,11 +736,13 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 }
 
 // gpuMetadataCountCase is one symbol of a correction-count test, with the
-// Part I and Part II corrections its device walk must report.
+// Part I and Part II corrections its device walk must report and whether the
+// walk must reject the shape Part II declares.
 type gpuMetadataCountCase struct {
 	name         string
 	fixture      gpuPayloadFixture
 	part1, part2 uint32
+	rejected     bool
 }
 
 // testGPUMetadataCorrectionCounts walks each case on the device and holds the
@@ -735,8 +817,9 @@ func testGPUMetadataCorrectionCounts(
 			if err != nil {
 				t.Fatalf("device metadata walk: %v", err)
 			}
-			if got.Defaulted || got.Rejected {
-				t.Fatalf("device walk defaulted=%t rejected=%t", got.Defaulted, got.Rejected)
+			if got.Defaulted || got.Rejected != c.rejected {
+				t.Fatalf("device walk defaulted=%t rejected=%t, want rejected=%t",
+					got.Defaulted, got.Rejected, c.rejected)
 			}
 			record := make([]byte, gpuMetadataRecordWords*4)
 			if err := resident.metadataRecord.Download(record); err != nil {

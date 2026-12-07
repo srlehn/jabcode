@@ -230,9 +230,9 @@ func (e *encoder) setSecondaryMetadata() error {
 			se = 0
 		} else {
 			se = 1
-			e1 = spec.ECCWeights[e.symbolECCLevels[i]][0] - 3
-			e2 = spec.ECCWeights[e.symbolECCLevels[i]][1] - 4
-			metaLen += 6
+			e1 = spec.ECCWeights[e.symbolECCLevels[i]][0] - spec.MinColWeight
+			e2 = spec.ECCWeights[e.symbolECCLevels[i]][1] - spec.MinRowWeight
+			metaLen += spec.ErrorCorrectionBits
 		}
 		md := make([]byte, metaLen)
 		md[0] = byte(ss)
@@ -245,8 +245,9 @@ func (e *encoder) setSecondaryMetadata() error {
 			if ss == 1 {
 				start = 7
 			}
-			writeBits(md, e1, start, 3)
-			writeBits(md, e2, start+3, 3)
+			const half = spec.ErrorCorrectionBits / 2
+			writeBits(md, e1, start, half)
+			writeBits(md, e2, start+half, half)
 		}
 		e.symbols[i].metadata = md
 	}

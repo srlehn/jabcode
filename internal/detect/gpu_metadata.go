@@ -130,7 +130,11 @@ const (
 	gpuMetadataParamPayloadAPPosX = gpuMetadataParamPayload + 2
 	gpuMetadataParamPayloadAPPosY = gpuMetadataParamPayload + 11
 	gpuMetadataParamProfile       = gpuMetadataParamPayload + 20
-	gpuMetadataParamWords         = gpuMetadataParamPayload + 21
+
+	// The largest row weight the profile's reader accepts, so the walk applies
+	// the same per-family rule as the host without naming families.
+	gpuMetadataParamMaxRowWeight = gpuMetadataParamPayload + 21
+	gpuMetadataParamWords        = gpuMetadataParamPayload + 22
 )
 
 // Fields of one mode description, matching metadata_palette.wgsl.
@@ -540,6 +544,7 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 	put(gpuMetadataParamSideX, uint32(side.X))
 	put(gpuMetadataParamSideY, uint32(side.Y))
 	put(gpuMetadataParamProfile, gpuMetadataProfile(variant))
+	put(gpuMetadataParamMaxRowWeight, uint32(variant.MaxRowWeight()))
 	put(gpuMetadataParamDefaultNC, uint32(spec.DefaultModuleColorMode))
 	defaultECL := spec.ECCWeights[spec.DefaultECCLevel]
 	put(gpuMetadataParamDefaultWC, uint32(defaultECL[0]))

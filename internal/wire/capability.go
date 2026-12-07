@@ -2,7 +2,11 @@
 // sets and encoder format choices.
 package wire
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/srlehn/jabcode/internal/spec"
+)
 
 // Variant identifies the wire interpretation of one decoded symbol. CurrentC
 // and PreV2C intentionally remain distinct even where they share PRNG, ECC or
@@ -50,6 +54,23 @@ func (v Variant) Valid() bool {
 // interleaving, LDPC and message-control rules. ISOHighColor changes only the
 // ISO-reserved color-mode range.
 func (v Variant) UsesISO23634Base() bool { return v == ISO23634 || v == ISOHighColor }
+
+// MaxRowWeight is the largest row weight a reader of the variant accepts from
+// decoded metadata. Each family follows its own specification's decoder rule
+// and, where that names none, accepts what its E field can state: ISO fails an
+// invalid parameter, so the ISO base takes the standard range; BSI names no
+// check and takes its narrowest field's capacity; the C-lineage formats follow
+// the C reader, which checks only wc < wr.
+func (v Variant) MaxRowWeight() int {
+	switch {
+	case v.UsesISO23634Base():
+		return spec.StandardMaxRowWeight
+	case v == BSI:
+		return spec.BSIMaxRowWeight
+	default:
+		return spec.MaxRowWeight
+	}
+}
 
 // LowColorOnly reports whether the variant defines only the 4- and 8-color
 // modes. ISO/IEC 23634 reserves the others, and the current C reference can

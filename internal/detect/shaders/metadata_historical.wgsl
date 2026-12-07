@@ -707,8 +707,7 @@ fn stage_finish() {
         record[RECORD_STATUS] = STATUS_SIZE_MISMATCH;
         return;
     }
-    if ecl_x < MIN_COL_WEIGHT || ecl_x >= ecl_y ||
-        (params[PARAM_PROFILE] == PROFILE_BSI && ecl_y > BSI_MAX_ROW_WEIGHT) {
+    if ecl_x < MIN_COL_WEIGHT || ecl_x >= ecl_y || ecl_y > params[METADATA_PARAM_MAX_ROW_WEIGHT] {
         if params[PARAM_PROFILE] == PROFILE_PRE_V2_C { load_pre_default(); }
         else { record[RECORD_STATUS] = STATUS_ECC_ORDER; }
         return;

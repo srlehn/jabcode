@@ -59,8 +59,8 @@ func TestGPUBSIMetadataCorrectionCounts(t *testing.T) {
 	}
 	flipped.Matrix[at] = colors - 1 - flipped.Matrix[at]
 	testGPUMetadataCorrectionCounts(t, wire.BSI, []gpuMetadataCountCase{
-		{"clean", gpuPayloadFixtureOf(t, clean, colors, 0), 0, 0},
-		{"one Part I bit flipped", gpuPayloadFixtureOf(t, flipped, colors, 0), 1, 0},
+		{"clean", gpuPayloadFixtureOf(t, clean, colors, 0), 0, 0, false},
+		{"one Part I bit flipped", gpuPayloadFixtureOf(t, flipped, colors, 0), 1, 0, false},
 	}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
 		symbol := core.DecodedSymbol{WireVariant: wire.BSI}
 		if result := decode.DecodeBSIPrimary(matrix, &symbol); result != core.Success {

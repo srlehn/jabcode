@@ -32,7 +32,7 @@ func (e *encoder) generateBSI(data []byte) error {
 	s.sideSize = image.Pt(spec.VersionToSize(version.X), spec.VersionToSize(version.Y))
 	s.wcwr = [2]int{5, 6}
 	optimalECC(capacity, minimumLength, &s.wcwr)
-	if s.wcwr[0] < 3 || s.wcwr[0] >= s.wcwr[1] {
+	if s.wcwr[0] < spec.MinColWeight || s.wcwr[0] >= s.wcwr[1] {
 		return errors.New("jabcode: no BSI error-correction parameters fit the message")
 	}
 	netLength := netCapacity(capacity, s.wcwr[0], s.wcwr[1])
