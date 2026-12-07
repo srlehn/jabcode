@@ -303,9 +303,8 @@ masks, the finder-neighborhood and pitch reductions, and the pixels a host
 fallback or diagnostics materializes after the fact - the packed masks expand
 into byte masks lazily, only when a fallback walk, a vertical scan or
 diagnostics reads mask pixels. Each of these exists because a host stage still
-consumes it, and each disappears when that stage moves onto the device. The
-fixed-fixture census reaches none of them today. Treat them as the remaining
-work, not as design.
+consumes it, and each disappears when that stage moves onto the device. Treat
+them as the remaining work, not as design.
 Routes run concurrently: each leases a route context sized for its
 canvas from the workspace pool, owning the parameter buffer, binding sets,
 resident binarizer and finder-pass preparer it mutates, while the device, the
