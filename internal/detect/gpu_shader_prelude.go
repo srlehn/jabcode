@@ -14,8 +14,8 @@ import (
 
 // gpuShaderPrelude declares, for every compiled shader, the values Go owns:
 // symbol geometry, the metadata and message code bounds, the metadata
-// parameter layout, the catalog layout, the result record's size and format,
-// and the LDPC correction buffer layout.
+// parameter and record layouts, the catalog layout, the result record's size
+// and format, and the LDPC correction buffer layout.
 // A shader uses these names and never declares them, so a stale copy fails as
 // a redeclaration instead of reading the wrong word.
 var gpuShaderPrelude = func() string {
@@ -49,6 +49,36 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_PARAM_WORDS", gpuMetadataParamWords},
 		{"METADATA_STATIC_AP_NUM_BASE", gpuMetadataStaticAPNumBase},
 		{"METADATA_STATIC_AP_POS_BASE", gpuMetadataStaticAPPosBase},
+
+		{"METADATA_RECORD_STATUS", gpuMetadataRecordStatus},
+		{"METADATA_RECORD_MODULES", gpuMetadataRecordModules},
+		{"METADATA_RECORD_WALK_X", gpuMetadataRecordWalkX},
+		{"METADATA_RECORD_WALK_Y", gpuMetadataRecordWalkY},
+		{"METADATA_RECORD_NC", gpuMetadataRecordNC},
+		{"METADATA_RECORD_COLORS", gpuMetadataRecordColors},
+		{"METADATA_RECORD_VERSION_X", gpuMetadataRecordVersionX},
+		{"METADATA_RECORD_VERSION_Y", gpuMetadataRecordVersionY},
+		{"METADATA_RECORD_ECL_X", gpuMetadataRecordECLX},
+		{"METADATA_RECORD_ECL_Y", gpuMetadataRecordECLY},
+		{"METADATA_RECORD_MASK", gpuMetadataRecordMask},
+		{"METADATA_RECORD_FLAGS", gpuMetadataRecordFlags},
+		{"METADATA_RECORD_SYNDROME_1", gpuMetadataRecordSyndrome1},
+		{"METADATA_RECORD_SYNDROME_2", gpuMetadataRecordSyndrome2},
+		{"METADATA_RECORD_PART1_INITIAL", gpuMetadataRecordPart1Initial},
+		{"METADATA_RECORD_PART1_CORRECTIONS", gpuMetadataRecordPart1Corrections},
+		{"METADATA_RECORD_PALETTE", gpuMetadataRecordPalette},
+		{"METADATA_RECORD_NORMALIZED", gpuMetadataRecordNormalized},
+		{"METADATA_RECORD_THRESHOLDS", gpuMetadataRecordThresholds},
+		{"METADATA_RECORD_PART2_INITIAL", gpuMetadataRecordPart2Initial},
+		{"METADATA_RECORD_PART2_CORRECTIONS", gpuMetadataRecordPart2Corrections},
+		{"METADATA_RECORD_SYNDROME_3", gpuMetadataRecordPart3Syndrome},
+		{"METADATA_RECORD_PART3_INITIAL", gpuMetadataRecordPart3Initial},
+		{"METADATA_RECORD_PART3_CORRECTIONS", gpuMetadataRecordPart3Corrections},
+		{"METADATA_RECORD_DOCKED_POSITION", gpuMetadataRecordDockedPosition},
+		{"METADATA_RECORD_PART3_GROSS", gpuMetadataRecordPart3Gross},
+		{"METADATA_RECORD_PENDING_VALUE", gpuMetadataRecordPendingValue},
+		{"METADATA_RECORD_PENDING_BITS", gpuMetadataRecordPendingBits},
+		{"METADATA_RECORD_WORDS", gpuMetadataRecordWords},
 
 		{"CATALOG_MAGIC", ldpccatalog.Magic},
 		{"CATALOG_FORMAT", ldpccatalog.FormatMajor},

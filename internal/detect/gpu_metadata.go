@@ -158,7 +158,7 @@ const (
 // higher modes interpolate the rest.
 const gpuMetadataPlacementWords = 4*4 + 4*8 + 2*16 + 2*32 + 2*64 + 2*64 + 2*64
 
-// Record word indices, matching the metadata shaders.
+// Record word indices. The shaders read them from the prelude.
 const (
 	gpuMetadataRecordStatus           = 0
 	gpuMetadataRecordModules          = 1
@@ -171,6 +171,7 @@ const (
 	gpuMetadataRecordECLX             = 8
 	gpuMetadataRecordECLY             = 9
 	gpuMetadataRecordMask             = 10
+	gpuMetadataRecordFlags            = 11 // a docked BSI secondary's SS, SE and SF
 	gpuMetadataRecordSyndrome1        = 12
 	gpuMetadataRecordSyndrome2        = 13
 	gpuMetadataRecordPart1Initial     = 14

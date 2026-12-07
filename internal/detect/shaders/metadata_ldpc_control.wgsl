@@ -33,7 +33,7 @@ const PARAM_WORDS: u32 = 16u;
 @group(0) @binding(2) var<storage, read_write> params: array<u32>;
 @group(0) @binding(3) var<storage, read> record: array<u32>;
 
-const RECORD_PART3_GROSS: u32 = 1698u;
+const RECORD_PART3_GROSS: u32 = METADATA_RECORD_PART3_GROSS;
 
 fn historical_set(length: u32) -> u32 {
     switch length {

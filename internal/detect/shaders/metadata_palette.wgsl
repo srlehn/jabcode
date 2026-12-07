@@ -49,20 +49,20 @@ const MODE_THRESHOLD: u32 = 4u;
 // own MODE_BASE.
 const PARAM_PLACEMENT: u32 = 48u;
 
-const RECORD_STATUS: u32 = 0u;
-const RECORD_MODULES: u32 = 1u;
-const RECORD_WALK_X: u32 = 2u;
-const RECORD_WALK_Y: u32 = 3u;
-const RECORD_NC: u32 = 4u;
-const RECORD_COLORS: u32 = 5u;
+const RECORD_STATUS: u32 = METADATA_RECORD_STATUS;
+const RECORD_MODULES: u32 = METADATA_RECORD_MODULES;
+const RECORD_WALK_X: u32 = METADATA_RECORD_WALK_X;
+const RECORD_WALK_Y: u32 = METADATA_RECORD_WALK_Y;
+const RECORD_NC: u32 = METADATA_RECORD_NC;
+const RECORD_COLORS: u32 = METADATA_RECORD_COLORS;
 // The corrector's output buffer is reused by Part II, so Part I's parity
 // verdict is copied here while it is still there.
-const RECORD_PART1_SYNDROME: u32 = 12u;
-const RECORD_PART1_INITIAL: u32 = 14u;
-const RECORD_PART1_CORRECTIONS: u32 = 15u;
-const RECORD_PALETTE: u32 = 16u;
-const RECORD_NORMALIZED: u32 = 1552u;
-const RECORD_THRESHOLDS: u32 = 1680u;
+const RECORD_PART1_SYNDROME: u32 = METADATA_RECORD_SYNDROME_1;
+const RECORD_PART1_INITIAL: u32 = METADATA_RECORD_PART1_INITIAL;
+const RECORD_PART1_CORRECTIONS: u32 = METADATA_RECORD_PART1_CORRECTIONS;
+const RECORD_PALETTE: u32 = METADATA_RECORD_PALETTE;
+const RECORD_NORMALIZED: u32 = METADATA_RECORD_NORMALIZED;
+const RECORD_THRESHOLDS: u32 = METADATA_RECORD_THRESHOLDS;
 
 // How many entries the normalized region holds. Only the modes at or below
 // eight colours are classified against it, so it is sized for those rather than
