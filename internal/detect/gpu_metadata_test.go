@@ -8,6 +8,7 @@ import (
 	"image"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/ecc"
+	"github.com/srlehn/jabcode/internal/encode"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -593,6 +595,143 @@ func TestGPUMetadataWalkMatchesHost(t *testing.T) {
 				t.Fatalf("device NC=%d, host NC=%d", got.NC, want.NC)
 			}
 			compareMetadataWalk(t, got, want)
+		})
+	}
+}
+
+// metadataPartIIStart is where the host walk of a clean module grid leaves off
+// after Part I and the palette, which is the first module Part II reads.
+func metadataPartIIStart(t *testing.T, modules *core.Bitmap, variant wire.Variant) image.Point {
+	t.Helper()
+	symbol := &core.DecodedSymbol{
+		SideSize:    image.Pt(modules.Width, modules.Height),
+		WireVariant: variant,
+	}
+	dataMap := make([]byte, modules.Width*modules.Height)
+	x, y := spec.PrimaryMetadataX, spec.PrimaryMetadataY
+	count := 0
+	if ret, _ := decode.DecodePrimaryMetadataPartI(modules, symbol, dataMap, &count, &x, &y); ret != core.Success {
+		t.Fatalf("host Part I failed on the clean grid: %d", ret)
+	}
+	if got := decode.ReadColorPaletteInPrimary(modules, symbol, dataMap, &count, &x, &y); got < 0 {
+		t.Fatalf("host palette read failed on the clean grid: %d", got)
+	}
+	return image.Pt(x, y)
+}
+
+// TestGPUMetadataCorrectionCounts holds the device's metadata correction counts
+// to symbols whose errors are known. The counts only rank candidates, so a
+// wrong evidence offset moves no payload and the walk comparison cannot see it.
+// A clean symbol must report no correction, and a symbol with one Part II bit
+// flipped exactly one, while the host still reads the same metadata from it.
+func TestGPUMetadataCorrectionCounts(t *testing.T) {
+	const colors, eccLevel = 8, 10
+	variant := gpuPayloadVariant(colors)
+	clean, err := encode.Render(encode.Config{
+		Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1,
+		Format: gpuPayloadFormat(colors),
+	}, bytes.Repeat([]byte("corrections "), 4))
+	if err != nil {
+		t.Fatalf("render %d-colour symbol: %v", colors, err)
+	}
+	cleanFixture := gpuPayloadFixtureOf(t, clean, colors, eccLevel)
+	if cleanFixture.defaulted {
+		t.Fatal("the fixture carries no explicit metadata, so Part II is never read")
+	}
+	// Part II reads each module's palette index as plain binary, so the low
+	// bit of one index is one bit of the codeword.
+	start := metadataPartIIStart(t, cleanFixture.modules, variant)
+	flipped := clean
+	flipped.Matrix = slices.Clone(clean.Matrix)
+	flipped.Matrix[start.Y*clean.SideSize.X+start.X] ^= 1
+	cases := []struct {
+		name        string
+		fixture     gpuPayloadFixture
+		corrections uint32
+	}{
+		{"clean", cleanFixture, 0},
+		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 1},
+	}
+
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	t.Logf("Vulkan adapter: %s", device.Info().AdapterName)
+	width, height := cleanFixture.frame.Width, cleanFixture.frame.Height
+	input, err := device.NewBuffer(uint64(width) * uint64(height) * 4)
+	if err != nil {
+		_ = device.Close()
+		t.Fatalf("allocate GPU metadata test input: %v", err)
+	}
+	resident, err := newGPUResidentBinarizerWithDevice(device, width, height)
+	if err != nil {
+		_ = input.Close()
+		_ = device.Close()
+		t.Fatalf("new resident GPU binarizer: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := resident.Close(); err != nil {
+			t.Errorf("close resident GPU binarizer: %v", err)
+		}
+		if err := input.Close(); err != nil {
+			t.Errorf("close GPU metadata test input: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU metadata test device: %v", err)
+		}
+	})
+	// The host comparison covers the derived palette fields too.
+	resident.metadataFetchDerived = true
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if err := input.Upload(c.fixture.frame.Pix); err != nil {
+				t.Fatalf("upload GPU metadata test input: %v", err)
+			}
+			if _, _, _, err := resident.Binarize(input, width, height, nil, false, 0); err != nil {
+				t.Fatalf("resident GPU Binarize: %v", err)
+			}
+			pt := core.PerspectiveTransform(
+				c.fixture.quad[0], c.fixture.quad[1], c.fixture.quad[2], c.fixture.quad[3], c.fixture.side)
+			matrix, err := resident.SampleSymbol(width, height, pt, c.fixture.side, [3]core.PointF{})
+			if err != nil {
+				t.Fatalf("GPU SampleSymbol: %v", err)
+			}
+			if matrix == nil {
+				t.Fatal("GPU sampler rejected the fixture geometry")
+			}
+			got, err := resident.WalkMetadata(c.fixture.side, variant)
+			if err != nil {
+				t.Fatalf("device metadata walk: %v", err)
+			}
+			if got.Defaulted || got.Rejected || !got.PartIISyndromeOK {
+				t.Fatalf("device walk defaulted=%t rejected=%t Part II ok=%t",
+					got.Defaulted, got.Rejected, got.PartIISyndromeOK)
+			}
+			record := make([]byte, gpuMetadataRecordWords*4)
+			if err := resident.metadataRecord.Download(record); err != nil {
+				t.Fatalf("download GPU metadata record: %v", err)
+			}
+			word := func(index int) uint32 {
+				return binary.LittleEndian.Uint32(record[index*4:])
+			}
+			if corrections := word(gpuMetadataRecordPart1Corrections); corrections != 0 {
+				t.Errorf("device Part I corrections = %d, want 0", corrections)
+			}
+			if corrections := word(gpuMetadataRecordPart2Corrections); corrections != c.corrections {
+				t.Errorf("device Part II corrections = %d, want %d", corrections, c.corrections)
+			}
+			// A corrected bit leaves at least one check unsatisfied before
+			// correction, and a clean codeword leaves none.
+			if initial := word(gpuMetadataRecordPart2Initial); (initial != 0) != (c.corrections != 0) {
+				t.Errorf("device Part II initial syndrome weight = %d with %d corrections",
+					initial, c.corrections)
+			}
+			if !resident.MaterializeGrid(matrix, gridReasonParitySeam) {
+				t.Fatal("could not materialize the sampled grid for the host walk")
+			}
+			compareMetadataWalk(t, got, hostMetadataWalk(t, matrix, variant))
 		})
 	}
 }
