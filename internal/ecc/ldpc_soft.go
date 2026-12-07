@@ -3,6 +3,7 @@ package ecc
 import (
 	"math"
 
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -178,7 +179,7 @@ func DecodeLDPCSoftVariant(rel []float64, hard []byte, wc, wr int, variant wire.
 // is never modified; hard decisions and all decoder work buffers are private
 // copies.
 func DecodeLDPCSigned(llr []float64, wc, wr int) (dec []byte, ok bool) {
-	if len(llr) == 0 || wc < 3 || wc >= wr || wr > 11 || len(llr)%wr != 0 {
+	if len(llr) == 0 || wc < spec.MinColWeight || wc >= wr || wr > spec.MaxRowWeight || len(llr)%wr != 0 {
 		return nil, false
 	}
 	hard := make([]byte, len(llr))

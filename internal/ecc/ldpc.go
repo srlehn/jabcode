@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/bits"
 
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -523,7 +524,7 @@ func syndromeWeight(data []byte, A *bitMatrix, length, rank, startPos int) int {
 // parity checks, the number checked, and whether the code parameters and
 // gross length form a legal data codeword.
 func LDPCSyndromeWeight(data []byte, wc, wr int) (unsatisfied, checks int, valid bool) {
-	if len(data) == 0 || wc < 3 || wc >= wr || wr > 11 || len(data)%wr != 0 {
+	if len(data) == 0 || wc < spec.MinColWeight || wc >= wr || wr > spec.MaxRowWeight || len(data)%wr != 0 {
 		return 0, 0, false
 	}
 	pg := len(data)

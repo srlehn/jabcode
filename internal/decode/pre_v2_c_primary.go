@@ -425,7 +425,8 @@ func decodePreV2CSymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap
 	colorNumber := 1 << (symbol.Meta.NC + 1)
 	if symbol.SideSize != image.Pt(matrix.Width, matrix.Height) ||
 		len(symbol.Palette) < colorNumber*3*preV2CLogicalPaletteCopies ||
-		symbol.Meta.ECL.X < 3 || symbol.Meta.ECL.X >= symbol.Meta.ECL.Y || symbol.Meta.ECL.Y > 11 {
+		symbol.Meta.ECL.X < spec.MinColWeight || symbol.Meta.ECL.X >= symbol.Meta.ECL.Y ||
+		symbol.Meta.ECL.Y > spec.MaxRowWeight {
 		return core.Failure
 	}
 	fillPreV2CDataMap(dataMap, matrix.Width, matrix.Height, symbolType)

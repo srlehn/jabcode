@@ -418,7 +418,7 @@ func validSymbolStructure(matrix *core.Bitmap, symbol *core.DecodedSymbol) bool 
 		return false
 	}
 	wc, wr := symbol.Meta.ECL.X, symbol.Meta.ECL.Y
-	return wc >= 3 && wc < wr && wr <= 11
+	return wc >= spec.MinColWeight && wc < wr && wr <= spec.MaxRowWeight
 }
 
 // DecodeSymbol reads, demasks, deinterleaves and error-corrects a symbol's data
