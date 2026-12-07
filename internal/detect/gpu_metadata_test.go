@@ -726,6 +726,10 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 	flipped.Matrix[start.Y*clean.SideSize.X+start.X] ^= 1
 	testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
 		{"clean", cleanFixture, 0, 0, false},
+		// Of the six codeword bits, only the first is corrected in one flip on
+		// this symbol; the others take more flips or decode another mode.
+		{"one Part I bit flipped", gpuPayloadFixtureOf(t, withPartIBitFlipped(t, clean, colors, variant, 0),
+			colors, eccLevel), 1, 0, false},
 		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 0, 1, false},
 	}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
 		if !got.PartIISyndromeOK {
@@ -733,6 +737,46 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 		}
 		compareMetadataWalk(t, got, hostMetadataWalk(t, matrix, variant))
 	})
+}
+
+// withPartIBitFlipped flips one bit of the Part I codeword. A module pair
+// stores three codeword bits as the NcColorEncode entry of their value, so
+// writing the entry of the value with that bit flipped is one codeword bit.
+func withPartIBitFlipped(
+	t *testing.T,
+	rendered encode.Rendered,
+	colors int,
+	variant wire.Variant,
+	bit int,
+) encode.Rendered {
+	t.Helper()
+	side := rendered.SideSize
+	nc := spec.Log2Int(colors) - 1
+	var at [spec.PrimaryMetadataPart1ModuleNumber]int
+	x, y := spec.PrimaryMetadataX, spec.PrimaryMetadataY
+	for count := range at {
+		at[count] = y*side.X + x
+		spec.NextMetadataModuleInPrimary(side.Y, side.X, count+1, &x, &y)
+	}
+	pair := func(value int) [2]byte {
+		return [2]byte{
+			byte(tables.NcMetadataColorIndexVariant(tables.NcColorEncode[value][0], nc, variant)),
+			byte(tables.NcMetadataColorIndexVariant(tables.NcColorEncode[value][1], nc, variant)),
+		}
+	}
+	const pairBits = 3
+	first, second := at[bit/pairBits*2], at[bit/pairBits*2+1]
+	out := rendered
+	out.Matrix = slices.Clone(rendered.Matrix)
+	for value := range tables.NcColorEncode {
+		if pair(value) == [2]byte{out.Matrix[first], out.Matrix[second]} {
+			flipped := pair(value ^ 1<<(pairBits-1-bit%pairBits))
+			out.Matrix[first], out.Matrix[second] = flipped[0], flipped[1]
+			return out
+		}
+	}
+	t.Fatal("the Part I pair is not an NcColorEncode entry")
+	return out
 }
 
 // gpuMetadataCountCase is one symbol of a correction-count test, with the
