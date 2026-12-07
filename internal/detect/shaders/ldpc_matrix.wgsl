@@ -49,9 +49,6 @@ const LCG_MULTIPLIER_LOW: u32 = 0x4C957F2Du;
 // index rather than a second buffer and a second binding.
 
 const PAYLOAD_PARAM_GENERATOR: u32 = 9u;
-const PAYLOAD_PARAM_ADMISSION: u32 = 1714u;
-const PAYLOAD_PARAM_WC: u32 = 1717u;
-const PAYLOAD_PARAM_WR: u32 = 1718u;
 
 const LDPC_PARAM_LENGTH: u32 = 0u;
 const LDPC_PARAM_HEIGHT: u32 = 1u;

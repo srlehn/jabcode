@@ -20,7 +20,7 @@ const PARAM_GROSS_BITS: u32 = 8u;
 const PARAM_PALETTE_COPIES: u32 = 10u;
 const PARAM_NORMALIZED_PALETTE: u32 = 50u;
 const PARAM_PALETTE_BYTES: u32 = 178u;
-const PARAM_LAYOUT: u32 = 1724u;
+const PARAM_LAYOUT: u32 = PAYLOAD_PARAM_LAYOUT;
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> grid: array<u32>;

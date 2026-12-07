@@ -14,8 +14,9 @@ import (
 
 // gpuShaderPrelude declares, for every compiled shader, the values Go owns:
 // symbol geometry, the metadata and message code bounds, the metadata
-// parameter and record layouts, the catalog layout, the result record's size
-// and format, and the LDPC correction buffer layout.
+// parameter and record layouts, the payload parameters placed after the
+// palette, the catalog layout, the result record's size and format, and the
+// LDPC correction buffer layout.
 // A shader uses these names and never declares them, so a stale copy fails as
 // a redeclaration instead of reading the wrong word.
 var gpuShaderPrelude = func() string {
@@ -79,6 +80,19 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_RECORD_PENDING_VALUE", gpuMetadataRecordPendingValue},
 		{"METADATA_RECORD_PENDING_BITS", gpuMetadataRecordPendingBits},
 		{"METADATA_RECORD_WORDS", gpuMetadataRecordWords},
+
+		{"PAYLOAD_PARAM_ADMISSION", gpuPayloadParamAdmission},
+		{"PAYLOAD_PARAM_DATA_MODULES", gpuPayloadParamDataModules},
+		{"PAYLOAD_PARAM_NET_BITS", gpuPayloadParamNetBits},
+		{"PAYLOAD_PARAM_WC", gpuPayloadParamWC},
+		{"PAYLOAD_PARAM_WR", gpuPayloadParamWR},
+		{"PAYLOAD_PARAM_PALETTE_SEPARATION", gpuPayloadParamPaletteSeparation},
+		{"PAYLOAD_PARAM_PALETTE_DISAGREEMENT", gpuPayloadParamPaletteDisagreement},
+		{"PAYLOAD_PARAM_FIXED_AGREEMENTS", gpuPayloadParamFixedAgreements},
+		{"PAYLOAD_PARAM_FIXED_CHECKS", gpuPayloadParamFixedChecks},
+		{"PAYLOAD_PARAM_EVIDENCE_FLAGS", gpuPayloadParamEvidenceFlags},
+		{"PAYLOAD_PARAM_LAYOUT", gpuPayloadParamLayout},
+		{"PAYLOAD_PARAM_WORDS", gpuPayloadParamWords},
 
 		{"CATALOG_MAGIC", ldpccatalog.Magic},
 		{"CATALOG_FORMAT", ldpccatalog.FormatMajor},
