@@ -625,33 +625,37 @@ func TestGPUMetadataRowWeightBound(t *testing.T) {
 		{wire.EncodeCurrentC, false},
 	} {
 		variant := c.format.Variant()
-		rendered, err := encode.Render(encode.Config{
-			Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1, Format: c.format,
-		}, bytes.Repeat([]byte("row weight "), 4))
-		if err != nil {
-			t.Fatalf("render %v symbol: %v", variant, err)
-		}
-		clean := gpuPayloadFixtureOf(t, rendered, colors, eccLevel)
-		if clean.defaulted {
-			t.Fatal("the fixture carries no explicit metadata, so Part II is never read")
-		}
-		restated := gpuPayloadFixtureOf(t, withPartIIRowWeight(t, rendered, clean, variant, wr), colors, eccLevel)
-		// The host walk of the rendered grid needs no device, so the host bound
-		// is held before the device harness can skip.
-		if host := hostMetadataWalk(t, restated.modules, variant); host.Rejected != c.rejected || host.ECL.Y != wr {
-			t.Fatalf("host walk of the rendered %v grid: rejected=%t ECL %v, want rejected=%t row weight %d",
-				variant, host.Rejected, host.ECL, c.rejected, wr)
-		}
-		testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
-			{variant.String(), restated, 0, 0, c.rejected},
-		}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
-			want := hostMetadataWalk(t, matrix, variant)
-			if want.Rejected != c.rejected {
-				t.Fatalf("host rejected=%t, want %t", want.Rejected, c.rejected)
+		// One subtest per wire, so a device skip in one leaves the other's host
+		// check running.
+		t.Run(variant.String(), func(t *testing.T) {
+			rendered, err := encode.Render(encode.Config{
+				Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1, Format: c.format,
+			}, bytes.Repeat([]byte("row weight "), 4))
+			if err != nil {
+				t.Fatalf("render %v symbol: %v", variant, err)
 			}
-			if want.ECL.Y != wr || got.ECL != want.ECL {
-				t.Fatalf("device ECL %v, host %v, want row weight %d", got.ECL, want.ECL, wr)
+			clean := gpuPayloadFixtureOf(t, rendered, colors, eccLevel)
+			if clean.defaulted {
+				t.Fatal("the fixture carries no explicit metadata, so Part II is never read")
 			}
+			restated := gpuPayloadFixtureOf(t, withPartIIRowWeight(t, rendered, clean, variant, wr), colors, eccLevel)
+			// The host walk of the rendered grid needs no device, so the host bound
+			// is held before the device harness can skip.
+			if host := hostMetadataWalk(t, restated.modules, variant); host.Rejected != c.rejected || host.ECL.Y != wr {
+				t.Fatalf("host walk of the rendered %v grid: rejected=%t ECL %v, want rejected=%t row weight %d",
+					variant, host.Rejected, host.ECL, c.rejected, wr)
+			}
+			testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
+				{"device", restated, 0, 0, c.rejected},
+			}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
+				want := hostMetadataWalk(t, matrix, variant)
+				if want.Rejected != c.rejected {
+					t.Fatalf("host rejected=%t, want %t", want.Rejected, c.rejected)
+				}
+				if want.ECL.Y != wr || got.ECL != want.ECL {
+					t.Fatalf("device ECL %v, host %v, want row weight %d", got.ECL, want.ECL, wr)
+				}
+			})
 		})
 	}
 }
