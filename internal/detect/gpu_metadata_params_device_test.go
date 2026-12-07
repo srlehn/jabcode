@@ -10,6 +10,7 @@ import (
 
 	"github.com/srlehn/vulki"
 
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -40,7 +41,11 @@ func TestGPUMetadataParamsKernelMatchesHost(t *testing.T) {
 	static := gpuMetadataStaticData()
 
 	for _, variant := range []wire.Variant{wire.ISO23634, wire.ISOHighColor, wire.CurrentC} {
-		for _, side := range []image.Point{image.Pt(21, 21), image.Pt(81, 85), image.Pt(145, 145)} {
+		for _, side := range []image.Point{
+			image.Pt(spec.MinSideSize, spec.MinSideSize),
+			image.Pt(81, 85),
+			image.Pt(spec.MaxSideSize, spec.MaxSideSize),
+		} {
 			sampleParams := make([]byte, gpuSampleParamWords*4)
 			binary.LittleEndian.PutUint32(
 				sampleParams[gpuSampleParamDestWidth*4:], uint32(side.X))

@@ -68,7 +68,7 @@ fn point(corner: u32) -> vec2<f32> {
 }
 
 fn side_for_version(version: u32) -> u32 {
-    return 17u + 4u * version;
+    return SIDE_BASE + SIDE_STEP * version;
 }
 
 fn walk_version(side_version: i32, target: u32) -> i32 {
@@ -85,7 +85,7 @@ fn walk_version(side_version: i32, target: u32) -> i32 {
         if direction == -1 {
             up += 1;
             next_version = up * direction + side_version;
-            if next_version < 6 || next_version > 32 {
+            if next_version < i32(FIRST_ALIGNMENT_VERSION) || next_version > i32(MAX_SIDE_VERSION) {
                 direction = -direction;
                 up -= 1;
                 down += 1;
@@ -94,7 +94,7 @@ fn walk_version(side_version: i32, target: u32) -> i32 {
         } else {
             down += 1;
             next_version = down * direction + side_version;
-            if next_version < 6 || next_version > 32 {
+            if next_version < i32(FIRST_ALIGNMENT_VERSION) || next_version > i32(MAX_SIDE_VERSION) {
                 direction = -direction;
                 down -= 1;
                 up += 1;
@@ -127,7 +127,7 @@ fn write_candidate(
     v: vec2<f32>,
     v_modules: f32,
 ) -> bool {
-    if version < 1 || version > 32 ||
+    if version < i32(MIN_SIDE_VERSION) || version > i32(MAX_SIDE_VERSION) ||
         !basis_valid(u, u_modules, v, v_modules) {
         return false;
     }
@@ -199,7 +199,7 @@ fn first_ap_position(first_corner: u32, cell: u32) -> u32 {
 }
 
 fn confirm_side_version(side_version: u32, position: u32) -> u32 {
-    if position == 0u || side_version < 1u || side_version > 32u {
+    if position == 0u || side_version < MIN_SIDE_VERSION || side_version > MAX_SIDE_VERSION {
         return 0u;
     }
     let initial = i32(side_version);
@@ -215,7 +215,7 @@ fn confirm_side_version(side_version: u32, position: u32) -> u32 {
             distance += 1;
         }
         sign = -sign;
-        if version < 6 || version > 32 {
+        if version < i32(FIRST_ALIGNMENT_VERSION) || version > i32(MAX_SIDE_VERSION) {
             break;
         }
     }

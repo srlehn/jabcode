@@ -50,9 +50,8 @@ const (
 
 // gpuLDPCRowWords is where the trailing block's parity rows start in the shared
 // rows buffer. Each set needs at most one row per bit of its block, and a row
-// holds at most the code's row weight; sixteen slots per bit covers every legal
-// weight with room for the padding sentinel.
-const gpuLDPCRowWords = gpuLDPCMaxSub * 16
+// holds the code's row weight.
+const gpuLDPCRowWords = gpuLDPCMaxSub * ldpccatalog.MaxRowWeight
 
 // The matrix workspace, matching ldpc_matrix.wgsl: the sparse Gallager source,
 // the arrangement, the processed-column bits, the dependent rows, the swap
@@ -60,7 +59,7 @@ const gpuLDPCRowWords = gpuLDPCMaxSub * 16
 // of the matrix, because the transcript removed the elimination that needed one.
 const (
 	gpuLDPCMatrixMaxStride    = (gpuLDPCMaxSub + 31) / 32
-	gpuLDPCMatrixSourceWords  = gpuLDPCMaxSub * 16
+	gpuLDPCMatrixSourceWords  = gpuLDPCRowWords
 	gpuLDPCMatrixScratchWords = gpuLDPCMatrixSourceWords +
 		gpuLDPCMaxSub + gpuLDPCMatrixMaxStride + gpuLDPCMaxSub +
 		2*gpuLDPCMaxSub + gpuLDPCMaxSub + gpuLDPCMaxSub

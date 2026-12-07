@@ -35,8 +35,8 @@ import (
 // never an ordinary outcome.
 const (
 	// MinColWeight and MaxRowWeight bound the ECC parameters a symbol may name.
-	MinColWeight = 3
-	MinRowWeight = 4
+	MinColWeight = spec.MinColWeight
+	MinRowWeight = spec.MinRowWeight
 	MaxRowWeight = 11
 
 	// MaxSubBlocks is how many sub-blocks the longest codeword splits into.

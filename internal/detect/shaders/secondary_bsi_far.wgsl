@@ -3,7 +3,6 @@
 
 const RESULT_SECONDARY_STATE: u32 = 64u;
 const STATE_FAILED: u32 = 2u;
-const RESULT_HEADER_WORDS: u32 = 65u;
 const RESULT_COLORS: u32 = 6u;
 const RESULT_SIDE_X: u32 = 31u;
 const RESULT_SIDE_Y: u32 = 32u;

@@ -50,14 +50,6 @@ func TestResidentAlignmentTableBufferMatchesWireTables(t *testing.T) {
 }
 
 func TestResidentAlignmentShaderShapesMatchBuffers(t *testing.T) {
-	wants := map[string]uint32{
-		"RESULT_WORDS": gpuPrimaryResultWords,
-	}
-	for name, want := range wants {
-		if got := wgslUintConstant(t, alignmentPrepareWGSL, name); got != want {
-			t.Errorf("%s = %d, want %d", name, got, want)
-		}
-	}
 	if got := wgslUintConstant(t, alignmentRectsWGSL, "RECT_WORDS"); got != uint32(gpuAlignRectWords) {
 		t.Errorf("RECT_WORDS = %d, want %d", got, gpuAlignRectWords)
 	}

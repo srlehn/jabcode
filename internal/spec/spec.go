@@ -42,12 +42,28 @@ func ValidSideSize(s int) bool {
 	return s >= MinSideSize && s <= MaxSideSize && (s-SideBase)%SideStep == 0
 }
 
+// The E metadata field stores wc-MinColWeight in its first half and
+// wr-MinRowWeight in its second, so these are the smallest weights a symbol
+// can state.
+const (
+	MinColWeight = 3
+	MinRowWeight = 4
+)
+
+// bsiMinErrorCorrectionBits is the narrowest BSI E field, the width the
+// smallest symbols carry.
+const bsiMinErrorCorrectionBits = 10
+
+// BSIMaxRowWeight is the largest row weight every BSI symbol can state: the
+// largest value the second half of the narrowest E field holds.
+const BSIMaxRowWeight = 1<<(bsiMinErrorCorrectionBits/2) - 1 + MinRowWeight
+
 // BSIErrorCorrectionBitLength returns the width of the BSI E metadata field
 // for a symbol with the given side versions.
 func BSIErrorCorrectionBitLength(sideVersion image.Point) int {
 	switch maximum := max(sideVersion.X, sideVersion.Y); {
 	case maximum <= 4:
-		return 10
+		return bsiMinErrorCorrectionBits
 	case maximum <= 8:
 		return 12
 	case maximum <= 16:

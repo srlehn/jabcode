@@ -44,9 +44,7 @@ var secondaryBSIFinalizeWGSL string
 
 func gpuSecondaryBSIShaderSource(body string) string {
 	return fmt.Sprintf(
-		"const RESULT_WORDS: u32 = %du;\nconst RESULT_DESCRIPTOR: u32 = %du;\nconst RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\n",
-		gpuPrimaryResultWords,
-		gpuPrimaryResultDescriptor,
+		"const RESULT_SECONDARY_BASE: u32 = %du;\nconst RESULT_SECONDARY_SLOTS: u32 = %du;\nconst CONTROL_BASE: u32 = %du;\n",
 		gpuPrimaryResultSecondaryBase,
 		gpuSecondaryResultSlots,
 		gpuSecondaryControlBase,

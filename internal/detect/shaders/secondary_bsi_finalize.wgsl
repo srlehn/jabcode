@@ -1,8 +1,6 @@
 // Commits one packed secondary to the breadth-first index map. A failed pack
 // closes the root so no later queue iteration can consume stale output.
 
-const RESULT_MAGIC: u32 = 0x4A414252u;
-const RESULT_VERSION: u32 = 3u;
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_PAYLOAD_STATUS: u32 = 3u;
 const RESULT_SLOT: u32 = 34u;

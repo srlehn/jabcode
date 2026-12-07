@@ -179,9 +179,10 @@ func decodeBSIPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol, d
 	}
 	symbol.Meta.DefaultMode = false
 
-	if symbol.Meta.SideVersion.X < 1 || symbol.Meta.SideVersion.X > 32 ||
-		symbol.Meta.SideVersion.Y < 1 || symbol.Meta.SideVersion.Y > 32 ||
-		symbol.Meta.ECL.X < 3 || symbol.Meta.ECL.X >= symbol.Meta.ECL.Y || symbol.Meta.ECL.Y > 35 {
+	if symbol.Meta.SideVersion.X < spec.MinSideVersion || symbol.Meta.SideVersion.X > spec.MaxSideVersion ||
+		symbol.Meta.SideVersion.Y < spec.MinSideVersion || symbol.Meta.SideVersion.Y > spec.MaxSideVersion ||
+		symbol.Meta.ECL.X < spec.MinColWeight || symbol.Meta.ECL.X >= symbol.Meta.ECL.Y ||
+		symbol.Meta.ECL.Y > spec.BSIMaxRowWeight {
 		return MetadataFailed
 	}
 	symbol.SideSize = image.Pt(

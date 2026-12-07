@@ -24,9 +24,8 @@
 // whatever width is declared.
 const WORKGROUP: u32 = 256u;
 
-const MAX_ROW_DEGREE: u32 = 16u;
 const MAX_STRIDE: u32 = (MAX_SUB + 31u) / 32u;
-const SOURCE_WORDS: u32 = MAX_SUB * MAX_ROW_DEGREE;
+const SOURCE_WORDS: u32 = LDPC_ROW_SET_WORDS;
 
 const SOURCE_BASE: u32 = 0u;
 const ARRANGEMENT_BASE: u32 = SOURCE_BASE + SOURCE_WORDS;
@@ -38,7 +37,6 @@ const PERM_BASE: u32 = ROW_COUNTS_BASE + MAX_SUB;
 
 const SCRATCH_WORDS: u32 = PERM_BASE + MAX_SUB;
 
-const ROW_SET_WORDS: u32 = MAX_SUB * MAX_ROW_DEGREE;
 const MESSAGE_SEED: u32 = 785465u;
 const GENERATOR_LCG: u32 = 1u;
 
@@ -113,7 +111,7 @@ fn matrix_length() -> u32 {
 }
 
 fn row_base() -> u32 {
-    return select(0u, ROW_SET_WORDS, MATRIX_SLOT == 1u);
+    return select(0u, LDPC_ROW_SET_WORDS, MATRIX_SLOT == 1u);
 }
 
 fn publish_control(height: u32, rank: u32) {
@@ -127,7 +125,7 @@ fn publish_control(height: u32, rank: u32) {
     ldpc_params[LDPC_PARAM_TAIL_HEIGHT] = height;
     ldpc_params[LDPC_PARAM_TAIL_RANK] = rank;
     ldpc_params[LDPC_PARAM_TAIL_ROW_DEGREE] = payload_params[PAYLOAD_PARAM_WR];
-    ldpc_params[LDPC_PARAM_TAIL_ROW_BASE] = ROW_SET_WORDS;
+    ldpc_params[LDPC_PARAM_TAIL_ROW_BASE] = LDPC_ROW_SET_WORDS;
 }
 
 fn reject() {
@@ -389,7 +387,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         // rather than an ordinary outcome, and answering it by eliminating on
         // the device would hide exactly the defect worth seeing.
         if length == 0u || length > MAX_SUB || wc < MIN_COL_WEIGHT || wc >= wr ||
-            wr > MAX_ROW_WEIGHT || wr > MAX_ROW_DEGREE || wr < MIN_ROW_WEIGHT ||
+            wr > MAX_ROW_WEIGHT || wr < MIN_ROW_WEIGHT ||
             length % wr != 0u || base == 0u {
             if live != 0u {
                 reject();
@@ -445,7 +443,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     let output_base = row_base();
     let swaps = swap_count;
     for (var row = lane; row < height; row += WORKGROUP) {
-        var columns: array<u32, 16>;
+        var columns: array<u32, MAX_ROW_WEIGHT>;
         let source_row = scratch_load(ARRANGEMENT_BASE + row);
         for (var slot = 0u; slot < wr; slot += 1u) {
             var column = scratch_load(SOURCE_BASE + source_row * wr + slot);

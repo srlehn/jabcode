@@ -22,7 +22,10 @@ import (
 )
 
 func TestGPUMetadataPayloadParams(t *testing.T) {
-	for _, side := range []image.Point{image.Pt(21, 21), image.Pt(145, 145)} {
+	for _, side := range []image.Point{
+		image.Pt(spec.MinSideSize, spec.MinSideSize),
+		image.Pt(spec.MaxSideSize, spec.MaxSideSize),
+	} {
 		for _, variant := range []wire.Variant{wire.ISO23634, wire.CurrentC} {
 			params := gpuMetadataParams(side, variant)
 			word := func(index int) int {
@@ -62,7 +65,11 @@ func TestGPUMetadataStaticTablesRebuildHostParams(t *testing.T) {
 	variants := []wire.Variant{wire.ISO23634, wire.ISOHighColor, wire.CurrentC}
 	for _, variant := range variants {
 		profile := int(gpuMetadataProfile(variant))
-		for _, side := range []image.Point{image.Pt(21, 21), image.Pt(81, 85), image.Pt(145, 145)} {
+		for _, side := range []image.Point{
+			image.Pt(spec.MinSideSize, spec.MinSideSize),
+			image.Pt(81, 85),
+			image.Pt(spec.MaxSideSize, spec.MaxSideSize),
+		} {
 			got := make([]byte, gpuMetadataParamWords*4)
 			copy(got, static[profile*len(got):(profile+1)*len(got)])
 			put := func(word int, value uint32) {

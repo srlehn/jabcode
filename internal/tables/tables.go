@@ -314,6 +314,18 @@ var ModeSwitch = [7][16]int{
 // side-versions 1..32.
 var APNum = [32]int{2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9}
 
+// FirstAlignmentVersion is the smallest side version with alignment patterns
+// between its finder patterns: the first whose APNum exceeds the two finder
+// pattern positions every side has.
+var FirstAlignmentVersion = func() int {
+	for index, count := range APNum {
+		if count > 2 {
+			return index + 1
+		}
+	}
+	return len(APNum) + 1
+}()
+
 // APPos holds the finder/alignment pattern coordinates for side-versions 1..32.
 var APPos = [32][9]int{
 	{4, 18, 0, 0, 0, 0, 0, 0, 0},

@@ -491,14 +491,14 @@ func apWalkVersions(sideVersion int) []int {
 		if dir == -1 {
 			up++
 			nextVersion = up*dir + sideVersion
-			if nextVersion < 6 || nextVersion > 32 {
+			if nextVersion < tables.FirstAlignmentVersion || nextVersion > spec.MaxSideVersion {
 				dir, up, down = -dir, up-1, down+1
 				nextVersion = down*dir + sideVersion
 			}
 		} else {
 			down++
 			nextVersion = down*dir + sideVersion
-			if nextVersion < 6 || nextVersion > 32 {
+			if nextVersion < tables.FirstAlignmentVersion || nextVersion > spec.MaxSideVersion {
 				dir, down, up = -dir, down-1, up+1
 				nextVersion = up*dir + sideVersion
 			}
@@ -602,7 +602,7 @@ func confirmSideVersion(sideVersion, firstAPPos int) int {
 			k++
 		}
 		sign = -sign
-		if v < 6 || v > 32 {
+		if v < tables.FirstAlignmentVersion || v > spec.MaxSideVersion {
 			break
 		}
 	}
@@ -797,7 +797,8 @@ func sampleSymbolByAlignmentPattern(sample BlockSampler, locate alignmentSearche
 		}
 		return nil
 	}
-	if symbol.Meta.SideVersion.X < 6 && symbol.Meta.SideVersion.Y < 6 {
+	if symbol.Meta.SideVersion.X < tables.FirstAlignmentVersion &&
+		symbol.Meta.SideVersion.Y < tables.FirstAlignmentVersion {
 		if trace != nil {
 			trace.Reason = "side version has no alignment grid"
 		}

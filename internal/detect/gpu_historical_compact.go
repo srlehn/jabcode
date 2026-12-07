@@ -58,10 +58,6 @@ func gpuHistoricalCompactShaderSource(capacityWords int) string {
 		name  string
 		value int
 	}{
-		{"RESULT_WORDS", gpuPrimaryResultWords},
-		{"RESULT_HEADER_WORDS", gpuPrimaryResultHeaderWords},
-		{"RESULT_PALETTE_WORDS", gpuPrimaryResultPaletteMaxWords},
-		{"RESULT_PAYLOAD", gpuPrimaryResultPayload},
 		{"RESULT_PAYLOAD_WORDS", gpuPrimaryResultPayloadMaxWords},
 		{"RESULT_FAMILY_SLOTS", gpuPrimaryResultFamilySlots},
 		{"RESULT_SECOND_SLOTS", gpuPrimaryResultSecondSlots},

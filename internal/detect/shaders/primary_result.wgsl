@@ -4,15 +4,6 @@
 // only the metadata fields and palette bytes the host consumes.
 
 const WORKGROUP: u32 = 256u;
-const RESULT_MAGIC: u32 = 0x4A414252u;
-const RESULT_VERSION: u32 = 3u;
-
-const RESULT_HEADER_WORDS: u32 = 65u;
-const RESULT_PALETTE_WORDS: u32 = 384u;
-const RESULT_PAYLOAD: u32 = RESULT_HEADER_WORDS + RESULT_PALETTE_WORDS;
-const RESULT_DESCRIPTOR: u32 = 5706u;
-const RESULT_DESCRIPTOR_WORDS: u32 = 20u;
-const RESULT_WORDS: u32 = 5726u;
 
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_PAYLOAD_STATUS: u32 = 3u;

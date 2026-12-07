@@ -2,8 +2,6 @@
 // near alignment-pattern predictions. All queue cursors and symbol mappings
 // remain in resident control memory across the fixed command graph.
 
-const RESULT_MAGIC: u32 = 0x4A414252u;
-const RESULT_VERSION: u32 = 3u;
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_PAYLOAD_STATUS: u32 = 3u;
 const RESULT_NC: u32 = 5u;
@@ -14,7 +12,6 @@ const RESULT_PROFILE: u32 = 33u;
 const RESULT_DOCKED: u32 = 39u;
 const RESULT_PATTERNS: u32 = 40u;
 const RESULT_SECONDARY_STATE: u32 = 64u;
-const RESULT_HEADER_WORDS: u32 = 65u;
 const PATTERN_WORDS: u32 = 6u;
 
 const PROFILE_BSI: u32 = 3u;

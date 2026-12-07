@@ -128,9 +128,10 @@ func DecodeBSISecondaryMetadata(matrix *core.Bitmap, host, secondary *core.Decod
 		)
 	}
 
-	if secondary.Meta.SideVersion.X < 1 || secondary.Meta.SideVersion.X > 32 ||
-		secondary.Meta.SideVersion.Y < 1 || secondary.Meta.SideVersion.Y > 32 ||
-		secondary.Meta.ECL.X < 3 || secondary.Meta.ECL.X >= secondary.Meta.ECL.Y || secondary.Meta.ECL.Y > 35 {
+	if secondary.Meta.SideVersion.X < spec.MinSideVersion || secondary.Meta.SideVersion.X > spec.MaxSideVersion ||
+		secondary.Meta.SideVersion.Y < spec.MinSideVersion || secondary.Meta.SideVersion.Y > spec.MaxSideVersion ||
+		secondary.Meta.ECL.X < spec.MinColWeight || secondary.Meta.ECL.X >= secondary.Meta.ECL.Y ||
+		secondary.Meta.ECL.Y > spec.BSIMaxRowWeight {
 		return MetadataFailed
 	}
 	secondary.SideSize = image.Pt(

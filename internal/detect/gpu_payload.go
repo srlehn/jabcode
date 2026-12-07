@@ -13,6 +13,7 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/ecc"
+	"github.com/srlehn/jabcode/internal/ldpccatalog"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
@@ -505,7 +506,7 @@ func gpuPayloadShapeOf(request core.PayloadRequest) (gpuPayloadShape, error) {
 
 	bitsPerModule := symbol.Meta.NC + 1
 	wc, wr := symbol.Meta.ECL.X, symbol.Meta.ECL.Y
-	if wc < 3 || wc >= wr || wr > 11 {
+	if wc < ldpccatalog.MinColWeight || wc >= wr || wr > ldpccatalog.MaxRowWeight {
 		return shape, fmt.Errorf("jabcode: GPU payload ECC parameters are out of range")
 	}
 	layout := ecc.HardBlockSplit(request.DataModules*bitsPerModule, wc, wr)

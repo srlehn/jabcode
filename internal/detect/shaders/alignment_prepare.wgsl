@@ -3,9 +3,6 @@
 // finder control supplies the physical quad. No host-visible geometry sits
 // between those two pieces of evidence.
 
-const RESULT_MAGIC: u32 = 0x4A414252u;
-const RESULT_VERSION: u32 = 3u;
-const RESULT_WORDS: u32 = 5726u;
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_VERSION_X: u32 = 7u;
 const RESULT_VERSION_Y: u32 = 8u;
@@ -190,7 +187,7 @@ fn point(corner: u32) -> vec2<f32> {
 }
 
 fn side_for_version(version: u32) -> u32 {
-    return 17u + 4u * version;
+    return SIDE_BASE + SIDE_STEP * version;
 }
 
 fn walk_version(side_version: i32, target: u32) -> i32 {
@@ -207,7 +204,7 @@ fn walk_version(side_version: i32, target: u32) -> i32 {
         if direction == -1 {
             up += 1;
             next_version = up * direction + side_version;
-            if next_version < 6 || next_version > 32 {
+            if next_version < i32(FIRST_ALIGNMENT_VERSION) || next_version > i32(MAX_SIDE_VERSION) {
                 direction = -direction;
                 up -= 1;
                 down += 1;
@@ -216,7 +213,7 @@ fn walk_version(side_version: i32, target: u32) -> i32 {
         } else {
             down += 1;
             next_version = down * direction + side_version;
-            if next_version < 6 || next_version > 32 {
+            if next_version < i32(FIRST_ALIGNMENT_VERSION) || next_version > i32(MAX_SIDE_VERSION) {
                 direction = -direction;
                 down -= 1;
                 up += 1;
@@ -249,7 +246,7 @@ fn write_candidate(
     v: vec2<f32>,
     v_modules: f32,
 ) -> bool {
-    if version < 1 || version > 32 ||
+    if version < i32(MIN_SIDE_VERSION) || version > i32(MAX_SIDE_VERSION) ||
         !basis_valid(u, u_modules, v, v_modules) {
         return false;
     }
@@ -406,7 +403,7 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
             indirect[INDIRECT_INITIAL_Y] = initial_y;
             indirect[INDIRECT_CONFIRMED_X] = 0u;
             indirect[INDIRECT_CONFIRMED_Y] = 0u;
-            if (initial_x < 6u && initial_y < 6u) ||
+            if (initial_x < FIRST_ALIGNMENT_VERSION && initial_y < FIRST_ALIGNMENT_VERSION) ||
                 !prepare_x_confirmation(initial_x, initial_y) {
                 indirect[INDIRECT_STATE] = STATE_FAILED;
                 return;
@@ -428,15 +425,15 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     }
     if version_x < MIN_SIDE_VERSION || version_x > MAX_SIDE_VERSION ||
         version_y < MIN_SIDE_VERSION || version_y > MAX_SIDE_VERSION ||
-        (version_x < 6u && version_y < 6u) {
+        (version_x < FIRST_ALIGNMENT_VERSION && version_y < FIRST_ALIGNMENT_VERSION) {
         indirect[INDIRECT_STATE] = STATE_FAILED;
         return;
     }
     let n_ap_x = ap_num(version_x);
     let n_ap_y = ap_num(version_y);
     let cell_count = n_ap_x * n_ap_y;
-    let side_x = 17u + 4u * version_x;
-    let side_y = 17u + 4u * version_y;
+    let side_x = SIDE_BASE + SIDE_STEP * version_x;
+    let side_y = SIDE_BASE + SIDE_STEP * version_y;
     let width = sample[SAMPLE_WIDTH];
     let height = sample[SAMPLE_HEIGHT];
     if cell_count > MAX_CELLS || width == 0u || height == 0u {

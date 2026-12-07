@@ -22,7 +22,6 @@ const STAGE_PART2: u32 = 1u;
 const STAGE_PART3: u32 = 2u;
 const STAGE_FINISH: u32 = 3u;
 
-const RESULT_HEADER_WORDS: u32 = 65u;
 const RESULT_NC: u32 = 5u;
 const RESULT_COLORS: u32 = 6u;
 const RESULT_VERSION_X: u32 = 7u;
@@ -391,7 +390,7 @@ fn stage_finish() {
     let wr = record[RECORD_ECL_Y];
     if vx < MIN_SIDE_VERSION || vx > MAX_SIDE_VERSION ||
         vy < MIN_SIDE_VERSION || vy > MAX_SIDE_VERSION ||
-        wc < MIN_COL_WEIGHT || wc >= wr || wr > 35u {
+        wc < MIN_COL_WEIGHT || wc >= wr || wr > BSI_MAX_ROW_WEIGHT {
         record[RECORD_STATUS] = STATUS_ECC_ORDER;
     }
 }
