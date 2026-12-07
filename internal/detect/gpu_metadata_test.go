@@ -644,22 +644,49 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 	flipped := clean
 	flipped.Matrix = slices.Clone(clean.Matrix)
 	flipped.Matrix[start.Y*clean.SideSize.X+start.X] ^= 1
-	cases := []struct {
-		name        string
-		fixture     gpuPayloadFixture
-		corrections uint32
-	}{
-		{"clean", cleanFixture, 0},
-		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 1},
-	}
+	testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
+		{"clean", cleanFixture, 0, 0},
+		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 0, 1},
+	}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
+		if !got.PartIISyndromeOK {
+			t.Fatal("device walk left a Part II syndrome")
+		}
+		compareMetadataWalk(t, got, hostMetadataWalk(t, matrix, variant))
+	})
+}
 
+// gpuMetadataCountCase is one symbol of a correction-count test, with the
+// Part I and Part II corrections its device walk must report.
+type gpuMetadataCountCase struct {
+	name         string
+	fixture      gpuPayloadFixture
+	part1, part2 uint32
+}
+
+// testGPUMetadataCorrectionCounts walks each case on the device and holds the
+// correction counts in the metadata record to the case. A part's initial
+// syndrome must be nonzero exactly when it expects a correction, because a
+// corrected bit leaves a check unsatisfied and a clean codeword leaves none.
+// host then holds the walk to a host reading of the same sampled grid.
+func testGPUMetadataCorrectionCounts(
+	t *testing.T,
+	variant wire.Variant,
+	cases []gpuMetadataCountCase,
+	host func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk),
+) {
+	t.Helper()
+	width, height := 0, 0
+	for _, c := range cases {
+		width = max(width, c.fixture.frame.Width)
+		height = max(height, c.fixture.frame.Height)
+	}
 	device, err := vulki.Open()
 	if err != nil {
 		t.Skipf("Vulkan unavailable: %v", err)
 	}
 	t.Logf("Vulkan adapter: %s", device.Info().AdapterName)
-	width, height := cleanFixture.frame.Width, cleanFixture.frame.Height
-	input, err := device.NewBuffer(uint64(width) * uint64(height) * 4)
+	frameBytes := uint64(width) * uint64(height) * 4
+	input, err := device.NewBuffer(frameBytes)
 	if err != nil {
 		_ = device.Close()
 		t.Fatalf("allocate GPU metadata test input: %v", err)
@@ -681,20 +708,23 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 			t.Errorf("close GPU metadata test device: %v", err)
 		}
 	})
-	// The host comparison covers the derived palette fields too.
+	// The host comparisons may cover the derived palette fields too.
 	resident.metadataFetchDerived = true
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if err := input.Upload(c.fixture.frame.Pix); err != nil {
+			w, h := c.fixture.frame.Width, c.fixture.frame.Height
+			frame := make([]byte, frameBytes)
+			copy(frame, c.fixture.frame.Pix)
+			if err := input.Upload(frame); err != nil {
 				t.Fatalf("upload GPU metadata test input: %v", err)
 			}
-			if _, _, _, err := resident.Binarize(input, width, height, nil, false, 0); err != nil {
+			if _, _, _, err := resident.Binarize(input, w, h, nil, false, 0); err != nil {
 				t.Fatalf("resident GPU Binarize: %v", err)
 			}
 			pt := core.PerspectiveTransform(
 				c.fixture.quad[0], c.fixture.quad[1], c.fixture.quad[2], c.fixture.quad[3], c.fixture.side)
-			matrix, err := resident.SampleSymbol(width, height, pt, c.fixture.side, [3]core.PointF{})
+			matrix, err := resident.SampleSymbol(w, h, pt, c.fixture.side, [3]core.PointF{})
 			if err != nil {
 				t.Fatalf("GPU SampleSymbol: %v", err)
 			}
@@ -705,9 +735,8 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("device metadata walk: %v", err)
 			}
-			if got.Defaulted || got.Rejected || !got.PartIISyndromeOK {
-				t.Fatalf("device walk defaulted=%t rejected=%t Part II ok=%t",
-					got.Defaulted, got.Rejected, got.PartIISyndromeOK)
+			if got.Defaulted || got.Rejected {
+				t.Fatalf("device walk defaulted=%t rejected=%t", got.Defaulted, got.Rejected)
 			}
 			record := make([]byte, gpuMetadataRecordWords*4)
 			if err := resident.metadataRecord.Download(record); err != nil {
@@ -716,22 +745,26 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 			word := func(index int) uint32 {
 				return binary.LittleEndian.Uint32(record[index*4:])
 			}
-			if corrections := word(gpuMetadataRecordPart1Corrections); corrections != 0 {
-				t.Errorf("device Part I corrections = %d, want 0", corrections)
-			}
-			if corrections := word(gpuMetadataRecordPart2Corrections); corrections != c.corrections {
-				t.Errorf("device Part II corrections = %d, want %d", corrections, c.corrections)
-			}
-			// A corrected bit leaves at least one check unsatisfied before
-			// correction, and a clean codeword leaves none.
-			if initial := word(gpuMetadataRecordPart2Initial); (initial != 0) != (c.corrections != 0) {
-				t.Errorf("device Part II initial syndrome weight = %d with %d corrections",
-					initial, c.corrections)
+			for _, part := range []struct {
+				name                 string
+				initial, corrections int
+				want                 uint32
+			}{
+				{"Part I", gpuMetadataRecordPart1Initial, gpuMetadataRecordPart1Corrections, c.part1},
+				{"Part II", gpuMetadataRecordPart2Initial, gpuMetadataRecordPart2Corrections, c.part2},
+			} {
+				if corrections := word(part.corrections); corrections != part.want {
+					t.Errorf("device %s corrections = %d, want %d", part.name, corrections, part.want)
+				}
+				if initial := word(part.initial); (initial != 0) != (part.want != 0) {
+					t.Errorf("device %s initial syndrome weight = %d, want %d corrections",
+						part.name, initial, part.want)
+				}
 			}
 			if !resident.MaterializeGrid(matrix, gridReasonParitySeam) {
 				t.Fatal("could not materialize the sampled grid for the host walk")
 			}
-			compareMetadataWalk(t, got, hostMetadataWalk(t, matrix, variant))
+			host(t, matrix, got)
 		})
 	}
 }

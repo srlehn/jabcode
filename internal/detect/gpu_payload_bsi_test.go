@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"slices"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -13,6 +14,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -35,6 +37,42 @@ func TestGPUBSIPrimaryPayloadMatchesHost(t *testing.T) {
 			testGPUBSIPrimaryPayloadMatchesHost(t, tc.colors, tc.version)
 		})
 	}
+}
+
+// TestGPUBSIMetadataCorrectionCounts holds the historical metadata walk's
+// correction counts to a symbol with one known Part I error. A BSI Part I
+// module carries one bit as the palette's first or last colour, so moving the
+// first one to the other end is one codeword bit.
+func TestGPUBSIMetadataCorrectionCounts(t *testing.T) {
+	const colors = 8
+	clean, err := encode.Render(encode.Config{
+		Colors: colors, ModuleSize: 1, Format: wire.EncodeBSI, SymbolNumber: 1,
+	}, []byte("historical metadata corrections"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	flipped := clean
+	flipped.Matrix = slices.Clone(clean.Matrix)
+	at := spec.PrimaryMetadataY*clean.SideSize.X + spec.PrimaryMetadataX
+	if index := flipped.Matrix[at]; index != 0 && index != colors-1 {
+		t.Fatalf("first Part I module has palette index %d, not an end of the palette", index)
+	}
+	flipped.Matrix[at] = colors - 1 - flipped.Matrix[at]
+	testGPUMetadataCorrectionCounts(t, wire.BSI, []gpuMetadataCountCase{
+		{"clean", gpuPayloadFixtureOf(t, clean, colors, 0), 0, 0},
+		{"one Part I bit flipped", gpuPayloadFixtureOf(t, flipped, colors, 0), 1, 0},
+	}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
+		symbol := core.DecodedSymbol{WireVariant: wire.BSI}
+		if result := decode.DecodeBSIPrimary(matrix, &symbol); result != core.Success {
+			t.Fatalf("host BSI primary = %d", result)
+		}
+		if got.NC != symbol.Meta.NC || got.SideVersion != symbol.Meta.SideVersion ||
+			got.ECL != symbol.Meta.ECL || got.MaskType != symbol.Meta.MaskType {
+			t.Errorf("device NC %d version %v ECC %v mask %d, host NC %d version %v ECC %v mask %d",
+				got.NC, got.SideVersion, got.ECL, got.MaskType,
+				symbol.Meta.NC, symbol.Meta.SideVersion, symbol.Meta.ECL, symbol.Meta.MaskType)
+		}
+	})
 }
 
 func testGPUBSIPrimaryPayloadMatchesHost(t *testing.T, colors, version int) {
