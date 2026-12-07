@@ -275,8 +275,9 @@ are never recorded on a read the current family corrects. That download is a
 packed section a level, not the fixed batch: a device pass moves only the
 filled slots, each cut to its header, palette and successfully corrected
 payload, behind the family's decision. The section's size is fixed at record
-time; candidates that do not fit leave the level unjudged rather than cut. The
-pass runs beside
+time; when a level's candidates do not fit, the host downloads that level's
+whole historical batch, still resident, and reads the family from it rather
+than from a cut section. The pass runs beside
 the level routes rather than ahead of them. Where the current family located
 something, the levels go on to their CPU searches and a historical route reads
 the pass's answers; where it located nothing, each level waits for its own
