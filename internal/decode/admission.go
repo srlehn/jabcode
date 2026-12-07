@@ -8,28 +8,6 @@ import (
 	"github.com/srlehn/jabcode/internal/tables"
 )
 
-// Admission thresholds for observations whose metadata did not establish the
-// layout (default-mode fallback or failed metadata syndromes), measured on
-// the full capture-fixture set, real video frames, and the synthetic
-// degradation rows. Palette coherence is the primary discriminator: every
-// measured false observation (phantom quads, misgridded samples, wrong-mode
-// reads, background junk grids) reads palette copies disagreeing by at least
-// 2.0x their colour separation, while every true default-class grid stays at
-// or under 1.4x - including heavily blurred, screened and recompressed ones,
-// whose copies degrade in unison. Fixed-pattern agreement is only a sanity
-// floor: blur smears the contrasting finder layers into each other (a true
-// blurred v1 grid measured 0.59 while false observations reach 0.75), so it
-// cannot separate on its own. The separation floor rejects degenerate
-// all-alike palettes that a smooth surface could produce with agreeing
-// copies; it is the one threshold in raw RGB units (the dimmest measured
-// true palette separation is 37).
-const (
-	admitMaxPaletteRatio      = 1.7 // palette disagreement/separation ceiling
-	admitMinPaletteSeparation = 8.0 // collapsed-palette floor, raw RGB units
-	admitMinFixedAgreement    = 0.4 // fixed-pattern sanity floor
-	admitMinCheckedPatterns   = 20  // minimum classifiable fixed modules
-)
-
 // AdmitPayloadCorrection reports whether the observation is plausibly a
 // correctly sampled symbol worth spending payload correction on. A
 // non-default symbol whose metadata parts both satisfied their LDPC parity
@@ -49,28 +27,18 @@ func (obs *PrimaryObservation) AdmitPayloadCorrection() bool {
 	// into the resident correction submission.
 	if obs.trace == nil && obs.device != nil && obs.device.SupportsFixedPatternAdmission() {
 		disagreement, separation := obs.PaletteCoherence()
-		if !paletteAdmitted(disagreement, separation) {
+		if !core.PaletteAdmitted(disagreement, separation) {
 			return false
 		}
 		obs.deviceFixedAdmissionPending = true
 		return true
 	}
 	agree, checked := obs.FixedPatternAgreement()
-	if !fixedPatternsAdmitted(agree, checked) {
+	if !core.FixedPatternsAdmitted(uint64(agree), uint64(checked)) {
 		return false
 	}
 	disagreement, separation := obs.PaletteCoherence()
-	return paletteAdmitted(disagreement, separation)
-}
-
-func fixedPatternsAdmitted(agree, checked int) bool {
-	return checked >= admitMinCheckedPatterns &&
-		float64(agree) >= admitMinFixedAgreement*float64(checked)
-}
-
-func paletteAdmitted(disagreement, separation float64) bool {
-	return separation >= admitMinPaletteSeparation &&
-		disagreement <= admitMaxPaletteRatio*separation
+	return core.PaletteAdmitted(disagreement, separation)
 }
 
 // FixedPatternAgreement classifies the sampled modules whose colours the

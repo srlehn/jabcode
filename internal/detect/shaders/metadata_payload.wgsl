@@ -231,7 +231,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
             record[RECORD_PART2_SYNDROME] == 0u {
             admission = ADMISSION_OPEN;
         } else if (status == STATUS_OK || status == STATUS_DEFAULT) &&
-            palette.x >= 8.0 && palette.y <= 1.7 * palette.x {
+            palette.x >= ADMIT_MIN_PALETTE_SEPARATION &&
+            palette.y <= ADMIT_MAX_PALETTE_RATIO * palette.x {
             admission = ADMISSION_PENDING;
             payload[PAYLOAD_EVIDENCE_FLAGS] = EVIDENCE_FIXED_PATTERN;
         }

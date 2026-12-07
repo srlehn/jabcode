@@ -2,6 +2,40 @@ package core
 
 import "math"
 
+// Admission thresholds for a symbol whose metadata did not establish its
+// layout on parity alone: a default-mode symbol, or metadata whose checks
+// failed. Palette coherence is the discriminator: the embedded palette copies
+// of a true symbol degrade together and stay close relative to the palette's
+// colour separation, while a false observation's copies disagree. The
+// separation floor, the one threshold in raw RGB units, rejects an all-alike
+// palette that a smooth surface could produce with agreeing copies.
+// Fixed-pattern agreement is only a sanity floor, because blur mixes a true
+// symbol's contrasting finder layers. The host rule, the device evidence check
+// and the shaders all read these values.
+const (
+	AdmitMaxPaletteRatio      = 1.7 // palette disagreement per unit of separation
+	AdmitMinPaletteSeparation = 8.0 // raw RGB units
+	AdmitMinCheckedPatterns   = 20  // classifiable fixed modules
+	// The fixed-pattern floor is the fraction numerator/denominator of the
+	// checked modules, kept as integers so every copy computes it exactly.
+	AdmitFixedAgreementNumerator   = 2
+	AdmitFixedAgreementDenominator = 5
+)
+
+// FixedPatternsAdmitted reports whether enough format-fixed modules were
+// classified, and enough of them agree, to clear the fixed-pattern floor.
+func FixedPatternsAdmitted(agree, checked uint64) bool {
+	return checked >= AdmitMinCheckedPatterns &&
+		agree*AdmitFixedAgreementDenominator >= checked*AdmitFixedAgreementNumerator
+}
+
+// PaletteAdmitted reports whether the embedded palette copies are separable
+// and agree closely enough relative to their separation.
+func PaletteAdmitted(disagreement, separation float64) bool {
+	return separation >= AdmitMinPaletteSeparation &&
+		disagreement <= AdmitMaxPaletteRatio*separation
+}
+
 // PrimaryEvidence is the compact quantitative record behind one corrected
 // primary interpretation. A successful parser is deliberately absent: syntax
 // is an admission gate applied after this physical and correction evidence,
@@ -53,8 +87,8 @@ func (e PrimaryEvidence) Admitted() bool {
 		return false
 	}
 	if e.FixedPatternUsed {
-		if e.FixedChecks < 20 || e.FixedAgreements > e.FixedChecks ||
-			uint64(e.FixedAgreements)*5 < uint64(e.FixedChecks)*2 {
+		if e.FixedAgreements > e.FixedChecks ||
+			!FixedPatternsAdmitted(uint64(e.FixedAgreements), uint64(e.FixedChecks)) {
 			return false
 		}
 	}

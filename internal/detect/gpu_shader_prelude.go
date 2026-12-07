@@ -4,8 +4,10 @@ package detect
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/ldpccatalog"
 	"github.com/srlehn/jabcode/internal/spec"
@@ -15,8 +17,8 @@ import (
 // gpuShaderPrelude declares, for every compiled shader, the values Go owns:
 // symbol geometry, the metadata and message code bounds, the metadata
 // parameter and record layouts, the payload parameters placed after the
-// palette, the catalog layout, the result record's size and format, and the
-// LDPC correction buffer layout.
+// palette, the catalog layout, the result record's size and format, the
+// LDPC correction buffer layout, and the admission thresholds.
 // A shader uses these names and never declares them, so a stale copy fails as
 // a redeclaration instead of reading the wrong word.
 var gpuShaderPrelude = func() string {
@@ -118,8 +120,25 @@ var gpuShaderPrelude = func() string {
 		{"EVIDENCE_SOFT_USED", gpuLDPCEvidenceBase + gpuLDPCEvidenceSoftUsed},
 		{"EVIDENCE_SOFT_RESIDUAL", gpuLDPCEvidenceBase + gpuLDPCEvidenceSoftResidual},
 		{"EVIDENCE_SOFT_ITERATIONS", gpuLDPCEvidenceBase + gpuLDPCEvidenceSoftIterations},
+
+		{"ADMIT_MIN_CHECKED_PATTERNS", core.AdmitMinCheckedPatterns},
+		{"ADMIT_FIXED_AGREEMENT_NUMERATOR", core.AdmitFixedAgreementNumerator},
+		{"ADMIT_FIXED_AGREEMENT_DENOMINATOR", core.AdmitFixedAgreementDenominator},
 	} {
 		fmt.Fprintf(&prelude, "const %s: u32 = %du;\n", constant.name, constant.value)
+	}
+	for _, constant := range []struct {
+		name  string
+		value float64
+	}{
+		{"ADMIT_MAX_PALETTE_RATIO", core.AdmitMaxPaletteRatio},
+		{"ADMIT_MIN_PALETTE_SEPARATION", core.AdmitMinPaletteSeparation},
+	} {
+		literal := strconv.FormatFloat(constant.value, 'f', -1, 32)
+		if !strings.Contains(literal, ".") {
+			literal += ".0"
+		}
+		fmt.Fprintf(&prelude, "const %s: f32 = %s;\n", constant.name, literal)
 	}
 	return prelude.String()
 }()

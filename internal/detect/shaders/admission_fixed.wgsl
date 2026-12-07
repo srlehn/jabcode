@@ -283,7 +283,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         let checked = checks[0];
         params[PARAM_FIXED_AGREEMENTS] = agree;
         params[PARAM_FIXED_CHECKS] = checked;
-        let admitted = checked >= 20u && agree * 5u >= checked * 2u;
+        let admitted = checked >= ADMIT_MIN_CHECKED_PATTERNS &&
+            agree * ADMIT_FIXED_AGREEMENT_DENOMINATOR >= checked * ADMIT_FIXED_AGREEMENT_NUMERATOR;
         if admitted {
             params[PARAM_ADMISSION] = 0u;
             ldpc_params[LDPC_PARAM_ADMISSION] = 0u;

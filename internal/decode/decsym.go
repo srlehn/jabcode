@@ -544,7 +544,7 @@ func (obs *PrimaryObservation) correctPayloadOnDevice() (int, bool) {
 		if obs.deviceFixedAdmissionPending {
 			obs.deviceFixedAdmissionPending = false
 			agree, checked := obs.FixedPatternAgreement()
-			if !fixedPatternsAdmitted(agree, checked) {
+			if !core.FixedPatternsAdmitted(uint64(agree), uint64(checked)) {
 				return core.Failure, true
 			}
 		}
