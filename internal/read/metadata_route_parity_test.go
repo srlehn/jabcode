@@ -20,10 +20,11 @@ import (
 
 // TestMetadataErrorReadsAlikeOnBothRoutes holds the CPU and GPU routes to the
 // same status and payload for a symbol with one error at each position of its
-// Part I and Part II metadata codewords, on every compiled wire with explicit
-// primary metadata. A part that ends with failing checks goes to the palette
-// and fixed-pattern admission on both routes, so neither route may read a
-// symbol the other refuses.
+// Part I and Part II metadata codewords, on the compiled current-family wires.
+// A part that ends with failing checks goes to the palette and fixed-pattern
+// admission on both routes, so neither route may read a symbol the other
+// refuses. Each position's outcome is pinned as well, so a rule that refused
+// on both routes alike would still fail the test.
 func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 	formats := []wire.Encoding{wire.EncodeISO23634}
 	if currentCReadEnabled {
@@ -39,13 +40,33 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 	}
 }
 
+// fails lists, per wire, the positions whose one error neither route reads on
+// the test symbol: the metadata code leaves the error uncorrected or corrects
+// it to another reading, and no admission saves the payload.
+var fails = map[wire.Variant]map[string]bool{
+	wire.ISO23634: {
+		"part1/bit3": true, "part1/bit4": true, "part1/bit5": true,
+		"part2/bit11": true, "part2/bit12": true, "part2/bit14": true,
+		"part2/bit30": true, "part2/bit32": true, "part2/bit35": true,
+	},
+	wire.CurrentC: {
+		"part1/bit4": true, "part1/bit5": true,
+		"part2/bit1": true, "part2/bit14": true, "part2/bit22": true,
+	},
+}
+
 func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding) {
 	const colors = 8
+	payload := bytes.Repeat([]byte("route parity "), 3)
 	rendered, err := encode.Render(encode.Config{
 		Colors: colors, ModuleSize: 1, ECCLevel: 10, SymbolNumber: 1, Format: format,
-	}, bytes.Repeat([]byte("route parity "), 3))
+	}, payload)
 	if err != nil {
 		t.Fatalf("render: %v", err)
+	}
+	want := payload
+	if format.Variant() == wire.ISO23634 {
+		want = append([]byte("]j1"), payload...)
 	}
 	clean := metadataParityImage(rendered, rendered.Matrix)
 	bounds := clean.Bounds()
@@ -98,6 +119,12 @@ func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding)
 			}
 			if (cpuErr == nil) != (gpuErr == nil) || !bytes.Equal(cpu, gpu) {
 				t.Fatalf("CPU read %q (err %v), GPU read %q (err %v)", cpu, cpuErr, gpu, gpuErr)
+			}
+			if wantFail := fails[format.Variant()][c.name]; (cpuErr != nil) != wantFail {
+				t.Fatalf("both routes decoded=%v, want %v", cpuErr == nil, !wantFail)
+			}
+			if cpuErr == nil && !bytes.Equal(cpu, want) {
+				t.Fatalf("both routes read %q, want %q", cpu, want)
 			}
 			// A read both routes decode is answered on the same rung: a device
 			// that refused the reading would leave it to a later host search,
