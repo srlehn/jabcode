@@ -46,32 +46,21 @@ type gpuDecodeKernels struct {
 	// The pivot catalog and the alignment-pattern tables are image-independent,
 	// generator-static and read-only, so one device-wide copy serves every route
 	// context. Neither crosses in a transfer of its own: the first frame upload
-	// carries both behind the pixels and a device-side scatter moves them into
-	// the buffers the kernels bind. The scatter is what whole-buffer binding
-	// costs - a kernel cannot be pointed at a range of the frame allocation - and
-	// it stays on the device, so the host boundary is crossed once.
+	// writes both straight into the buffers the kernels bind, as further regions
+	// of its one staging batch, so the host boundary is crossed once.
 	staticMu         sync.Mutex
 	staticReserved   bool
 	catalogBuffer    *vulki.Buffer
 	alignTableBuffer *vulki.Buffer
-	// staticBlock is what the device is still owed, and staticScatter says where
-	// each of its regions lands. Both are cleared once the device holds them.
-	staticBlock   []byte
-	staticScatter []gpuStaticRegion
+	// staticPending is what the device is still owed. Its regions read the
+	// compiled-in catalogs in place. It is cleared once the device holds them.
+	staticPending []vulki.UploadRegion
 }
 
-// gpuStaticRegion places one image-independent region inside the tail a frame
-// upload carries, so a device-side copy can move it to the buffer that binds it.
-type gpuStaticRegion struct {
-	destination *vulki.Buffer
-	offset      uint64
-	size        uint64
-}
-
-// reserveStaticResidency allocates the device-wide static buffers and assembles
-// the block the next frame upload has to carry. It moves no bytes, so a
-// workspace prepares it before the image exists; the base canvas level sizes its
-// allocation from it.
+// reserveStaticResidency allocates the device-wide static buffers and plans the
+// regions the next frame upload has to carry. It moves no bytes, so a workspace
+// prepares it before the image exists; the canvas ladder sizes its upload
+// reservation from it.
 func (set *gpuDecodeKernels) reserveStaticResidency() error {
 	if set == nil || set.device == nil {
 		return fmt.Errorf("jabcode: GPU kernel set is closed")
@@ -85,9 +74,13 @@ func (set *gpuDecodeKernels) reserveStaticResidencyLocked() error {
 	if set.staticReserved {
 		return nil
 	}
-	catalog := ldpccatalog.Combined()
+	segments := ldpccatalog.Combined()
 	tables := gpuAlignmentTableBytes()
-	catalogBuffer, err := set.device.NewBuffer(uint64(len(catalog)))
+	catalogSize := uint64(0)
+	for _, segment := range segments {
+		catalogSize += uint64(len(segment))
+	}
+	catalogBuffer, err := set.device.NewBuffer(catalogSize)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU LDPC catalog: %w", err)
 	}
@@ -96,58 +89,68 @@ func (set *gpuDecodeKernels) reserveStaticResidencyLocked() error {
 		_ = catalogBuffer.Close()
 		return fmt.Errorf("jabcode: allocate GPU alignment tables: %w", err)
 	}
-	block := make([]byte, 0, len(catalog)+len(tables))
-	block = append(block, catalog...)
-	block = append(block, tables...)
+	pending := make([]vulki.UploadRegion, 0, len(segments)+1)
+	offset := uint64(0)
+	for _, segment := range segments {
+		pending = append(pending, vulki.UploadRegion{Buffer: catalogBuffer, Offset: offset, Data: segment})
+		offset += uint64(len(segment))
+	}
+	pending = append(pending, vulki.UploadRegion{Buffer: alignBuffer, Data: tables})
 	set.catalogBuffer = catalogBuffer
 	set.alignTableBuffer = alignBuffer
-	set.staticBlock = block
-	set.staticScatter = []gpuStaticRegion{
-		{destination: catalogBuffer, size: uint64(len(catalog))},
-		{destination: alignBuffer, offset: uint64(len(catalog)), size: uint64(len(tables))},
-	}
+	set.staticPending = pending
 	set.staticReserved = true
 	return nil
 }
 
-// staticResidencyBytes reports how much room a frame upload must leave behind
-// its pixels, and is zero once the device holds the block.
+// gpuUploadBytes is how many bytes a batch of upload regions moves.
+func gpuUploadBytes(regions []vulki.UploadRegion) int {
+	total := 0
+	for _, region := range regions {
+		total += len(region.Data)
+	}
+	return total
+}
+
+// staticResidencyBytes reports how much a frame upload carries beyond its
+// pixels, and is zero once the device holds the static buffers.
 func (set *gpuDecodeKernels) staticResidencyBytes() uint64 {
 	if set == nil {
 		return 0
 	}
 	set.staticMu.Lock()
 	defer set.staticMu.Unlock()
-	return uint64(len(set.staticBlock))
+	return uint64(gpuUploadBytes(set.staticPending))
 }
 
-// pendingStaticResidency returns the block a frame upload must append to its
-// pixels and where each region lands, or nil once the device holds it.
-func (set *gpuDecodeKernels) pendingStaticResidency() ([]byte, []gpuStaticRegion) {
+// pendingStaticResidency returns the regions a frame upload must carry beside
+// its pixels, or nil once the device holds them.
+func (set *gpuDecodeKernels) pendingStaticResidency() []vulki.UploadRegion {
 	if set == nil {
-		return nil, nil
+		return nil
 	}
 	set.staticMu.Lock()
 	defer set.staticMu.Unlock()
-	return set.staticBlock, set.staticScatter
+	return set.staticPending
 }
 
-// commitStaticResidency releases the block once the upload that carried it has
-// completed on the device. Two ladders racing to carry it write identical bytes,
-// so the claim needs no exclusion beyond this.
+// commitStaticResidency releases the regions once the upload that carried them
+// has completed on the device. Two ladders racing to carry them write identical
+// bytes, so the claim needs no exclusion beyond this.
 func (set *gpuDecodeKernels) commitStaticResidency() {
 	if set == nil {
 		return
 	}
 	set.staticMu.Lock()
 	defer set.staticMu.Unlock()
-	set.staticBlock, set.staticScatter = nil, nil
+	set.staticPending = nil
 }
 
-// fillStaticResidency sends the block on its own, for a kernel set with no
-// canvas ladder in front of it and therefore no frame upload to ride. The decode
-// route never reaches it, and the census names it separately so a route falling
-// into it is a visible extra transfer rather than an invisible one.
+// fillStaticResidency sends the static buffers on their own, for a kernel set
+// with no canvas ladder in front of it and therefore no frame upload to ride.
+// The decode route never reaches it, and the census names it separately so a
+// route falling into it is a visible extra transfer rather than an invisible
+// one.
 func (set *gpuDecodeKernels) fillStaticResidency() error {
 	if set == nil || set.device == nil {
 		return fmt.Errorf("jabcode: GPU kernel set is closed")
@@ -157,18 +160,15 @@ func (set *gpuDecodeKernels) fillStaticResidency() error {
 	if err := set.reserveStaticResidencyLocked(); err != nil {
 		return err
 	}
-	if set.staticBlock == nil {
-		return nil
-	}
-	for _, region := range set.staticScatter {
-		if err := region.destination.Upload(
-			set.staticBlock[region.offset : region.offset+region.size],
-		); err != nil {
-			return fmt.Errorf("jabcode: upload GPU static device block: %w", err)
+	for _, region := range set.staticPending {
+		if err := region.Buffer.UploadAt(region.Offset, region.Data); err != nil {
+			return fmt.Errorf("jabcode: upload GPU static device buffers: %w", err)
 		}
 	}
-	phaseprobe.Count("upload.static_block_unladdered", len(set.staticBlock))
-	set.staticBlock, set.staticScatter = nil, nil
+	if len(set.staticPending) > 0 {
+		phaseprobe.Count("upload.static_block_unladdered", gpuUploadBytes(set.staticPending))
+	}
+	set.staticPending = nil
 	return nil
 }
 
@@ -1397,7 +1397,7 @@ func (set *gpuDecodeKernels) Close() error {
 	catalog := set.catalogBuffer
 	alignTables := set.alignTableBuffer
 	set.catalogBuffer, set.alignTableBuffer = nil, nil
-	set.staticBlock, set.staticScatter = nil, nil
+	set.staticPending = nil
 	// Clearing the reservation makes a request after Close fail on the closed
 	// device rather than hand back the nil buffers left behind.
 	set.staticReserved = false

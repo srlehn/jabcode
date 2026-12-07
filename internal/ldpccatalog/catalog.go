@@ -156,33 +156,30 @@ func blob(g Generator) []byte { return catalogBytes(g) }
 
 // Combined is every compiled catalog behind one prefix, as the device receives
 // it: magic, format, then one base word per generator giving the word offset of
-// that generator's catalog, or zero where the build does not carry it.
+// that generator's catalog, or zero where the build does not carry it. The
+// device buffer is the concatenation of the returned segments. The catalogs are
+// returned as compiled in rather than assembled, so an upload reads them in
+// place instead of through a host copy.
 //
 // One buffer rather than one per generator is what lets the device select a
 // generator by indexing rather than by binding a second resource, and it is what
 // lets the whole catalog ride a single device allocation.
-func Combined() []byte {
-	parts := [Generators][]byte{blob(GeneratorISO), blob(GeneratorLCG)}
-	bases := [Generators]uint32{}
-	at := PrefixWords * 4
-	for g, part := range parts {
-		if len(part) == 0 || !Wellformed(Generator(g)) {
+func Combined() [][]byte {
+	prefix := make([]byte, PrefixWords*4)
+	binary.LittleEndian.PutUint32(prefix[0:], Magic)
+	binary.LittleEndian.PutUint32(prefix[4:], FormatMajor)
+	segments := [][]byte{prefix}
+	at := len(prefix)
+	for g := range Generator(Generators) {
+		part := blob(g)
+		if len(part) == 0 || !Wellformed(g) {
 			continue
 		}
-		bases[g] = uint32(at / 4)
+		binary.LittleEndian.PutUint32(prefix[(2+int(g))*4:], uint32(at/4))
+		segments = append(segments, part)
 		at += len(part)
 	}
-
-	out := make([]byte, at)
-	binary.LittleEndian.PutUint32(out[0:], Magic)
-	binary.LittleEndian.PutUint32(out[4:], FormatMajor)
-	for g, base := range bases {
-		binary.LittleEndian.PutUint32(out[(2+g)*4:], base)
-		if base != 0 {
-			copy(out[base*4:], parts[g])
-		}
-	}
-	return out
+	return segments
 }
 
 // Wellformed reports whether a catalog is present and its header describes the

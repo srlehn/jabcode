@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/ecc"
@@ -38,7 +39,7 @@ func TestGPULDPCMatrixCatalogIsAvailable(t *testing.T) {
 	if !ldpccatalog.Wellformed(ldpccatalog.GeneratorISO) {
 		t.Fatal("no ISO pivot catalog is compiled in")
 	}
-	combined := ldpccatalog.Combined()
+	combined := bytes.Join(ldpccatalog.Combined(), nil)
 	if len(combined) < len(ldpccatalog.Blob(ldpccatalog.GeneratorISO)) {
 		t.Fatalf("combined catalog is %d bytes, smaller than the ISO catalog alone", len(combined))
 	}
