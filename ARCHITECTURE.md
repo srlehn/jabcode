@@ -291,17 +291,21 @@ likewise waits for the levels it returned attempts for. No message parser,
 integrity field or verification pass is added, and the corrected bits still
 return in the fixed result batches.
 
-**The transfers that remain are violations of the transfer contract, not
-permitted behaviour.** The contract for the device decode route is one
-host-to-device upload and one compact device-to-host download per image, with
-no exemption for a failed decode, a fallback route, a diagnostic route or
-initialization. What still crosses is the scan's arrival-order records, the
-packed binary masks, the finder-neighborhood and pitch reductions, and the
-pixels a host fallback or diagnostics materializes after the fact - the packed
-masks expand into byte masks lazily, only when a fallback walk, a vertical scan
-or diagnostics reads mask pixels. Each of these exists because a host stage
-still consumes it, and each disappears when that stage moves onto the device.
-Treat them as the remaining work, not as design.
+**The transfer contract.** The device decode route owes one host-to-device
+upload and one compact device-to-host download per image, with no exemption for
+a fallback route, a diagnostic route or initialization. One case may add more:
+a read whose whole current pyramid corrected nothing may add the historical
+pass's compact download, plus the whole historical batch of a level whose
+packed section overflowed. **Every other transfer is a violation of the
+contract, not permitted behaviour.** What can still cross, on a route that
+reaches a host stage, is the scan's arrival-order records, the packed binary
+masks, the finder-neighborhood and pitch reductions, and the pixels a host
+fallback or diagnostics materializes after the fact - the packed masks expand
+into byte masks lazily, only when a fallback walk, a vertical scan or
+diagnostics reads mask pixels. Each of these exists because a host stage still
+consumes it, and each disappears when that stage moves onto the device. The
+fixed-fixture census reaches none of them today. Treat them as the remaining
+work, not as design.
 Routes run concurrently: each leases a route context sized for its
 canvas from the workspace pool, owning the parameter buffer, binding sets,
 resident binarizer and finder-pass preparer it mutates, while the device, the
