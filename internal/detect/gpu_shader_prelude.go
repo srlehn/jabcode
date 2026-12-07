@@ -13,9 +13,10 @@ import (
 )
 
 // gpuShaderPrelude declares, for every compiled shader, the values Go owns:
-// symbol geometry, the message code bounds, the catalog layout, the result
-// record's size and format, and the LDPC correction buffer layout. A shader uses these names and never declares them,
-// so a stale copy fails as a redeclaration instead of reading the wrong word.
+// symbol geometry, the metadata and message code bounds, the catalog layout,
+// the result record's size and format, and the LDPC correction buffer layout.
+// A shader uses these names and never declares them, so a stale copy fails as
+// a redeclaration instead of reading the wrong word.
 var gpuShaderPrelude = func() string {
 	var prelude strings.Builder
 	for _, constant := range []struct {
@@ -32,6 +33,7 @@ var gpuShaderPrelude = func() string {
 		{"MAX_PALETTE_BYTES", spec.MaxPaletteBytes},
 		{"FIRST_ALIGNMENT_VERSION", tables.FirstAlignmentVersion},
 
+		{"ERROR_CORRECTION_BITS", spec.ErrorCorrectionBits},
 		{"MIN_COL_WEIGHT", ldpccatalog.MinColWeight},
 		{"MIN_ROW_WEIGHT", ldpccatalog.MinRowWeight},
 		{"MAX_ROW_WEIGHT", ldpccatalog.MaxRowWeight},

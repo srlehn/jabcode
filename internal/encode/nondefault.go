@@ -28,19 +28,19 @@ func optimalECC(capacity, netDataLength int, wcwr *[2]int) {
 func (e *encoder) encodePrimaryMetadata() {
 	// Ports encodePrimaryMetadata in encoder.c.
 	s := &e.symbols[0]
-	const vLen, eLen, mskLen = 10, 6, 3
+	const vLen, eLen, mskLen = 10, spec.ErrorCorrectionBits, 3
 	nc := spec.Log2Int(e.colors) - 1
 	v := ((spec.SizeToVersion(s.sideSize.X) - 1) << 5) + (spec.SizeToVersion(s.sideSize.Y) - 1)
-	e1 := s.wcwr[0] - 3
-	e2 := s.wcwr[1] - 4
+	e1 := s.wcwr[0] - spec.MinColWeight
+	e2 := s.wcwr[1] - spec.MinRowWeight
 
 	partI := make([]byte, spec.PrimaryMetadataPart1Length/2)
 	writeBits(partI, nc, 0, len(partI))
 
 	partII := make([]byte, spec.PrimaryMetadataPart2Length/2)
 	writeBits(partII, v, 0, vLen)
-	writeBits(partII, e1, vLen, 3)
-	writeBits(partII, e2, vLen+3, 3)
+	writeBits(partII, e1, vLen, eLen/2)
+	writeBits(partII, e2, vLen+eLen/2, eLen/2)
 	writeBits(partII, spec.DefaultMaskingReference, vLen+eLen, mskLen)
 
 	encI := ecc.EncodeLDPCVariant(partI, 2, -1, e.format.Variant())
@@ -53,13 +53,13 @@ func (e *encoder) encodePrimaryMetadata() {
 func (e *encoder) updatePrimaryMetadataPartII(maskRef int) {
 	// Ports updatePrimaryMetadataPartII in encoder.c.
 	s := &e.symbols[0]
-	const vLen, eLen, mskLen = 10, 6, 3
+	const vLen, eLen, mskLen = 10, spec.ErrorCorrectionBits, 3
 	v := ((spec.SizeToVersion(s.sideSize.X) - 1) << 5) + (spec.SizeToVersion(s.sideSize.Y) - 1)
 
 	partII := make([]byte, spec.PrimaryMetadataPart2Length/2)
 	writeBits(partII, v, 0, vLen)
-	writeBits(partII, s.wcwr[0]-3, vLen, 3)
-	writeBits(partII, s.wcwr[1]-4, vLen+3, 3)
+	writeBits(partII, s.wcwr[0]-spec.MinColWeight, vLen, eLen/2)
+	writeBits(partII, s.wcwr[1]-spec.MinRowWeight, vLen+eLen/2, eLen/2)
 	writeBits(partII, maskRef, vLen+eLen, mskLen)
 
 	encII := ecc.EncodeLDPCVariant(partII, 2, -1, e.format.Variant())

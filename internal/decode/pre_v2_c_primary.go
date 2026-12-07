@@ -243,9 +243,10 @@ func decodePreV2CPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol
 		symbol.Meta.SideVersion.Y = preV2CBitsValue(part3Decoded[half:versionLength]) + 1
 	}
 	bitIndex += versionLength
-	symbol.Meta.ECL.X = preV2CBitsValue(part3Decoded[bitIndex:bitIndex+3]) + 3
-	bitIndex += 3
-	symbol.Meta.ECL.Y = preV2CBitsValue(part3Decoded[bitIndex:bitIndex+3]) + 4
+	const halfECL = spec.ErrorCorrectionBits / 2
+	symbol.Meta.ECL.X = preV2CBitsValue(part3Decoded[bitIndex:bitIndex+halfECL]) + spec.MinColWeight
+	bitIndex += halfECL
+	symbol.Meta.ECL.Y = preV2CBitsValue(part3Decoded[bitIndex:bitIndex+halfECL]) + spec.MinRowWeight
 	symbol.Meta.DockedPosition = 0
 	symbol.Meta.DefaultMode = false
 	symbol.SideSize = image.Pt(

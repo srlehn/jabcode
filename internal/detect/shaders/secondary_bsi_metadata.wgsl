@@ -381,8 +381,8 @@ fn stage_finish() {
         }
         let net_length = gross / 2u;
         let half = net_length / 2u;
-        record[RECORD_ECL_X] = message_field(0u, half) + 3u;
-        record[RECORD_ECL_Y] = message_field(half, half) + 4u;
+        record[RECORD_ECL_X] = message_field(0u, half) + MIN_COL_WEIGHT;
+        record[RECORD_ECL_Y] = message_field(half, half) + MIN_ROW_WEIGHT;
     }
     let vx = record[RECORD_VERSION_X];
     let vy = record[RECORD_VERSION_Y];

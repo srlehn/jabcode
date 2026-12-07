@@ -37,7 +37,7 @@ const (
 	// MinColWeight and MaxRowWeight bound the ECC parameters a symbol may name.
 	MinColWeight = spec.MinColWeight
 	MinRowWeight = spec.MinRowWeight
-	MaxRowWeight = 11
+	MaxRowWeight = spec.MaxRowWeight
 
 	// MaxSubBlocks is how many sub-blocks the longest codeword splits into.
 	MaxSubBlocks = spec.MaxCodewordBits/ecc.SubBlockLimit + 1

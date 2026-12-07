@@ -169,8 +169,8 @@ func decodeBSIPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol, d
 	bitIndex += versionLength
 	halfECL := eclLength / 2
 	symbol.Meta.ECL = image.Pt(
-		bsiBitsValue(part3Decoded[bitIndex:bitIndex+halfECL])+3,
-		bsiBitsValue(part3Decoded[bitIndex+halfECL:bitIndex+eclLength])+4,
+		bsiBitsValue(part3Decoded[bitIndex:bitIndex+halfECL])+spec.MinColWeight,
+		bsiBitsValue(part3Decoded[bitIndex+halfECL:bitIndex+eclLength])+spec.MinRowWeight,
 	)
 	bitIndex += eclLength
 	symbol.Meta.DockedPosition = 0

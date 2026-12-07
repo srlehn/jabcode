@@ -687,10 +687,10 @@ fn stage_finish() {
         version_y = message_field(half, half) + 1u;
     }
     let ecl_offset = version_length;
-    var ecl_half = 3u;
+    var ecl_half = ERROR_CORRECTION_BITS / 2u;
     if params[PARAM_PROFILE] == PROFILE_BSI { ecl_half = vf + 5u; }
-    let ecl_x = message_field(ecl_offset, ecl_half) + 3u;
-    let ecl_y = message_field(ecl_offset + ecl_half, ecl_half) + 4u;
+    let ecl_x = message_field(ecl_offset, ecl_half) + MIN_COL_WEIGHT;
+    let ecl_y = message_field(ecl_offset + ecl_half, ecl_half) + MIN_ROW_WEIGHT;
     var docked = 0u;
     if params[PARAM_PROFILE] == PROFILE_BSI && sf != 0u {
         docked = message_field(ecl_offset + ecl_half * 2u, 4u);

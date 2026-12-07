@@ -44,18 +44,25 @@ func ValidSideSize(s int) bool {
 
 // The E metadata field stores wc-MinColWeight in its first half and
 // wr-MinRowWeight in its second, so these are the smallest weights a symbol
-// can state.
+// can state, and the field's width fixes the largest.
 const (
 	MinColWeight = 3
 	MinRowWeight = 4
 )
 
+// ErrorCorrectionBits is the width of the ISO E metadata field.
+const ErrorCorrectionBits = 6
+
+// MaxRowWeight is the largest row weight the ISO E field can state.
+const MaxRowWeight = 1<<(ErrorCorrectionBits/2) - 1 + MinRowWeight
+
 // bsiMinErrorCorrectionBits is the narrowest BSI E field, the width the
 // smallest symbols carry.
 const bsiMinErrorCorrectionBits = 10
 
-// BSIMaxRowWeight is the largest row weight every BSI symbol can state: the
-// largest value the second half of the narrowest E field holds.
+// BSIMaxRowWeight bounds the row weight decoded from BSI metadata: the most
+// the narrowest E field can state. It is a plausibility check on what a reader
+// accepts, not the range conforming BSI encoders write, which is far smaller.
 const BSIMaxRowWeight = 1<<(bsiMinErrorCorrectionBits/2) - 1 + MinRowWeight
 
 // BSIErrorCorrectionBitLength returns the width of the BSI E metadata field

@@ -212,8 +212,8 @@ func (e *encoder) encodeBSIPrimaryMetadata(maskReference int) []byte {
 		writeBits(part3, version.Y-1, half, half)
 	}
 	halfECL := eclLength / 2
-	writeBits(part3, s.wcwr[0]-3, versionLength, halfECL)
-	writeBits(part3, s.wcwr[1]-4, versionLength+halfECL, halfECL)
+	writeBits(part3, s.wcwr[0]-spec.MinColWeight, versionLength, halfECL)
+	writeBits(part3, s.wcwr[1]-spec.MinRowWeight, versionLength+halfECL, halfECL)
 	if docked {
 		for position, secondary := range s.docked {
 			if secondary > 0 {

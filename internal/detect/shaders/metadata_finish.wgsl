@@ -15,7 +15,6 @@ const STATUS_SIZE_MISMATCH: u32 = 4u;
 const STATUS_ECC_ORDER: u32 = 5u;
 
 const VERSION_BITS: u32 = 10u;
-const ECC_BITS: u32 = 6u;
 
 const PARAM_SIDE_X: u32 = 0u;
 const PARAM_SIDE_Y: u32 = 1u;
@@ -60,9 +59,10 @@ fn main() {
 
     let version_x = message_field(0u, VERSION_BITS / 2u) + 1u;
     let version_y = message_field(VERSION_BITS / 2u, VERSION_BITS / 2u) + 1u;
-    let ecl_x = message_field(VERSION_BITS, ECC_BITS / 2u) + 3u;
-    let ecl_y = message_field(VERSION_BITS + ECC_BITS / 2u, ECC_BITS / 2u) + 4u;
-    let mask = message_field(VERSION_BITS + ECC_BITS, 3u);
+    let ecl_x = message_field(VERSION_BITS, ERROR_CORRECTION_BITS / 2u) + MIN_COL_WEIGHT;
+    let ecl_y = message_field(VERSION_BITS + ERROR_CORRECTION_BITS / 2u, ERROR_CORRECTION_BITS / 2u) +
+        MIN_ROW_WEIGHT;
+    let mask = message_field(VERSION_BITS + ERROR_CORRECTION_BITS, 3u);
 
     record[RECORD_SIDE_VERSION_X] = version_x;
     record[RECORD_SIDE_VERSION_Y] = version_y;

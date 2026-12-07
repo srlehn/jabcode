@@ -123,8 +123,8 @@ func DecodeBSISecondaryMetadata(matrix *core.Bitmap, host, secondary *core.Decod
 		}
 		half := eclLength / 2
 		secondary.Meta.ECL = image.Pt(
-			bsiBitsValue(part3Decoded[:half])+3,
-			bsiBitsValue(part3Decoded[half:eclLength])+4,
+			bsiBitsValue(part3Decoded[:half])+spec.MinColWeight,
+			bsiBitsValue(part3Decoded[half:eclLength])+spec.MinRowWeight,
 		)
 	}
 

@@ -258,11 +258,12 @@ func (e *encoder) setSecondaryMetadata() error {
 func (e *encoder) addE2SecondaryMetadata(s *symbol) {
 	// Ports addE2SlaveMetadata in encoder.c.
 	old := s.metadata
-	md := make([]byte, len(old)+6)
+	const half = spec.ErrorCorrectionBits / 2
+	md := make([]byte, len(old)+spec.ErrorCorrectionBits)
 	copy(md, old)
 	md[1] = 1 // SE = 1
-	writeBits(md, s.wcwr[0]-3, len(old), 3)
-	writeBits(md, s.wcwr[1]-4, len(old)+3, 3)
+	writeBits(md, s.wcwr[0]-spec.MinColWeight, len(old), half)
+	writeBits(md, s.wcwr[1]-spec.MinRowWeight, len(old)+half, half)
 	s.metadata = md
 }
 
@@ -295,10 +296,11 @@ func (e *encoder) updateSecondaryMetadataE(hostIndex, secondaryIndex int) {
 	} else {
 		offset -= 2
 	}
-	var ebits [6]byte
-	writeBits(ebits[:], sec.wcwr[0]-3, 0, 3)
-	writeBits(ebits[:], sec.wcwr[1]-4, 3, 3)
-	for i := range 6 {
+	const half = spec.ErrorCorrectionBits / 2
+	var ebits [spec.ErrorCorrectionBits]byte
+	writeBits(ebits[:], sec.wcwr[0]-spec.MinColWeight, 0, half)
+	writeBits(ebits[:], sec.wcwr[1]-spec.MinRowWeight, half, half)
+	for i := range ebits {
 		host.data[offset] = ebits[i]
 		offset--
 	}

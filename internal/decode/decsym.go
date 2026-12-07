@@ -206,7 +206,7 @@ func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol
 		return MetadataFailed, false
 	}
 
-	const vLen, eLen = 10, 6
+	const vLen, eLen = 10, spec.ErrorCorrectionBits
 	v := 0
 	for i := range vLen / 2 {
 		v += int(dec[i]) << (vLen/2 - 1 - i)
@@ -222,12 +222,12 @@ func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol
 	for i := range eLen / 2 {
 		e += int(dec[vLen+i]) << (eLen/2 - 1 - i)
 	}
-	symbol.Meta.ECL.X = e + 3
+	symbol.Meta.ECL.X = e + spec.MinColWeight
 	e = 0
 	for i := range eLen / 2 {
 		e += int(dec[vLen+eLen/2+i]) << (eLen/2 - 1 - i)
 	}
-	symbol.Meta.ECL.Y = e + 4
+	symbol.Meta.ECL.Y = e + spec.MinRowWeight
 
 	bi := vLen + eLen
 	symbol.Meta.MaskType = int(dec[bi])<<2 + int(dec[bi+1])<<1 + int(dec[bi+2])
@@ -288,21 +288,22 @@ func decodeSecondaryMetadata(symbol *core.DecodedSymbol, dockedPosition int, dat
 		}
 	}
 	if se == 1 {
-		if index-5 < 0 {
+		const half = spec.ErrorCorrectionBits / 2
+		if index-(spec.ErrorCorrectionBits-1) < 0 {
 			return MetadataFailed
 		}
 		e := 0
-		for i := range 3 {
-			e += int(data[index]) << (2 - i)
+		for i := range half {
+			e += int(data[index]) << (half - 1 - i)
 			index--
 		}
-		symbol.SecondaryMeta[dockedPosition].ECL.X = e + 3
+		symbol.SecondaryMeta[dockedPosition].ECL.X = e + spec.MinColWeight
 		e = 0
-		for i := range 3 {
-			e += int(data[index]) << (2 - i)
+		for i := range half {
+			e += int(data[index]) << (half - 1 - i)
 			index--
 		}
-		symbol.SecondaryMeta[dockedPosition].ECL.Y = e + 4
+		symbol.SecondaryMeta[dockedPosition].ECL.Y = e + spec.MinRowWeight
 		if symbol.SecondaryMeta[dockedPosition].ECL.X >= symbol.SecondaryMeta[dockedPosition].ECL.Y {
 			return MetadataFailed
 		}

@@ -164,8 +164,8 @@ func (e *encoder) encodeBSISecondaryMetadata(index int) ([]byte, error) {
 		length := spec.BSIErrorCorrectionBitLength(e.symbolVersions[index])
 		part3 = make([]byte, length)
 		half := length / 2
-		writeBits(part3, s.wcwr[0]-3, 0, half)
-		writeBits(part3, s.wcwr[1]-4, half, half)
+		writeBits(part3, s.wcwr[0]-spec.MinColWeight, 0, half)
+		writeBits(part3, s.wcwr[1]-spec.MinRowWeight, half, half)
 	}
 
 	encoded1 := ecc.EncodeLDPCVariant(part1, 2, -1, wire.BSI)
