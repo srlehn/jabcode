@@ -6,7 +6,51 @@ import (
 	"testing"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/wire"
 )
+
+// TestDecodeSecondaryMetadataRowWeightBound holds a docked secondary's own E
+// field to its wire's row-weight bound: the ISO base fails a row weight above
+// the standard range, and current C reads what the field can state.
+func TestDecodeSecondaryMetadataRowWeightBound(t *testing.T) {
+	const wc, half = 4, spec.ErrorCorrectionBits / 2
+	for _, c := range []struct {
+		variant wire.Variant
+		wr      int
+		ok      bool
+	}{
+		{wire.ISO23634, spec.StandardMaxRowWeight, true},
+		{wire.ISO23634, spec.StandardMaxRowWeight + 1, false},
+		{wire.ISOHighColor, spec.StandardMaxRowWeight + 1, false},
+		{wire.CurrentC, spec.StandardMaxRowWeight + 1, true},
+		{wire.CurrentC, spec.MaxRowWeight, true},
+	} {
+		// The walk reads the host stream backwards from offset: SS, SE, then
+		// the E field's two halves, high bit first.
+		data := make([]byte, 2+spec.ErrorCorrectionBits)
+		at := len(data) - 1
+		put := func(value, width int) {
+			for i := range width {
+				data[at] = byte(value >> (width - 1 - i) & 1)
+				at--
+			}
+		}
+		put(0, 1)
+		put(1, 1)
+		put(wc-spec.MinColWeight, half)
+		put(c.wr-spec.MinRowWeight, half)
+		symbol := &core.DecodedSymbol{WireVariant: c.variant}
+		got := decodeSecondaryMetadata(symbol, 1, data, len(data)-1)
+		if (got != MetadataFailed) != c.ok {
+			t.Errorf("%v wr %d: read returned %d, want accepted=%t", c.variant, c.wr, got, c.ok)
+			continue
+		}
+		if c.ok && symbol.SecondaryMeta[1].ECL != image.Pt(wc, c.wr) {
+			t.Errorf("%v wr %d: decoded ECL %v", c.variant, c.wr, symbol.SecondaryMeta[1].ECL)
+		}
+	}
+}
 
 // TestDecodeSymbolStreamGarbage feeds decodeSymbolStream the garbage shapes a
 // best-effort LDPC decode can emit: they must fail cleanly (never panic, never

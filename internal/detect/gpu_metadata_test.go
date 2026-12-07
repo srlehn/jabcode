@@ -635,9 +635,15 @@ func TestGPUMetadataRowWeightBound(t *testing.T) {
 		if clean.defaulted {
 			t.Fatal("the fixture carries no explicit metadata, so Part II is never read")
 		}
-		restated := withPartIIRowWeight(t, rendered, clean, variant, wr)
+		restated := gpuPayloadFixtureOf(t, withPartIIRowWeight(t, rendered, clean, variant, wr), colors, eccLevel)
+		// The host walk of the rendered grid needs no device, so the host bound
+		// is held before the device harness can skip.
+		if host := hostMetadataWalk(t, restated.modules, variant); host.Rejected != c.rejected || host.ECL.Y != wr {
+			t.Fatalf("host walk of the rendered %v grid: rejected=%t ECL %v, want rejected=%t row weight %d",
+				variant, host.Rejected, host.ECL, c.rejected, wr)
+		}
 		testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
-			{variant.String(), gpuPayloadFixtureOf(t, restated, colors, eccLevel), 0, 0, c.rejected},
+			{variant.String(), restated, 0, 0, c.rejected},
 		}, func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk) {
 			want := hostMetadataWalk(t, matrix, variant)
 			if want.Rejected != c.rejected {
@@ -726,8 +732,9 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 	flipped.Matrix[start.Y*clean.SideSize.X+start.X] ^= 1
 	testGPUMetadataCorrectionCounts(t, variant, []gpuMetadataCountCase{
 		{"clean", cleanFixture, 0, 0, false},
-		// Of the six codeword bits, only the first is corrected in one flip on
-		// this symbol; the others take more flips or decode another mode.
+		// The ISO Part I code has minimum distance two, so no decoder repairs
+		// every single error. Its corrector repairs only the first codeword bit;
+		// an error elsewhere leaves failing checks or decodes another mode.
 		{"one Part I bit flipped", gpuPayloadFixtureOf(t, withPartIBitFlipped(t, clean, colors, variant, 0),
 			colors, eccLevel), 1, 0, false},
 		{"one Part II bit flipped", gpuPayloadFixtureOf(t, flipped, colors, eccLevel), 0, 1, false},
