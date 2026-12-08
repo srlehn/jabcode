@@ -134,13 +134,7 @@ const (
 	// The largest row weight the profile's reader accepts, so the walk applies
 	// the same per-family rule as the host without naming families.
 	gpuMetadataParamMaxRowWeight = gpuMetadataParamProfile + 1
-
-	// The Part I codeword of every colour mode, from ecc.PartICodewords, and
-	// whether the profile's Part I is that code at all, so the palette stage
-	// repairs the colour mode by the host's rule.
-	gpuMetadataParamPart1Codewords = gpuMetadataParamMaxRowWeight + 1
-	gpuMetadataParamPart1Repair    = gpuMetadataParamPart1Codewords + gpuMetadataModeCount
-	gpuMetadataParamWords          = gpuMetadataParamPart1Repair + 1
+	gpuMetadataParamWords        = gpuMetadataParamMaxRowWeight + 1
 )
 
 // Fields of one mode description, matching metadata_palette.wgsl.
@@ -194,10 +188,7 @@ const (
 	gpuMetadataRecordPart3Gross       = gpuMetadataRecordDockedPosition + 1
 	gpuMetadataRecordPendingValue     = gpuMetadataRecordPart3Gross + 1
 	gpuMetadataRecordPendingBits      = gpuMetadataRecordPendingValue + 1
-	// The six received Part I bits, codeword bit i at bit i, which the palette
-	// stage compares against the accepted modes' codewords.
-	gpuMetadataRecordPart1Received = gpuMetadataRecordPendingBits + 1
-	gpuMetadataRecordWords         = gpuMetadataRecordPart1Received + 1
+	gpuMetadataRecordWords            = gpuMetadataRecordPendingBits + 1
 )
 
 // gpuMetadataMaxPaletteEntries is the largest palette the walk holds, in
@@ -543,12 +534,6 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 	put(gpuMetadataParamSideY, uint32(side.Y))
 	put(gpuMetadataParamProfile, gpuMetadataProfile(variant))
 	put(gpuMetadataParamMaxRowWeight, uint32(variant.MaxRowWeight()))
-	if codewords, ok := ecc.PartICodewords(variant); ok {
-		for nc, codeword := range codewords {
-			put(gpuMetadataParamPart1Codewords+nc, codeword)
-		}
-		put(gpuMetadataParamPart1Repair, 1)
-	}
 	put(gpuMetadataParamDefaultNC, uint32(spec.DefaultModuleColorMode))
 	defaultECL := spec.ECCWeights[spec.DefaultECCLevel]
 	put(gpuMetadataParamDefaultWC, uint32(defaultECL[0]))

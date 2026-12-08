@@ -41,12 +41,12 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 }
 
 // metadataParityFailures lists, per wire, the positions whose one error
-// neither route reads on the test symbol. With the high-colour reader compiled
-// in, an ISO symbol is observed under every colour mode, and an error at Part I
-// bit 3 of this eight-colour symbol is one flip from the 128-colour codeword
-// too; the decoder keeps the 128-colour reading, which then fails.
+// neither route reads on the test symbol: the metadata code leaves the error
+// uncorrected or corrects it to another reading, and no admission saves the
+// payload.
 var metadataParityFailures = map[wire.Variant]map[string]bool{
-	wire.ISO23634: {"part1/bit3": highColorReadEnabled},
+	wire.ISO23634: {"part1/bit3": true, "part1/bit4": true, "part1/bit5": true},
+	wire.CurrentC: {"part1/bit4": true, "part1/bit5": true},
 }
 
 func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding) {

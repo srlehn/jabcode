@@ -2,13 +2,11 @@ package decode
 
 import (
 	"image"
-	"math/bits"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
-	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // Decoder status/constant values.
@@ -173,40 +171,7 @@ func DecodePrimaryMetadataPartI(matrix *core.Bitmap, symbol *core.DecodedSymbol,
 		return core.Failure, false
 	}
 	symbol.Meta.NC = int(dec[0])<<2 + int(dec[1])<<1 + int(dec[2])
-	if nc, repaired := nearestAcceptedColorMode(part1, symbol.Meta.NC, symbol.WireVariant); repaired {
-		symbol.Meta.NC = nc
-		syndromeOK = true
-	}
 	return core.Success, syndromeOK
-}
-
-// nearestAcceptedColorMode corrects a Part I colour mode only where a single
-// error makes the correction certain: exactly one accepted mode's codeword lies
-// within one flip of the received word. The Part I code alone has distance 2,
-// so bit-flipping can settle on a mode two flips away, or on one the variant
-// never declares, while the sent mode is one flip away. Where two accepted
-// modes are equally near, or none is within one flip, the decoder's mode
-// stands. metadata_palette.wgsl applies the same rule on the device.
-func nearestAcceptedColorMode(received []byte, nc int, variant wire.Variant) (int, bool) {
-	codewords, ok := ecc.PartICodewords(variant)
-	if !ok {
-		return nc, false
-	}
-	var word uint32
-	for i, bit := range received {
-		word |= uint32(bit&1) << i
-	}
-	nearest, count := nc, 0
-	for mode, codeword := range codewords {
-		if variant.AcceptsColorMode(mode) && bits.OnesCount32(word^codeword) <= 1 {
-			nearest = mode
-			count++
-		}
-	}
-	if count != 1 || nearest == nc {
-		return nc, false
-	}
-	return nearest, true
 }
 
 // DecodePrimaryMetadataPartII decodes the version, ECC level and mask reference

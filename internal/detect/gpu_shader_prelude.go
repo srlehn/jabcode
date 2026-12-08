@@ -56,8 +56,6 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_PARAM_PROFILE", gpuMetadataParamProfile},
 		{"METADATA_AP_POS_SLOTS", len(tables.APPos[0])},
 		{"METADATA_PARAM_MAX_ROW_WEIGHT", gpuMetadataParamMaxRowWeight},
-		{"METADATA_PARAM_PART1_CODEWORDS", gpuMetadataParamPart1Codewords},
-		{"METADATA_PARAM_PART1_REPAIR", gpuMetadataParamPart1Repair},
 		{"METADATA_PARAM_WORDS", gpuMetadataParamWords},
 		{"METADATA_STATIC_AP_NUM_BASE", gpuMetadataStaticAPNumBase},
 		{"METADATA_STATIC_AP_POS_BASE", gpuMetadataStaticAPPosBase},
@@ -90,7 +88,6 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_RECORD_PART3_GROSS", gpuMetadataRecordPart3Gross},
 		{"METADATA_RECORD_PENDING_VALUE", gpuMetadataRecordPendingValue},
 		{"METADATA_RECORD_PENDING_BITS", gpuMetadataRecordPendingBits},
-		{"METADATA_RECORD_PART1_RECEIVED", gpuMetadataRecordPart1Received},
 		{"METADATA_RECORD_WORDS", gpuMetadataRecordWords},
 
 		{"PAYLOAD_PARAM_SIDE_X", gpuPayloadParamSideX},
