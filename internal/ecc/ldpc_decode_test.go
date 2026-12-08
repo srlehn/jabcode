@@ -1,6 +1,12 @@
 package ecc
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+
+	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/wire"
+)
 
 // TestLDPCRoundTrip checks that DecodeLDPCHard recovers the original message from
 // an error-free EncodeLDPC codeword, across the same configurations used for the
@@ -53,6 +59,34 @@ func TestLDPCCorrectsSingleError(t *testing.T) {
 	for i := range in {
 		if got[i] != in[i] {
 			t.Fatalf("uncorrected: bit[%d]=%d, want %d", i, got[i], in[i])
+		}
+	}
+}
+
+// TestLDPCPartIICorrectsEverySingleError holds the primary metadata Part II
+// code to its minimum distance: one error at any codeword position decodes to
+// the sent message with passing checks, on both current-family wires. Losing
+// Part II loses the whole read, and bit-flipping alone gives up on some
+// positions; the single-error repair is what reaches them.
+func TestLDPCPartIICorrectsEverySingleError(t *testing.T) {
+	const net = spec.PrimaryMetadataPart2Length / 2
+	for _, variant := range []wire.Variant{wire.ISO23634, wire.CurrentC} {
+		state := uint32(1)
+		for range 64 {
+			msg := make([]byte, net)
+			for i := range msg {
+				state = state*1664525 + 1013904223
+				msg[i] = byte(state >> 31)
+			}
+			word := EncodeLDPCVariant(msg, 2, -1, variant)
+			for bit := range word {
+				flipped := append([]byte(nil), word...)
+				flipped[bit] ^= 1
+				got, ok := DecodeLDPCHardVariant(flipped, 3, 0, variant)
+				if !ok || !bytes.Equal(got, msg) {
+					t.Fatalf("%s message %v, error at bit %d: decoded %v ok=%t", variant, msg, bit, got, ok)
+				}
+			}
 		}
 	}
 }

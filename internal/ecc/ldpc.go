@@ -440,8 +440,9 @@ func HardBlockSplit(length, wc, wr int) HardBlockLayout {
 // DecodeLDPCHardVariant is DecodeLDPCHard under the selected wire-format
 // variant.
 func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant) (dec []byte, ok bool) {
-	// Ports decodeLDPChd in ldpc.c; the post-correction syndrome re-check is
-	// an addition (the reference never verifies what decodeMessage produced).
+	// Ports decodeLDPChd in ldpc.c; the post-correction syndrome re-check and
+	// the single-error repair are additions (the reference never verifies what
+	// decodeMessage produced).
 	length := len(data)
 	const maxIter = 25
 
@@ -475,7 +476,8 @@ func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant) (dec [
 		start := it * oldGrossSub
 		if !syndromeOK(work, A, grossSub, rank, start) {
 			decodeMessage(work, idx, grossSub, rank, maxIter, start)
-			if !syndromeOK(work, A, grossSub, rank, start) {
+			if !syndromeOK(work, A, grossSub, rank, start) &&
+				!repairSingleError(work[start:start+grossSub], data[start:start+grossSub], idx, rank) {
 				ok = false
 			}
 		}
@@ -494,6 +496,59 @@ func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant) (dec [
 // the packed widths line up.
 func syndromeOK(data []byte, A *bitMatrix, length, rank, startPos int) bool {
 	return syndromeWeight(data, A, length, rank, startPos) == 0
+}
+
+// repairSingleError corrects a received sub-block that bit-flipping could not,
+// when exactly one bit explains its syndrome: every failing check contains the
+// bit and no passing check does. Bit-flipping is a heuristic and can give up on
+// a word one flip away from a codeword. Whenever the code's minimum distance is
+// at least three, a single error is the unique explanation; a syndrome two bits
+// explain alike stays uncorrected. On
+// success block is the received word with that bit flipped; otherwise block is
+// left as bit-flipping left it. ldpc_hard.wgsl applies the same rule.
+func repairSingleError(block, received []byte, idx *ldpcIndex, rank int) bool {
+	failing := make([]bool, rank)
+	failures := 0
+	for r := range rank {
+		ones := 0
+		for _, c := range idx.rowCols[r] {
+			ones += int(received[c] & 1)
+		}
+		if ones&1 == 1 {
+			failing[r] = true
+			failures++
+		}
+	}
+	if failures == 0 {
+		return false
+	}
+	found := -1
+	for c := range received {
+		hits := 0
+		for _, r := range idx.colRows[c] {
+			if int(r) >= rank {
+				continue
+			}
+			if !failing[r] {
+				hits = -1
+				break
+			}
+			hits++
+		}
+		if hits != failures {
+			continue
+		}
+		if found >= 0 {
+			return false
+		}
+		found = c
+	}
+	if found < 0 {
+		return false
+	}
+	copy(block, received)
+	block[found] ^= 1
+	return true
 }
 
 // syndromeWeight returns how many of the first rank parity checks are

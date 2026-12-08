@@ -20,8 +20,7 @@ import (
 // alignment-pattern route, which still walks image rows.
 //
 // This pins where that route works today. Both docking orientations are covered
-// because the docking edge is what the locator anchors to, and they do not fail
-// at the same angles: docking below also reaches 105 and 270. The decoded angles
+// because the docking edge is what the locator anchors to. The decoded angles
 // sit within about 15 degrees of a multiple of 90, which is the axis-aligned
 // walk's own acceptance band, and the whole 30-to-60 quadrant interior is lost
 // in both orientations.
@@ -50,7 +49,7 @@ func TestBSIDockedSecondaryAngleBoundary(t *testing.T) {
 			name:      "secondary docked right",
 			positions: []int{0, 4},
 			versions:  []image.Point{image.Pt(3, 2), image.Pt(5, 2)},
-			decoded:   []float64{0, 15, 75, 90, 165, 180, 195, 255, 270, 285, 345},
+			decoded:   []float64{0, 15, 75, 90, 105, 165, 180, 195, 255, 270, 285, 345},
 		},
 		{
 			name:      "secondary docked below",

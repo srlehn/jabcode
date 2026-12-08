@@ -45,15 +45,8 @@ func TestMetadataErrorReadsAlikeOnBothRoutes(t *testing.T) {
 // uncorrected or corrects it to another reading, and no admission saves the
 // payload.
 var metadataParityFailures = map[wire.Variant]map[string]bool{
-	wire.ISO23634: {
-		"part1/bit3": true, "part1/bit4": true, "part1/bit5": true,
-		"part2/bit11": true, "part2/bit12": true, "part2/bit14": true,
-		"part2/bit30": true, "part2/bit32": true, "part2/bit35": true,
-	},
-	wire.CurrentC: {
-		"part1/bit4": true, "part1/bit5": true,
-		"part2/bit1": true, "part2/bit14": true, "part2/bit22": true,
-	},
+	wire.ISO23634: {"part1/bit3": true, "part1/bit4": true, "part1/bit5": true},
+	wire.CurrentC: {"part1/bit4": true, "part1/bit5": true},
 }
 
 func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding) {

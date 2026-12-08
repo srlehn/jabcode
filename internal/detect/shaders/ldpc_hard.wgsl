@@ -54,6 +54,11 @@ const PARAM_ADMISSION: u32 = 13u;
 const PARAM_ROW_BASE: u32 = 14u;
 const RESIDUAL_INVALID: u32 = 0xFFFFFFFFu;
 
+// The single-error repair counts a column's failing checks in the low bits of
+// its implication counter and marks a passing check with this bit, so a column
+// in any passing check can never equal the failing count.
+const PASSING_ROW: u32 = 0x80000000u;
+
 // rows holds each parity row's set columns, row_degree slots per row, so a
 // row's slice starts at j * row_degree; a row shorter than the maximum degree
 // is padded with ROW_PAD, which must be skipped rather than folded in. The matrix depends only on the code
@@ -76,9 +81,45 @@ var<workgroup> reduce: array<u32, WORKGROUP>;
 var<workgroup> best: u32;
 var<workgroup> unsatisfied: atomic<u32>;
 var<workgroup> corrections: atomic<u32>;
+var<workgroup> residual: u32;
+var<workgroup> repair_count: atomic<u32>;
+var<workgroup> repair_column: atomic<u32>;
+var<workgroup> repaired: u32;
 
 fn bit_at(index: u32) -> u32 {
     return (data_bits[index / 32u] >> (index % 32u)) & 1u;
+}
+
+// stage_received loads the received sub-block into data_bits. A lane owns
+// whole words rather than scattered bits throughout this kernel. Scattering
+// would make two lanes read-modify-write the same word, which workgroup memory
+// does not make safe on its own.
+fn stage_received(lane: u32, start: u32, length: u32) {
+    for (var w = lane; w < MAX_SUB_WORDS; w += WORKGROUP) {
+        var value = 0u;
+        for (var b = 0u; b < 32u; b++) {
+            let i = w * 32u + b;
+            if i < length && bits[start + i] != 0u {
+                value |= 1u << b;
+            }
+        }
+        data_bits[w] = value;
+    }
+}
+
+// received_row_parity is row_parity over the received word rather than the
+// word bit-flipping left behind.
+fn received_row_parity(row: u32, degree: u32, row_base: u32, start: u32) -> u32 {
+    var ones = 0u;
+    let base = row_base + row * degree;
+    for (var s = 0u; s < degree; s++) {
+        let column = rows[base + s];
+        if column == ROW_PAD {
+            continue;
+        }
+        ones += select(0u, 1u, bits[start + column] != 0u);
+    }
+    return ones & 1u;
 }
 
 fn used_at(index: u32) -> u32 {
@@ -131,19 +172,8 @@ fn main(
 
     // Stage the sub-block's bits into workgroup memory once. Every iteration
     // reads them repeatedly, and the flips stay local until the block is done.
-    //
-    // A lane owns whole words rather than scattered bits throughout this
-    // kernel. Scattering would make two lanes read-modify-write the same word,
-    // which workgroup memory does not make safe on its own.
+    stage_received(lane, start, length);
     for (var w = lane; w < MAX_SUB_WORDS; w += WORKGROUP) {
-        var value = 0u;
-        for (var b = 0u; b < 32u; b++) {
-            let i = w * 32u + b;
-            if i < length && bits[start + i] != 0u {
-                value |= 1u << b;
-            }
-        }
-        data_bits[w] = value;
         used_bits[w] = 0u;
     }
     workgroupBarrier();
@@ -278,7 +308,67 @@ fn main(
     }
     workgroupBarrier();
     if lane == 0u {
-        let residual = atomicLoad(&unsatisfied);
+        residual = atomicLoad(&unsatisfied);
+        atomicStore(&unsatisfied, 0u);
+        atomicStore(&repair_count, 0u);
+        atomicStore(&repair_column, MAX_SUB);
+        repaired = 0u;
+    }
+    workgroupBarrier();
+
+    // The single-error repair of ecc's repairSingleError: when bit-flipping
+    // gave up, the received word's one bit that lies in every failing check and
+    // in no passing one is flipped, provided exactly one such bit exists.
+    if residual != 0u {
+        for (var i = lane; i < length; i += WORKGROUP) {
+            atomicStore(&implicated[i], 0u);
+        }
+        workgroupBarrier();
+        for (var j = lane; j < rank; j += WORKGROUP) {
+            let failing = received_row_parity(j, degree, row_base, start) == 1u;
+            if failing {
+                atomicAdd(&unsatisfied, 1u);
+            }
+            let base = row_base + j * degree;
+            for (var s = 0u; s < degree; s++) {
+                let column = rows[base + s];
+                if column == ROW_PAD {
+                    continue;
+                }
+                if failing {
+                    atomicAdd(&implicated[column], 1u);
+                } else {
+                    atomicOr(&implicated[column], PASSING_ROW);
+                }
+            }
+        }
+        workgroupBarrier();
+        let failures = atomicLoad(&unsatisfied);
+        for (var i = lane; i < length; i += WORKGROUP) {
+            if failures != 0u && atomicLoad(&implicated[i]) == failures {
+                atomicAdd(&repair_count, 1u);
+                atomicMin(&repair_column, i);
+            }
+        }
+        workgroupBarrier();
+        if lane == 0u && atomicLoad(&repair_count) == 1u {
+            repaired = 1u;
+        }
+        workgroupBarrier();
+        if repaired == 1u {
+            stage_received(lane, start, length);
+            workgroupBarrier();
+            if lane == 0u {
+                let column = atomicLoad(&repair_column);
+                data_bits[column / 32u] ^= 1u << (column % 32u);
+                residual = 0u;
+                atomicStore(&corrections, 1u);
+            }
+            workgroupBarrier();
+        }
+    }
+
+    if lane == 0u {
         atomicStore(&net[block], residual);
         atomicAdd(&net[EVIDENCE_HARD_RESIDUAL], residual);
         atomicAdd(&net[EVIDENCE_CORRECTIONS], atomicLoad(&corrections));
