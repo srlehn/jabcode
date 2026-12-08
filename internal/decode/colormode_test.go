@@ -34,10 +34,7 @@ func TestPartIColorModeRepair(t *testing.T) {
 				}
 				dec, _ := ecc.DecodeLDPCHardVariant(received, 3, 0, variant)
 				decoded := int(dec[0])<<2 | int(dec[1])<<1 | int(dec[2])
-				got := decoded
-				if nc, repaired := nearestAcceptedColorMode(received, decoded, variant); repaired {
-					got = nc
-				}
+				got, _ := nearestAcceptedColorMode(received, decoded, variant)
 				near := 0
 				for mode, other := range codewords {
 					if variant.AcceptsColorMode(mode) && bits.OnesCount32(word^other) <= 1 {
