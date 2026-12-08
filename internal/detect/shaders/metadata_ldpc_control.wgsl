@@ -105,4 +105,15 @@ fn main() {
     if length == 0u || set >= 21u {
         params[PARAM_ADMISSION] = 2u;
     }
+    // The host's repair table: the word for the secondary flag, the part and
+    // the colour slot of the metadata colours, the bit for the gross length.
+    let colors = min(record[METADATA_RECORD_COLORS], 8u);
+    let slot = select(select(0u, 1u, colors >= 4u), 2u, colors >= 8u);
+    let half = length / 2u;
+    if part < METADATA_REPAIR_PARTS && half >= 1u && half <= 32u {
+        let entry = (select(0u, 1u, secondary) * METADATA_REPAIR_PARTS + part) *
+            METADATA_REPAIR_COLOR_SLOTS + slot;
+        params[LDPC_PARAM_NO_REPAIR] =
+            (metadata[METADATA_PARAM_NO_REPAIR + entry] >> (half - 1u)) & 1u;
+    }
 }

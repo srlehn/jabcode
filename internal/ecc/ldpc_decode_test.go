@@ -82,7 +82,7 @@ func TestLDPCPartIICorrectsEverySingleError(t *testing.T) {
 			for bit := range word {
 				flipped := append([]byte(nil), word...)
 				flipped[bit] ^= 1
-				got, ok := DecodeLDPCHardVariant(flipped, 3, 0, variant)
+				got, ok := DecodeLDPCHardVariant(flipped, 3, 0, variant, true)
 				if !ok || !bytes.Equal(got, msg) {
 					t.Fatalf("%s message %v, error at bit %d: decoded %v ok=%t", variant, msg, bit, got, ok)
 				}

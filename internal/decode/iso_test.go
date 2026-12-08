@@ -34,7 +34,7 @@ func TestISODefaultSymbolCorrection(t *testing.T) {
 	pg := (len(raw) / wr) * wr
 	raw = raw[:pg]
 	ecc.DeinterleaveVariant(raw, wire.ISO23634)
-	if _, ok := ecc.DecodeLDPCHardVariant(raw, wc, wr, wire.ISO23634); !ok {
+	if _, ok := ecc.DecodeLDPCHardVariant(raw, wc, wr, wire.ISO23634, true); !ok {
 		t.Fatalf("clean ISO codeword failed syndrome: raw modules=%d gross bits=%d weights=(%d,%d)", len(rawModules), len(raw), wc, wr)
 	}
 	if got := obs.CorrectPayload(); got != core.Success {

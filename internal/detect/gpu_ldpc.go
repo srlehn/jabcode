@@ -45,7 +45,11 @@ const (
 	gpuLDPCParamTailRowBase   = 12
 	gpuLDPCParamAdmission     = 13
 	gpuLDPCParamRowBase       = 14
-	gpuLDPCParamWords         = 16
+	// Nonzero withholds the single-error repair, as ecc.DecodeLDPCHardVariant's
+	// repair argument does on the host. Zero is the payload's setting, so a
+	// writer that clears the block permits it.
+	gpuLDPCParamNoRepair = 15
+	gpuLDPCParamWords    = 16
 )
 
 // gpuLDPCRowWords is where the trailing block's parity rows start in the shared
@@ -131,6 +135,8 @@ type gpuLDPCPlan struct {
 	tailHeight    int
 	tailRank      int
 	tailNet       int
+
+	noRepair bool
 }
 
 func (plan gpuLDPCPlan) valid() bool {
@@ -477,6 +483,9 @@ func gpuLDPCParams(plan gpuLDPCPlan) [gpuLDPCParamWords * 4]byte {
 	put(gpuLDPCParamNet, plan.net)
 	put(gpuLDPCParamBlocks, plan.blocks)
 	put(gpuLDPCParamRowDegree, plan.rowDegree)
+	if plan.noRepair {
+		put(gpuLDPCParamNoRepair, 1)
+	}
 	// An even split has no trailing block, which the kernel reads as a block
 	// index no workgroup can hold.
 	put(gpuLDPCParamTailBlock, plan.blocks)

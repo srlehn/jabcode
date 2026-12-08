@@ -318,8 +318,9 @@ fn main(
 
     // The single-error repair of ecc's repairSingleError: when bit-flipping
     // gave up, the received word's one bit that lies in every failing check and
-    // in no passing one is flipped, provided exactly one such bit exists.
-    if residual != 0u {
+    // in no passing one is flipped, provided exactly one such bit exists. The
+    // caller withholds it per decode as the host's repair argument does.
+    if residual != 0u && params[LDPC_PARAM_NO_REPAIR] == 0u {
         for (var i = lane; i < length; i += WORKGROUP) {
             atomicStore(&implicated[i], 0u);
         }

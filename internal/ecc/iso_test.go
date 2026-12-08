@@ -42,7 +42,7 @@ func TestISOLDPCRoundTrip(t *testing.T) {
 			data[i] = byte((i*7 + i/3) & 1)
 		}
 		codeword := EncodeLDPCVariant(data, tc.wc, tc.wr, wire.ISO23634)
-		got, ok := DecodeLDPCHardVariant(codeword, tc.wc, tc.wr, wire.ISO23634)
+		got, ok := DecodeLDPCHardVariant(codeword, tc.wc, tc.wr, wire.ISO23634, true)
 		if !ok {
 			t.Errorf("length %d weights (%d,%d): syndrome failed", tc.length, tc.wc, tc.wr)
 			continue

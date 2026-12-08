@@ -354,7 +354,26 @@ func multiplyBlock(ecc, msg []byte, G *bitMatrix, grossSub int) {
 // When ok is false the message is known to be unreliable - the correction
 // gave up, and parsing it can still succeed with a corrupted payload.
 func DecodeLDPCHard(data []byte, wc, wr int) (dec []byte, ok bool) {
-	return DecodeLDPCHardVariant(data, wc, wr, wire.ISO23634)
+	return DecodeLDPCHardVariant(data, wc, wr, wire.ISO23634, true)
+}
+
+// MetadataRepair reports whether the hard decode of one metadata part may use
+// the single-error repair. part counts a symbol's metadata parts from zero in
+// reading order, gross is the part's codeword length, and metadataColors is the
+// number of colours its modules are read in. A misread module changes every bit
+// it carries at once, so the repair is withheld where one misread module can
+// make it accept a wrong word, and on the ISO-family and current-C Part I, whose
+// minimum distance of two is below the repair's own requirement.
+func MetadataRepair(variant wire.Variant, secondary bool, part, gross, metadataColors int) bool {
+	switch {
+	case variant.UsesISO23634Base() || variant == wire.CurrentC:
+		return part != 0
+	case variant == wire.PreV2C:
+		return part == 0
+	case variant == wire.BSI && secondary:
+		return part != 1 || gross != 10 || metadataColors < 8
+	}
+	return true
 }
 
 // HardBlockLayout is how one gross codeword splits for hard decoding: Blocks
@@ -438,8 +457,9 @@ func HardBlockSplit(length, wc, wr int) HardBlockLayout {
 }
 
 // DecodeLDPCHardVariant is DecodeLDPCHard under the selected wire-format
-// variant.
-func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant) (dec []byte, ok bool) {
+// variant. repair permits the single-error repair of a sub-block bit-flipping
+// gave up on; a metadata caller takes it from MetadataRepair.
+func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant, repair bool) (dec []byte, ok bool) {
 	// Ports decodeLDPChd in ldpc.c; the post-correction syndrome re-check and
 	// the single-error repair are additions (the reference never verifies what
 	// decodeMessage produced).
@@ -476,8 +496,8 @@ func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant) (dec [
 		start := it * oldGrossSub
 		if !syndromeOK(work, A, grossSub, rank, start) {
 			decodeMessage(work, idx, grossSub, rank, maxIter, start)
-			if !syndromeOK(work, A, grossSub, rank, start) &&
-				!repairSingleError(work[start:start+grossSub], data[start:start+grossSub], idx, rank) {
+			if !syndromeOK(work, A, grossSub, rank, start) && (!repair ||
+				!repairSingleError(work[start:start+grossSub], data[start:start+grossSub], idx, rank)) {
 				ok = false
 			}
 		}

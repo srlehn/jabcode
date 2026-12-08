@@ -46,6 +46,7 @@ var gpuShaderPrelude = func() string {
 		{"MAX_SUB", gpuLDPCMaxSub},
 		{"MAX_BLOCKS", gpuLDPCMaxBlocks},
 		{"LDPC_ROW_SET_WORDS", gpuLDPCRowWords},
+		{"LDPC_PARAM_NO_REPAIR", gpuLDPCParamNoRepair},
 		{"BSI_MAX_ROW_WEIGHT", spec.BSIMaxRowWeight},
 
 		{"METADATA_PARAM_PLACEMENT", gpuMetadataParamPlacement},
@@ -56,6 +57,9 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_PARAM_PROFILE", gpuMetadataParamProfile},
 		{"METADATA_AP_POS_SLOTS", len(tables.APPos[0])},
 		{"METADATA_PARAM_MAX_ROW_WEIGHT", gpuMetadataParamMaxRowWeight},
+		{"METADATA_PARAM_NO_REPAIR", gpuMetadataParamNoRepair},
+		{"METADATA_REPAIR_PARTS", gpuMetadataRepairParts},
+		{"METADATA_REPAIR_COLOR_SLOTS", gpuMetadataRepairColorSlots},
 		{"METADATA_PARAM_WORDS", gpuMetadataParamWords},
 		{"METADATA_STATIC_AP_NUM_BASE", gpuMetadataStaticAPNumBase},
 		{"METADATA_STATIC_AP_POS_BASE", gpuMetadataStaticAPPosBase},

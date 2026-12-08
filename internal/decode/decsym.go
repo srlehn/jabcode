@@ -166,7 +166,8 @@ func DecodePrimaryMetadataPartI(matrix *core.Bitmap, symbol *core.DecodedSymbol,
 	}
 	// The syndrome result is not enforced here: metadata has fallback ladders
 	// of its own, and gating them is a separate measured change.
-	dec, syndromeOK := ecc.DecodeLDPCHardVariant(part1, wc, 0, symbol.WireVariant)
+	dec, syndromeOK := ecc.DecodeLDPCHardVariant(part1, wc, 0, symbol.WireVariant,
+		ecc.MetadataRepair(symbol.WireVariant, false, 0, len(part1), 3))
 	if len(dec) < 3 {
 		return core.Failure, false
 	}
@@ -201,7 +202,8 @@ func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol
 		wc = 4
 	}
 	// The syndrome result is not enforced here either (see Part I).
-	dec, syndromeOK := ecc.DecodeLDPCHardVariant(part2, wc, 0, symbol.WireVariant)
+	dec, syndromeOK := ecc.DecodeLDPCHardVariant(part2, wc, 0, symbol.WireVariant,
+		ecc.MetadataRepair(symbol.WireVariant, false, 1, len(part2), colorNumber))
 	if len(dec) == 0 {
 		return MetadataFailed, false
 	}
@@ -488,7 +490,7 @@ func decodeSymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []byt
 	// A nonzero post-correction syndrome means the bit-flipping corrector gave
 	// up: the stream is garbage of the right length, and parsing it can return
 	// err=nil with a corrupted payload.
-	dec, eccOK := ecc.DecodeLDPCHardVariant(rawData, wc, wr, symbol.WireVariant)
+	dec, eccOK := ecc.DecodeLDPCHardVariant(rawData, wc, wr, symbol.WireVariant, true)
 	if !eccOK || len(dec) != Pn {
 		// Hard decoding failed. Retry with soft decoding: the classification
 		// margins give belief propagation per-bit confidences that recover

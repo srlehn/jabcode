@@ -372,6 +372,9 @@ fn write_payload_shape(data_modules: u32) {
     ldpc_params[LDPC_PARAM_TAIL_BLOCK] = blocks;
     ldpc_params[LDPC_PARAM_TAIL_LENGTH] = 0u;
     ldpc_params[LDPC_PARAM_TAIL_NET] = 0u;
+    // A metadata correction may have withheld the repair; every payload
+    // decode permits it.
+    ldpc_params[LDPC_PARAM_NO_REPAIR] = 0u;
     if uniform_blocks != blocks {
         let tail = gross - uniform_blocks * gross_sub;
         ldpc_params[LDPC_PARAM_TAIL_BLOCK] = blocks - 1u;

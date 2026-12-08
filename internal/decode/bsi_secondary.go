@@ -57,7 +57,8 @@ func DecodeBSISecondaryMetadata(matrix *core.Bitmap, host, secondary *core.Decod
 	if !ok {
 		return core.Failure
 	}
-	part1Decoded, ok := ecc.DecodeLDPCHardVariant(part1, 2, -1, wire.BSI)
+	part1Decoded, ok := ecc.DecodeLDPCHardVariant(part1, 2, -1, wire.BSI,
+		ecc.MetadataRepair(wire.BSI, true, 0, len(part1), metadataColors))
 	if !ok || len(part1Decoded) < 3 {
 		return MetadataFailed
 	}
@@ -83,7 +84,8 @@ func DecodeBSISecondaryMetadata(matrix *core.Bitmap, host, secondary *core.Decod
 		if !ok {
 			return core.Failure
 		}
-		part2Decoded, ok := ecc.DecodeLDPCHardVariant(part2, 2, -1, wire.BSI)
+		part2Decoded, ok := ecc.DecodeLDPCHardVariant(part2, 2, -1, wire.BSI,
+			ecc.MetadataRepair(wire.BSI, true, 1, len(part2), metadataColors))
 		if !ok || len(part2Decoded) < part2Length {
 			return MetadataFailed
 		}
@@ -117,7 +119,8 @@ func DecodeBSISecondaryMetadata(matrix *core.Bitmap, host, secondary *core.Decod
 		if !ok {
 			return core.Failure
 		}
-		part3Decoded, ok := ecc.DecodeLDPCHardVariant(part3, 2, -1, wire.BSI)
+		part3Decoded, ok := ecc.DecodeLDPCHardVariant(part3, 2, -1, wire.BSI,
+			ecc.MetadataRepair(wire.BSI, true, 2, len(part3), metadataColors))
 		if !ok || len(part3Decoded) < eclLength {
 			return MetadataFailed
 		}

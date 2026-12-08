@@ -150,7 +150,8 @@ func decodePreV2CPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol
 		moduleCount++
 		spec.NextMetadataModuleInPrimary(matrix.Height, matrix.Width, moduleCount, &x, &y)
 	}
-	part1Decoded, ok := ecc.DecodeLDPCHardVariant(part1, 3, 0, wire.PreV2C)
+	part1Decoded, ok := ecc.DecodeLDPCHardVariant(part1, 3, 0, wire.PreV2C,
+		ecc.MetadataRepair(wire.PreV2C, false, 0, len(part1), 2))
 	if !ok || len(part1Decoded) < 3 {
 		return MetadataFailed
 	}
@@ -188,7 +189,8 @@ func decodePreV2CPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol
 		moduleCount++
 		spec.NextMetadataModuleInPrimary(matrix.Height, matrix.Width, moduleCount, &x, &y)
 	}
-	part2Decoded, ok := ecc.DecodeLDPCHardVariant(part2, 3, 0, wire.PreV2C)
+	part2Decoded, ok := ecc.DecodeLDPCHardVariant(part2, 3, 0, wire.PreV2C,
+		ecc.MetadataRepair(wire.PreV2C, false, 1, len(part2), colorNumber))
 	if !ok || len(part2Decoded) < 6 {
 		return MetadataFailed
 	}
@@ -223,7 +225,8 @@ func decodePreV2CPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol
 	if part3Length > 36 {
 		wc = 4
 	}
-	part3Decoded, ok := ecc.DecodeLDPCHardVariant(part3, wc, 0, wire.PreV2C)
+	part3Decoded, ok := ecc.DecodeLDPCHardVariant(part3, wc, 0, wire.PreV2C,
+		ecc.MetadataRepair(wire.PreV2C, false, 2, len(part3), colorNumber))
 	if !ok || len(part3Decoded) < versionLength+6 {
 		return MetadataFailed
 	}
@@ -462,7 +465,7 @@ func decodePreV2CSymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap
 	}
 	rawData = rawData[:pg]
 	ecc.DeinterleaveVariant(rawData, wire.PreV2C)
-	decoded, ok := ecc.DecodeLDPCHardVariant(rawData, wc, wr, wire.PreV2C)
+	decoded, ok := ecc.DecodeLDPCHardVariant(rawData, wc, wr, wire.PreV2C, true)
 	if !ok || len(decoded) != pn {
 		decoded = decodePreV2CSymbolSoft(matrix, symbol, dataMap, normPalette, rawData, wc, wr, pn)
 		if decoded == nil {

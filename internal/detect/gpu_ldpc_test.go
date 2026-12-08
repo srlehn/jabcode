@@ -195,27 +195,30 @@ func TestGPULDPCHardMetadataParity(t *testing.T) {
 				t.Fatalf("metadata plan is out of the device corrector's range: %+v", plan)
 			}
 			vectors := metadataTestVectors(part.length)
-			for index, bits := range vectors {
-				host := append([]byte(nil), bits...)
-				wantDec, wantOK := ecc.DecodeLDPCHardVariant(host, part.wc, 0, wire.ISO23634)
-				gotDec, gotOK, err := resident.CorrectLDPCHard(plan, append([]byte(nil), bits...))
-				if err != nil {
-					t.Fatalf("vector %d: device LDPC correction: %v", index, err)
-				}
-				if gotOK != wantOK {
-					t.Fatalf("vector %d (%v): device syndrome ok=%t, host ok=%t",
-						index, bits, gotOK, wantOK)
-				}
-				if len(gotDec) < len(wantDec) {
-					t.Fatalf("vector %d: device returned %d message bits, host %d",
-						index, len(gotDec), len(wantDec))
-				}
-				if !bytes.Equal(gotDec[:len(wantDec)], wantDec) {
-					t.Fatalf("vector %d (%v): device message %v, host %v",
-						index, bits, gotDec[:len(wantDec)], wantDec)
+			for _, repair := range []bool{true, false} {
+				plan.noRepair = !repair
+				for index, bits := range vectors {
+					host := append([]byte(nil), bits...)
+					wantDec, wantOK := ecc.DecodeLDPCHardVariant(host, part.wc, 0, wire.ISO23634, repair)
+					gotDec, gotOK, err := resident.CorrectLDPCHard(plan, append([]byte(nil), bits...))
+					if err != nil {
+						t.Fatalf("vector %d: device LDPC correction: %v", index, err)
+					}
+					if gotOK != wantOK {
+						t.Fatalf("repair=%t vector %d (%v): device syndrome ok=%t, host ok=%t",
+							repair, index, bits, gotOK, wantOK)
+					}
+					if len(gotDec) < len(wantDec) {
+						t.Fatalf("vector %d: device returned %d message bits, host %d",
+							index, len(gotDec), len(wantDec))
+					}
+					if !bytes.Equal(gotDec[:len(wantDec)], wantDec) {
+						t.Fatalf("repair=%t vector %d (%v): device message %v, host %v",
+							repair, index, bits, gotDec[:len(wantDec)], wantDec)
+					}
 				}
 			}
-			t.Logf("%d vectors agree bit for bit", len(vectors))
+			t.Logf("%d vectors agree bit for bit with the repair and without", len(vectors))
 		})
 	}
 }

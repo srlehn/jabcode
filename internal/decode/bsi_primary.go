@@ -88,7 +88,8 @@ func decodeBSIPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol, d
 		moduleCount++
 		spec.NextMetadataModuleInPrimary(matrix.Height, matrix.Width, moduleCount, &x, &y)
 	}
-	part1Decoded, ok := ecc.DecodeLDPCHardVariant(part1, 2, -1, wire.BSI)
+	part1Decoded, ok := ecc.DecodeLDPCHardVariant(part1, 2, -1, wire.BSI,
+		ecc.MetadataRepair(wire.BSI, false, 0, len(part1), 2))
 	if !ok || len(part1Decoded) < 3 {
 		return MetadataFailed
 	}
@@ -118,7 +119,8 @@ func decodeBSIPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol, d
 	if !ok {
 		return core.Failure
 	}
-	part2Decoded, ok := ecc.DecodeLDPCHardVariant(part2, 2, -1, wire.BSI)
+	part2Decoded, ok := ecc.DecodeLDPCHardVariant(part2, 2, -1, wire.BSI,
+		ecc.MetadataRepair(wire.BSI, false, 1, len(part2), metadataColorNumber))
 	if !ok || len(part2Decoded) < 7 {
 		return MetadataFailed
 	}
@@ -145,7 +147,8 @@ func decodeBSIPrimaryMetadata(matrix *core.Bitmap, symbol *core.DecodedSymbol, d
 	if !ok {
 		return core.Failure
 	}
-	part3Decoded, ok := ecc.DecodeLDPCHardVariant(part3, 2, -1, wire.BSI)
+	part3Decoded, ok := ecc.DecodeLDPCHardVariant(part3, 2, -1, wire.BSI,
+		ecc.MetadataRepair(wire.BSI, false, 2, len(part3), metadataColorNumber))
 	if !ok || len(part3Decoded) < part3RawLength {
 		return MetadataFailed
 	}
@@ -486,7 +489,7 @@ func decodeBSISymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []
 	}
 	rawData = rawData[:pg]
 	ecc.DeinterleaveVariant(rawData, wire.BSI)
-	decoded, ok := ecc.DecodeLDPCHardVariant(rawData, wc, wr, wire.BSI)
+	decoded, ok := ecc.DecodeLDPCHardVariant(rawData, wc, wr, wire.BSI, true)
 	if !ok {
 		decoded = decodeBSISymbolSoft(matrix, symbol, dataMap, normPalette, rawData, wc, wr)
 		if decoded == nil {

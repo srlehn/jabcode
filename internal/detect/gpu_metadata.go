@@ -134,8 +134,33 @@ const (
 	// The largest row weight the profile's reader accepts, so the walk applies
 	// the same per-family rule as the host without naming families.
 	gpuMetadataParamMaxRowWeight = gpuMetadataParamProfile + 1
-	gpuMetadataParamWords        = gpuMetadataParamMaxRowWeight + 1
+
+	// The profile's ecc.MetadataRepair, so the correction control withholds
+	// the single-error repair exactly where the host does without naming
+	// families: one word per secondary flag, metadata part and metadata colour
+	// slot, with bit gross/2-1 set where the part of that gross length is read
+	// without it.
+	gpuMetadataParamNoRepair = gpuMetadataParamMaxRowWeight + 1
+	gpuMetadataParamWords    = gpuMetadataParamNoRepair +
+		2*gpuMetadataRepairParts*gpuMetadataRepairColorSlots
 )
+
+// The repair table's extent: metadata parts per symbol, and the colour counts a
+// part's modules are read in, as two, four, and eight or more.
+const (
+	gpuMetadataRepairParts      = 3
+	gpuMetadataRepairColorSlots = 3
+)
+
+// gpuMetadataRepairWord indexes the repair table for one decode.
+func gpuMetadataRepairWord(secondary bool, part, colorSlot int) int {
+	side := 0
+	if secondary {
+		side = 1
+	}
+	return gpuMetadataParamNoRepair +
+		(side*gpuMetadataRepairParts+part)*gpuMetadataRepairColorSlots + colorSlot
+}
 
 // Fields of one mode description, matching metadata_palette.wgsl.
 const (
@@ -541,6 +566,19 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 	put(gpuMetadataParamDefaultMask, uint32(spec.DefaultMaskingReference))
 	if !variant.UsesISO23634Base() {
 		put(gpuMetadataParamGenerator, gpuPayloadGeneratorLCG)
+	}
+	for _, secondary := range []bool{false, true} {
+		for part := range gpuMetadataRepairParts {
+			for slot := range gpuMetadataRepairColorSlots {
+				var off uint32
+				for bit := range 32 {
+					if !ecc.MetadataRepair(variant, secondary, part, 2*(bit+1), 2<<slot) {
+						off |= 1 << bit
+					}
+				}
+				put(gpuMetadataRepairWord(secondary, part, slot), off)
+			}
+		}
 	}
 	vx, vy := spec.SizeToVersion(side.X)-1, spec.SizeToVersion(side.Y)-1
 	put(gpuMetadataParamPayloadAPNumX, uint32(tables.APNum[vx]))
