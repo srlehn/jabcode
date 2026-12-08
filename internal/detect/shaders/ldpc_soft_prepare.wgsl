@@ -2,8 +2,8 @@
 // payload writes zero workgroups, so neither reliability ranking nor min-sum
 // spends device work on the ordinary hard-success path.
 
-const PARAM_SIDE_X: u32 = 0u;
-const PARAM_SIDE_Y: u32 = 1u;
+const PARAM_SIDE_X: u32 = PAYLOAD_PARAM_SIDE_X;
+const PARAM_SIDE_Y: u32 = PAYLOAD_PARAM_SIDE_Y;
 const PARAM_BLOCKS: u32 = 4u;
 const PARAM_ADMISSION: u32 = 13u;
 const RESIDUAL_INVALID: u32 = 0xFFFFFFFFu;

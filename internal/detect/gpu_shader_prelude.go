@@ -16,9 +16,9 @@ import (
 
 // gpuShaderPrelude declares, for every compiled shader, the values Go owns:
 // symbol geometry, the metadata and message code bounds, the metadata
-// parameter and record layouts, the payload parameters placed after the
-// palette, the catalog layout, the result record's size and format, the
-// LDPC correction buffer layout, and the admission thresholds.
+// parameter and record layouts, the payload parameter layout, the catalog
+// layout, the result record's size and format, the LDPC correction buffer
+// layout, and the admission thresholds.
 // A shader uses these names and never declares them, so a stale copy fails as
 // a redeclaration instead of reading the wrong word.
 var gpuShaderPrelude = func() string {
@@ -93,6 +93,24 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_RECORD_PART1_RECEIVED", gpuMetadataRecordPart1Received},
 		{"METADATA_RECORD_WORDS", gpuMetadataRecordWords},
 
+		{"PAYLOAD_PARAM_SIDE_X", gpuPayloadParamSideX},
+		{"PAYLOAD_PARAM_SIDE_Y", gpuPayloadParamSideY},
+		{"PAYLOAD_PARAM_META_MODULES", gpuPayloadParamMeta},
+		{"PAYLOAD_PARAM_COLOR_NUMBER", gpuPayloadParamColors},
+		{"PAYLOAD_PARAM_BITS_PER_MODULE", gpuPayloadParamBits},
+		{"PAYLOAD_PARAM_MASK_TYPE", gpuPayloadParamMask},
+		{"PAYLOAD_PARAM_AP_NUM_X", gpuPayloadParamAPNumX},
+		{"PAYLOAD_PARAM_AP_NUM_Y", gpuPayloadParamAPNumY},
+		{"PAYLOAD_PARAM_GROSS_BITS", gpuPayloadParamGrossBits},
+		{"PAYLOAD_PARAM_GENERATOR", gpuPayloadParamGenerator},
+		{"PAYLOAD_PARAM_PALETTE_COPIES", gpuPayloadParamCopies},
+		{"PAYLOAD_PARAM_SYMBOL_TYPE", gpuPayloadParamSymbolType},
+		{"PAYLOAD_PARAM_AP_POS_X", gpuPayloadParamAPPosX},
+		{"PAYLOAD_PARAM_AP_POS_Y", gpuPayloadParamAPPosY},
+		{"PAYLOAD_PARAM_PALETTE_THRESHOLDS", gpuPayloadParamThresholds},
+		{"PAYLOAD_PARAM_PALETTE_EXTREMES", gpuPayloadParamExtremes},
+		{"PAYLOAD_PARAM_NORMALIZED_PALETTE", gpuPayloadParamPalette},
+		{"PAYLOAD_PARAM_PALETTE_BYTES", gpuPayloadParamPaletteBytes},
 		{"PAYLOAD_PARAM_ADMISSION", gpuPayloadParamAdmission},
 		{"PAYLOAD_PARAM_DATA_MODULES", gpuPayloadParamDataModules},
 		{"PAYLOAD_PARAM_NET_BITS", gpuPayloadParamNetBits},

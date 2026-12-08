@@ -48,8 +48,6 @@ const LCG_MULTIPLIER_LOW: u32 = 0x4C957F2Du;
 // binding behind a short prefix of base words, so selecting a generator is an
 // index rather than a second buffer and a second binding.
 
-const PAYLOAD_PARAM_GENERATOR: u32 = 9u;
-
 const LDPC_PARAM_LENGTH: u32 = 0u;
 const LDPC_PARAM_HEIGHT: u32 = 1u;
 const LDPC_PARAM_RANK: u32 = 2u;

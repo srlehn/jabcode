@@ -35,30 +35,35 @@ var payloadReliabilityWGSL string
 //go:embed shaders/admission_fixed.wgsl
 var admissionFixedWGSL string
 
-// Parameter word indices, shared by the three payload kernels.
+// Parameter word indices of the payload block. Every shader that reads or
+// fills the block takes them from the shader prelude.
 const (
-	gpuPayloadParamSideX      = 0
-	gpuPayloadParamSideY      = 1
-	gpuPayloadParamMeta       = 2
-	gpuPayloadParamColors     = 3
-	gpuPayloadParamBits       = 4
-	gpuPayloadParamMask       = 5
-	gpuPayloadParamAPNumX     = 6
-	gpuPayloadParamAPNumY     = 7
-	gpuPayloadParamGrossBits  = 8
-	gpuPayloadParamGenerator  = 9
-	gpuPayloadParamSymbolType = 11
-	gpuPayloadParamAPPosX     = 12
-	gpuPayloadParamAPPosY     = 21
-	gpuPayloadParamCopies     = 10
-	gpuPayloadParamThresholds = 30
-	gpuPayloadParamExtremes   = 42
-	gpuPayloadParamPalette    = 50
+	gpuPayloadParamSideX = iota
+	gpuPayloadParamSideY
+	gpuPayloadParamMeta
+	gpuPayloadParamColors
+	gpuPayloadParamBits
+	gpuPayloadParamMask
+	gpuPayloadParamAPNumX
+	gpuPayloadParamAPNumY
+	gpuPayloadParamGrossBits
+	gpuPayloadParamGenerator
+	gpuPayloadParamCopies
+	gpuPayloadParamSymbolType
+	gpuPayloadParamAPPosX
+	gpuPayloadParamAPPosY     = gpuPayloadParamAPPosX + len(tables.APPos[0])
+	gpuPayloadParamThresholds = gpuPayloadParamAPPosY + len(tables.APPos[0])
+	// The eight-colour mode's black and white intensity sums, two per copy.
+	gpuPayloadParamExtremes = gpuPayloadParamThresholds + 3*spec.ColorPaletteNumber
+	// The normalized palette, four words per entry, read by the modes the
+	// classifier ranks by direction.
+	gpuPayloadParamPalette = gpuPayloadParamExtremes + 2*spec.ColorPaletteNumber
 	// The palette bytes, read only by the modes above eight colours, which
 	// classify by absolute distance against them rather than by direction
 	// against the normalized entries.
-	gpuPayloadParamPaletteBytes = 178
-	gpuPayloadParamAdmission    = gpuPayloadParamPaletteBytes + spec.MaxPaletteBytes
+	gpuPayloadParamPaletteBytes = gpuPayloadParamPalette +
+		4*gpuPayloadDirectionMaxColors*spec.ColorPaletteNumber
+	gpuPayloadParamAdmission = gpuPayloadParamPaletteBytes + spec.MaxPaletteBytes
 	// The data-map fold writes these from the exact number of unreserved
 	// modules it just numbered. Keeping the result beside the classifier inputs
 	// lets later resident stages select their correction shape without asking
@@ -75,6 +80,11 @@ const (
 	gpuPayloadParamLayout              = gpuPayloadParamAdmission + 10
 	gpuPayloadParamWords               = gpuPayloadParamAdmission + 11
 )
+
+// gpuPayloadDirectionMaxColors is the largest colour mode the payload
+// classifier ranks by normalized direction; the modes above it rank absolute
+// distance against the palette bytes.
+const gpuPayloadDirectionMaxColors = 8
 
 // gpuPayloadMaxColors bounds the colour modes the device chain classifies, which
 // is every mode a JAB symbol can declare. Above eight colours the classifier
@@ -106,8 +116,8 @@ const gpuPayloadPermutationCacheWords = 3
 
 // gpuPayloadRetainedBytes is what the payload chain holds on the device: the
 // data map, the deinterleaving permutation, and the parameter block.
-const gpuPayloadRetainedBytes = (gpuPayloadMapWords + gpuPayloadMaxBits +
-	gpuPayloadParamWords + gpuPayloadPermutationCacheWords) * 4
+const gpuPayloadRetainedBytes = uint64(gpuPayloadMapWords+gpuPayloadMaxBits+
+	gpuPayloadParamWords+gpuPayloadPermutationCacheWords) * 4
 
 // gpuMetadataRetainedBytes is what the metadata walk holds on the device: its
 // parameter block, retained format tables, interpreted record and fixed-code
@@ -121,7 +131,7 @@ const gpuMetadataRetainedBytes = uint64(gpuMetadataParamWords+gpuMetadataRecordW
 // warm-up rather than on the decode call.
 func (resident *gpuResidentBinarizer) initializePayload() error {
 	var err error
-	resident.payloadParams, err = resident.device.NewBuffer(gpuPayloadParamWords * 4)
+	resident.payloadParams, err = resident.device.NewBuffer(uint64(gpuPayloadParamWords) * 4)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate resident GPU payload parameters: %w", err)
 	}
@@ -598,7 +608,7 @@ func gpuPayloadShapeOf(request core.PayloadRequest) (gpuPayloadShape, error) {
 	// The two classifiers read different things and never both apply: at or
 	// below eight colours the ranking is by normalized direction, above it by
 	// absolute distance against the palette bytes.
-	if colors <= 8 {
+	if colors <= gpuPayloadDirectionMaxColors {
 		for i := range colors * 4 * copies {
 			putFloat(gpuPayloadParamPalette+i, request.NormalizedPalette[i])
 		}

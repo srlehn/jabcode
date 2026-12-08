@@ -13,21 +13,21 @@ const NOT_DATA: u32 = 0xffffffffu;
 // The sampler writes its reject flag in the first word of the grid buffer.
 const GRID_MODULES: u32 = 1u;
 
-const PARAM_SIDE_X: u32 = 0u;
-const PARAM_SIDE_Y: u32 = 1u;
-const PARAM_COLOR_NUMBER: u32 = 3u;
-const PARAM_BITS_PER_MODULE: u32 = 4u;
-const PARAM_MASK_TYPE: u32 = 5u;
-const PARAM_GROSS_BITS: u32 = 8u;
-const PARAM_PALETTE_COPIES: u32 = 10u;
-const PARAM_PALETTE_THRESHOLDS: u32 = 30u;
-const PARAM_PALETTE_EXTREMES: u32 = 42u;
-const PARAM_NORMALIZED_PALETTE: u32 = 50u;
+const PARAM_SIDE_X: u32 = PAYLOAD_PARAM_SIDE_X;
+const PARAM_SIDE_Y: u32 = PAYLOAD_PARAM_SIDE_Y;
+const PARAM_COLOR_NUMBER: u32 = PAYLOAD_PARAM_COLOR_NUMBER;
+const PARAM_BITS_PER_MODULE: u32 = PAYLOAD_PARAM_BITS_PER_MODULE;
+const PARAM_MASK_TYPE: u32 = PAYLOAD_PARAM_MASK_TYPE;
+const PARAM_GROSS_BITS: u32 = PAYLOAD_PARAM_GROSS_BITS;
+const PARAM_PALETTE_COPIES: u32 = PAYLOAD_PARAM_PALETTE_COPIES;
+const PARAM_PALETTE_THRESHOLDS: u32 = PAYLOAD_PARAM_PALETTE_THRESHOLDS;
+const PARAM_PALETTE_EXTREMES: u32 = PAYLOAD_PARAM_PALETTE_EXTREMES;
+const PARAM_NORMALIZED_PALETTE: u32 = PAYLOAD_PARAM_NORMALIZED_PALETTE;
 // The palette bytes themselves, which only the modes above eight colours read.
 // They and the normalized entries never both apply, so the two regions could
 // have shared one; keeping them apart costs a few hundred words and means the
 // classifier that reads one never has to know how the other was packed.
-const PARAM_PALETTE_BYTES: u32 = 178u;
+const PARAM_PALETTE_BYTES: u32 = PAYLOAD_PARAM_PALETTE_BYTES;
 const PARAM_ADMISSION: u32 = PAYLOAD_PARAM_ADMISSION;
 const PARAM_LAYOUT: u32 = PAYLOAD_PARAM_LAYOUT;
 
