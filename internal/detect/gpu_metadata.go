@@ -126,15 +126,21 @@ const (
 		gpuMetadataModeCount*gpuMetadataModeWords
 	gpuMetadataParamPayload       = gpuMetadataParamPlacement + gpuMetadataPlacementWords
 	gpuMetadataParamPayloadAPNumX = gpuMetadataParamPayload
-	gpuMetadataParamPayloadAPNumY = gpuMetadataParamPayload + 1
-	gpuMetadataParamPayloadAPPosX = gpuMetadataParamPayload + 2
-	gpuMetadataParamPayloadAPPosY = gpuMetadataParamPayload + 11
-	gpuMetadataParamProfile       = gpuMetadataParamPayload + 20
+	gpuMetadataParamPayloadAPNumY = gpuMetadataParamPayloadAPNumX + 1
+	gpuMetadataParamPayloadAPPosX = gpuMetadataParamPayloadAPNumY + 1
+	gpuMetadataParamPayloadAPPosY = gpuMetadataParamPayloadAPPosX + len(tables.APPos[0])
+	gpuMetadataParamProfile       = gpuMetadataParamPayloadAPPosY + len(tables.APPos[0])
 
 	// The largest row weight the profile's reader accepts, so the walk applies
 	// the same per-family rule as the host without naming families.
-	gpuMetadataParamMaxRowWeight = gpuMetadataParamPayload + 21
-	gpuMetadataParamWords        = gpuMetadataParamPayload + 22
+	gpuMetadataParamMaxRowWeight = gpuMetadataParamProfile + 1
+
+	// The Part I codeword of every colour mode, from ecc.PartICodewords, and
+	// whether the profile's Part I is that code at all, so the palette stage
+	// repairs the colour mode by the host's rule.
+	gpuMetadataParamPart1Codewords = gpuMetadataParamMaxRowWeight + 1
+	gpuMetadataParamPart1Repair    = gpuMetadataParamPart1Codewords + gpuMetadataModeCount
+	gpuMetadataParamWords          = gpuMetadataParamPart1Repair + 1
 )
 
 // Fields of one mode description, matching metadata_palette.wgsl.
@@ -188,7 +194,10 @@ const (
 	gpuMetadataRecordPart3Gross       = gpuMetadataRecordDockedPosition + 1
 	gpuMetadataRecordPendingValue     = gpuMetadataRecordPart3Gross + 1
 	gpuMetadataRecordPendingBits      = gpuMetadataRecordPendingValue + 1
-	gpuMetadataRecordWords            = gpuMetadataRecordPendingBits + 1
+	// The six received Part I bits, codeword bit i at bit i, which the palette
+	// stage compares against the accepted modes' codewords.
+	gpuMetadataRecordPart1Received = gpuMetadataRecordPendingBits + 1
+	gpuMetadataRecordWords         = gpuMetadataRecordPart1Received + 1
 )
 
 // gpuMetadataMaxPaletteEntries is the largest palette the walk holds, in
@@ -276,7 +285,7 @@ type gpuMetadataResidentControl struct {
 // warm-up rather than on the decode call.
 func (resident *gpuResidentBinarizer) initializeMetadata() error {
 	var err error
-	resident.metadataParams, err = resident.device.NewBuffer(gpuMetadataParamWords * 4)
+	resident.metadataParams, err = resident.device.NewBuffer(uint64(gpuMetadataParamWords) * 4)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate resident GPU metadata parameters: %w", err)
 	}
@@ -512,31 +521,19 @@ func (resident *gpuResidentBinarizer) recordMetadataCorrectionAt(
 	return nil
 }
 
-// gpuMetadataDeviceColorModes are the colour modes the device chain covers for
-// a wire variant. Everything a mode's walk needs - how many palette copies it
-// embeds, how many slots it reads from the strip, how many colours its finder
-// carries and which black-threshold rule applies - is a property of the format,
-// so the host states it here and the kernel reads it. A mode absent from the
-// list is declined, which is what makes admitting one a table entry.
-//
-// ISO and current C admit four and eight colours and nothing else, and the host
-// observation rejects any other mode outright on those variants. A device
-// answering where the host rejects would decode symbols no reference reader
-// shares, so the rule is applied here rather than left to the kernel.
-//
-// 128 and 256 embed 64 representatives and the kernel reconstructs the rest, so
-// they cost the same walk with a wider placement table.
-func gpuMetadataDeviceColorModes(variant wire.Variant) []int {
-	if variant.LowColorOnly() {
-		return []int{4, 8}
-	}
-	return []int{4, 8, 16, 32, 64, 128, 256}
-}
-
 // gpuMetadataParams builds the metadata walk's parameter block. The palette
 // placement tables go in resolved for the wire variant, because which entry a
 // copy carries at a slot is the format's business and not the kernel's, and the
 // colour mode that selects between them is only known on the device.
+//
+// The modes described are exactly the variant's ColorModes. Everything a mode's
+// walk needs - how many palette copies it embeds, how many slots it reads from
+// the strip, how many colours its finder carries and which black-threshold rule
+// applies - is a property of the format, so the host states it here and the
+// kernel reads it. A mode left undescribed is declined, so the device never
+// answers where the host observation rejects. 128 and 256 embed 64
+// representatives and the kernel reconstructs the rest, so they cost the same
+// walk with a wider placement table.
 func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParamWords * 4]byte {
 	var params [gpuMetadataParamWords * 4]byte
 	put := func(index int, value uint32) {
@@ -546,6 +543,12 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 	put(gpuMetadataParamSideY, uint32(side.Y))
 	put(gpuMetadataParamProfile, gpuMetadataProfile(variant))
 	put(gpuMetadataParamMaxRowWeight, uint32(variant.MaxRowWeight()))
+	if codewords, ok := ecc.PartICodewords(variant); ok {
+		for nc, codeword := range codewords {
+			put(gpuMetadataParamPart1Codewords+nc, codeword)
+		}
+		put(gpuMetadataParamPart1Repair, 1)
+	}
 	put(gpuMetadataParamDefaultNC, uint32(spec.DefaultModuleColorMode))
 	defaultECL := spec.ECCWeights[spec.DefaultECCLevel]
 	put(gpuMetadataParamDefaultWC, uint32(defaultECL[0]))
@@ -564,7 +567,7 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 		put(gpuMetadataParamPayloadAPPosY+i, uint32(position))
 	}
 	base := 0
-	for _, colors := range gpuMetadataDeviceColorModes(variant) {
+	for _, colors := range variant.ColorModes() {
 		nc := bits.TrailingZeros(uint(colors)) - 1
 		copies := spec.PaletteCopies(colors)
 		slots := min(colors, spec.PalettePlacementSlots)

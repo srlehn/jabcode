@@ -47,6 +47,7 @@ const RECORD_PART1_INITIAL: u32 = METADATA_RECORD_PART1_INITIAL;
 const RECORD_PART1_CORRECTIONS: u32 = METADATA_RECORD_PART1_CORRECTIONS;
 const RECORD_PART2_INITIAL: u32 = METADATA_RECORD_PART2_INITIAL;
 const RECORD_PART2_CORRECTIONS: u32 = METADATA_RECORD_PART2_CORRECTIONS;
+const RECORD_PART1_RECEIVED: u32 = METADATA_RECORD_PART1_RECEIVED;
 
 @group(0) @binding(0) var<storage, read> params: array<u32>;
 @group(0) @binding(1) var<storage, read> grid: array<u32>;
@@ -273,9 +274,14 @@ fn main() {
     record[RECORD_WALK_X] = u32(position.x);
     record[RECORD_WALK_Y] = u32(position.y);
 
+    var received = 0u;
     for (var i = 0u; i < 3u; i += 1u) {
-        bits[i] = (first >> (2u - i)) & 1u;
-        bits[3u + i] = (second >> (2u - i)) & 1u;
+        let high = (first >> (2u - i)) & 1u;
+        let low = (second >> (2u - i)) & 1u;
+        bits[i] = high;
+        bits[3u + i] = low;
+        received |= (high << i) | (low << (3u + i));
     }
+    record[RECORD_PART1_RECEIVED] = received;
     record[RECORD_STATUS] = STATUS_OK;
 }

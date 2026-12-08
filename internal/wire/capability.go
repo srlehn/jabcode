@@ -3,6 +3,7 @@
 package wire
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/srlehn/jabcode/internal/spec"
@@ -77,6 +78,22 @@ func (v Variant) MaxRowWeight() int {
 // neither write nor read them soundly, so a high-color symbol in either
 // variant would be a format no reference reader shares.
 func (v Variant) LowColorOnly() bool { return v == ISO23634 || v == CurrentC }
+
+// ColorModes lists the module colour counts a symbol of the variant may
+// declare, ascending. It is the one statement of which modes a reader of the
+// variant accepts, so widening a variant's colour range is a change here.
+func (v Variant) ColorModes() []int {
+	if v.LowColorOnly() {
+		return []int{4, 8}
+	}
+	return []int{4, 8, 16, 32, 64, 128, 256}
+}
+
+// AcceptsColorMode reports whether the variant defines the colour mode nc,
+// which declares 2^(nc+1) module colours.
+func (v Variant) AcceptsColorMode(nc int) bool {
+	return nc >= 0 && nc < 31 && slices.Contains(v.ColorModes(), 1<<(nc+1))
+}
 
 // Capabilities is an additive bitmask of decoder variants.
 type Capabilities uint8

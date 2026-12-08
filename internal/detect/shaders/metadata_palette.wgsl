@@ -47,7 +47,13 @@ const MODE_THRESHOLD: u32 = 4u;
 // colour count and already resolved for the wire variant, because that choice
 // is the host's and does not belong in a kernel. Each mode's table starts at its
 // own MODE_BASE.
-const PARAM_PLACEMENT: u32 = 48u;
+const PARAM_PLACEMENT: u32 = METADATA_PARAM_PLACEMENT;
+
+// Every colour mode's Part I codeword, and whether the profile's Part I is that
+// code, for the colour-mode repair below.
+const PARAM_PART1_CODEWORDS: u32 = METADATA_PARAM_PART1_CODEWORDS;
+const PARAM_PART1_REPAIR: u32 = METADATA_PARAM_PART1_REPAIR;
+const MODE_COUNT: u32 = 8u;
 
 const RECORD_STATUS: u32 = METADATA_RECORD_STATUS;
 const RECORD_MODULES: u32 = METADATA_RECORD_MODULES;
@@ -60,6 +66,7 @@ const RECORD_COLORS: u32 = METADATA_RECORD_COLORS;
 const RECORD_PART1_SYNDROME: u32 = METADATA_RECORD_SYNDROME_1;
 const RECORD_PART1_INITIAL: u32 = METADATA_RECORD_PART1_INITIAL;
 const RECORD_PART1_CORRECTIONS: u32 = METADATA_RECORD_PART1_CORRECTIONS;
+const RECORD_PART1_RECEIVED: u32 = METADATA_RECORD_PART1_RECEIVED;
 const RECORD_PALETTE: u32 = METADATA_RECORD_PALETTE;
 const RECORD_NORMALIZED: u32 = METADATA_RECORD_NORMALIZED;
 const RECORD_THRESHOLDS: u32 = METADATA_RECORD_THRESHOLDS;
@@ -95,6 +102,30 @@ fn mode_word(nc: u32, field: u32) -> u32 {
 // number of its own.
 fn mode_default_nc() -> u32 {
     return params[PARAM_DEFAULT_NC];
+}
+
+fn part1_distance(received: u32, nc: u32) -> u32 {
+    return countOneBits(received ^ params[PARAM_PART1_CODEWORDS + nc]);
+}
+
+// nearest_accepted_nc is the host's nearestAcceptedColorMode: when one error
+// separates the received Part I word from a mode the profile describes, and
+// the corrector's mode is not among the nearest described ones, the lowest
+// nearest mode replaces it. Otherwise the corrector's mode stands.
+fn nearest_accepted_nc(received: u32, nc: u32) -> u32 {
+    var nearest = MODE_COUNT;
+    var best = 0xffffffffu;
+    for (var mode = 0u; mode < MODE_COUNT; mode += 1u) {
+        if mode_word(mode, MODE_COPIES) != 0u && part1_distance(received, mode) < best {
+            nearest = mode;
+            best = part1_distance(received, mode);
+        }
+    }
+    if nearest == MODE_COUNT || best > 1u ||
+        (mode_word(nc, MODE_COPIES) != 0u && part1_distance(received, nc) == best) {
+        return nc;
+    }
+    return nearest;
 }
 
 fn placement(nc: u32, copy: u32, slot: u32) -> u32 {
@@ -371,6 +402,15 @@ fn main() {
         record[RECORD_PART1_SYNDROME] = net[0];
         record[RECORD_PART1_INITIAL] = atomicLoad(&evidence[EVIDENCE_INITIAL]);
         record[RECORD_PART1_CORRECTIONS] = atomicLoad(&evidence[EVIDENCE_CORRECTIONS]);
+        if params[PARAM_PART1_REPAIR] != 0u {
+            let repaired = nearest_accepted_nc(record[RECORD_PART1_RECEIVED], nc);
+            if repaired != nc {
+                // The repaired mode's codeword is one flip from what was read.
+                nc = repaired;
+                record[RECORD_PART1_SYNDROME] = 0u;
+                record[RECORD_PART1_CORRECTIONS] = 1u;
+            }
+        }
     }
     let colors = 1u << (nc + 1u);
     record[RECORD_NC] = nc;

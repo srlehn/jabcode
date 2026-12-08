@@ -12,11 +12,11 @@ const SAMPLE_METADATA_PROFILE_MASK: u32 = 0xffu;
 
 const PARAM_SIDE_X: u32 = 0u;
 const PARAM_SIDE_Y: u32 = 1u;
-const PARAM_AP_NUM_X: u32 = 576u;
-const PARAM_AP_NUM_Y: u32 = 577u;
-const PARAM_AP_POS_X: u32 = 578u;
-const PARAM_AP_POS_Y: u32 = 587u;
-const PARAM_PROFILE: u32 = 596u;
+const PARAM_AP_NUM_X: u32 = METADATA_PARAM_PAYLOAD_AP_NUM_X;
+const PARAM_AP_NUM_Y: u32 = METADATA_PARAM_PAYLOAD_AP_NUM_Y;
+const PARAM_AP_POS_X: u32 = METADATA_PARAM_PAYLOAD_AP_POS_X;
+const PARAM_AP_POS_Y: u32 = METADATA_PARAM_PAYLOAD_AP_POS_Y;
+const PARAM_PROFILE: u32 = METADATA_PARAM_PROFILE;
 
 @group(0) @binding(0) var<storage, read> sample: array<u32>;
 @group(0) @binding(1) var<storage, read_write> grid: array<u32>;
@@ -56,8 +56,8 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
     params[PARAM_PROFILE] = profile;
     params[PARAM_AP_NUM_X] = tables[METADATA_STATIC_AP_NUM_BASE + index_x];
     params[PARAM_AP_NUM_Y] = tables[METADATA_STATIC_AP_NUM_BASE + index_y];
-    for (var at = 0u; at < 9u; at += 1u) {
-        params[PARAM_AP_POS_X + at] = tables[METADATA_STATIC_AP_POS_BASE + index_x * 9u + at];
-        params[PARAM_AP_POS_Y + at] = tables[METADATA_STATIC_AP_POS_BASE + index_y * 9u + at];
+    for (var at = 0u; at < METADATA_AP_POS_SLOTS; at += 1u) {
+        params[PARAM_AP_POS_X + at] = tables[METADATA_STATIC_AP_POS_BASE + index_x * METADATA_AP_POS_SLOTS + at];
+        params[PARAM_AP_POS_Y + at] = tables[METADATA_STATIC_AP_POS_BASE + index_y * METADATA_AP_POS_SLOTS + at];
     }
 }

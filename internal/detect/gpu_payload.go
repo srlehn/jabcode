@@ -113,7 +113,7 @@ const gpuPayloadRetainedBytes = (gpuPayloadMapWords + gpuPayloadMaxBits +
 // parameter block, retained format tables, interpreted record and fixed-code
 // parity rows. The rows are separate from payload rows so a repeated payload
 // shape can remain cached across the next frame's metadata correction.
-const gpuMetadataRetainedBytes = (gpuMetadataParamWords+gpuMetadataRecordWords+
+const gpuMetadataRetainedBytes = uint64(gpuMetadataParamWords+gpuMetadataRecordWords+
 	gpuMetadataLDPCRowSets*gpuMetadataLDPCRowWords)*4 + gpuMetadataStaticBytes
 
 // initializePayload allocates the payload chain's buffers and compiles its

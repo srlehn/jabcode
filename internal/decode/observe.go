@@ -205,7 +205,7 @@ func observePrimary(matrix *core.Bitmap, symbol *core.DecodedSymbol, trace *Prim
 		// re-observes in place), so the flag always describes THIS matrix.
 		symbol.Meta.DefaultMode = false
 	}
-	if symbol.WireVariant.LowColorOnly() && symbol.Meta.NC != 1 && symbol.Meta.NC != 2 {
+	if !symbol.WireVariant.AcceptsColorMode(symbol.Meta.NC) {
 		trace.capture(symbol)
 		return nil, core.Failure
 	}
