@@ -180,14 +180,13 @@ func DecodePrimaryMetadataPartI(matrix *core.Bitmap, symbol *core.DecodedSymbol,
 	return core.Success, syndromeOK
 }
 
-// nearestAcceptedColorMode corrects a Part I colour mode when one error
-// separates the received word from a mode the variant accepts. The Part I code
-// alone has distance 2, so bit-flipping can settle on a mode two flips away, or
-// on one the variant never declares, while the sent mode is one flip away. Among
-// the accepted modes nearest the received word, the decoder's answer stays when
-// it is one of them, so nothing it already reads changes; otherwise the lowest
-// nearest mode is taken. Beyond one error the decoder's answer stands.
-// metadata_palette.wgsl applies the same rule on the device.
+// nearestAcceptedColorMode corrects a Part I colour mode only where a single
+// error makes the correction certain: exactly one accepted mode's codeword lies
+// within one flip of the received word. The Part I code alone has distance 2,
+// so bit-flipping can settle on a mode two flips away, or on one the variant
+// never declares, while the sent mode is one flip away. Where two accepted
+// modes are equally near, or none is within one flip, the decoder's mode
+// stands. metadata_palette.wgsl applies the same rule on the device.
 func nearestAcceptedColorMode(received []byte, nc int, variant wire.Variant) (int, bool) {
 	codewords, ok := ecc.PartICodewords(variant)
 	if !ok {
@@ -197,14 +196,14 @@ func nearestAcceptedColorMode(received []byte, nc int, variant wire.Variant) (in
 	for i, bit := range received {
 		word |= uint32(bit&1) << i
 	}
-	distance := func(mode int) int { return bits.OnesCount32(word ^ codewords[mode]) }
-	nearest, best := -1, len(received)+1
-	for mode := range codewords {
-		if variant.AcceptsColorMode(mode) && distance(mode) < best {
-			nearest, best = mode, distance(mode)
+	nearest, count := nc, 0
+	for mode, codeword := range codewords {
+		if variant.AcceptsColorMode(mode) && bits.OnesCount32(word^codeword) <= 1 {
+			nearest = mode
+			count++
 		}
 	}
-	if nearest < 0 || best > 1 || (variant.AcceptsColorMode(nc) && distance(nc) == best) {
+	if count != 1 || nearest == nc {
 		return nc, false
 	}
 	return nearest, true

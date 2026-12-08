@@ -73,17 +73,15 @@ func (v Variant) MaxRowWeight() int {
 	}
 }
 
-// LowColorOnly reports whether the variant defines only the 4- and 8-color
-// modes. ISO/IEC 23634 reserves the others, and the current C reference can
-// neither write nor read them soundly, so a high-color symbol in either
-// variant would be a format no reference reader shares.
-func (v Variant) LowColorOnly() bool { return v == ISO23634 || v == CurrentC }
-
 // ColorModes lists the module colour counts a symbol of the variant may
-// declare, ascending. It is the one statement of which modes a reader of the
-// variant accepts, so widening a variant's colour range is a change here.
+// declare, ascending. It is the one statement of which modes the variant's
+// encoder writes and its reader accepts, so widening a variant's colour range
+// is a change here. ISO and current C define four and eight only: ISO/IEC 23634
+// reserves the others, and the current C reference can neither write nor read
+// them soundly, so a high-colour symbol in either would be a format no
+// reference reader shares.
 func (v Variant) ColorModes() []int {
-	if v.LowColorOnly() {
+	if v == ISO23634 || v == CurrentC {
 		return []int{4, 8}
 	}
 	return []int{4, 8, 16, 32, 64, 128, 256}

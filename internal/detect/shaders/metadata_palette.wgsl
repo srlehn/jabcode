@@ -108,21 +108,19 @@ fn part1_distance(received: u32, nc: u32) -> u32 {
     return countOneBits(received ^ params[PARAM_PART1_CODEWORDS + nc]);
 }
 
-// nearest_accepted_nc is the host's nearestAcceptedColorMode: when one error
-// separates the received Part I word from a mode the profile describes, and
-// the corrector's mode is not among the nearest described ones, the lowest
-// nearest mode replaces it. Otherwise the corrector's mode stands.
+// nearest_accepted_nc is the host's nearestAcceptedColorMode: the corrector's
+// mode is replaced only when exactly one mode the profile describes lies within
+// one flip of the received Part I word. Otherwise the corrector's mode stands.
 fn nearest_accepted_nc(received: u32, nc: u32) -> u32 {
-    var nearest = MODE_COUNT;
-    var best = 0xffffffffu;
+    var nearest = nc;
+    var count = 0u;
     for (var mode = 0u; mode < MODE_COUNT; mode += 1u) {
-        if mode_word(mode, MODE_COPIES) != 0u && part1_distance(received, mode) < best {
+        if mode_word(mode, MODE_COPIES) != 0u && part1_distance(received, mode) <= 1u {
             nearest = mode;
-            best = part1_distance(received, mode);
+            count += 1u;
         }
     }
-    if nearest == MODE_COUNT || best > 1u ||
-        (mode_word(nc, MODE_COPIES) != 0u && part1_distance(received, nc) == best) {
+    if count != 1u {
         return nc;
     }
     return nearest;
