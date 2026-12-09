@@ -406,6 +406,63 @@ func findingDifference(got, want finding) string {
 	return ""
 }
 
+// TestGPUDeviceErrorRestartsOnTheCPURoute holds a read whose device fails
+// after the session opened to the CPU route from the host's own image. The
+// device gave no verdict, so the read must still decode, and no pixel, mask or
+// result may come back from the device to feed the host stages.
+func TestGPUDeviceErrorRestartsOnTheCPURoute(t *testing.T) {
+	payload := []byte("a device error restarts the read on the CPU")
+	img, err := encode.Run(encode.Config{
+		Colors:       8,
+		ModuleSize:   32,
+		SymbolNumber: 1,
+	}, payload)
+	if err != nil {
+		t.Fatalf("encode device-error symbol: %v", err)
+	}
+	p := newPyramid(img)
+	if p == nil || p.count() < 2 {
+		t.Fatal("device-error image does not hold at least two pyramid levels")
+	}
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	session, err := detect.NewGPUDecodeSessionWithDevice(device, core.BitmapFromImage(img), p.count())
+	if err != nil {
+		_ = device.Close()
+		t.Fatalf("new GPU device-error session: %v", err)
+	}
+	t.Cleanup(func() {
+		phaseprobe.Disable()
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU device-error device: %v", err)
+		}
+	})
+	// A closed session fails every device operation the read asks of it,
+	// which is what a lost device looks like from here.
+	if err := session.Close(); err != nil {
+		t.Fatalf("close GPU device-error session: %v", err)
+	}
+
+	phaseprobe.Enable()
+	data, _, ok := decodePyramidCapabilitiesWithGPU(
+		p, nil, compiledCapabilities(),
+		func(*core.Bitmap, int) (*detect.GPUDecodeSession, error) { return session, nil },
+	)
+	counts := phaseprobe.SnapshotCounts()
+	phaseprobe.Disable()
+	if !ok || !bytes.Equal(messageTransmission(data), isoPayload(payload)) {
+		t.Fatalf("decode after a device error = %q, ok=%v", messageTransmission(data), ok)
+	}
+	for label, count := range counts {
+		if (strings.HasPrefix(label, "upload.") || strings.HasPrefix(label, "download.")) &&
+			count.Ops != 0 {
+			t.Errorf("a read after a device error crossed %s %d times", label, count.Ops)
+		}
+	}
+}
+
 func TestDecodePyramidGPUUnavailableFallsBack(t *testing.T) {
 	payload := []byte("automatic GPU fallback parity")
 	img, err := encode.Run(encode.Config{

@@ -793,20 +793,27 @@ func decodeBitmapFindingGPUCapabilities(
 	// A level that holds one of the pyramid's hypotheses releases the levels
 	// waiting for its verdict on every return.
 	defer func() { session.SettleHypothesis(level, data != nil && stage == readDecoded) }()
+	if detail != nil {
+		return decodeGPUStagedLevel(quit, f, detail, capabilities, session, level)
+	}
 	remaining = capabilities
 	wantedFinders := finderFamiliesForCapabilities(capabilities)
 	priorStage := readNoFinders
 	priorEvidence := false
-	if detail == nil && capabilities&currentFamilyCapabilities != 0 {
+	// secondWeighedOnDevice records that a device pass already ran the second
+	// family on this level, so a level it left unjudged goes to the CPU route
+	// rather than running the same search on the device again.
+	secondWeighedOnDevice := false
+	if capabilities&currentFamilyCapabilities != 0 {
 		variants, variantCount := currentObservationVariants(capabilities)
 		if variantCount > 0 {
 			d, batch, release, batchErr := session.DecodeLevelCurrentBatch(
 				level, variants[:variantCount], nil, detect.FinderFamilyCurrent.Mask(),
 				detect.IntensiveDetect, quit,
 			)
-			// A declined batch is a fixed result, not an invitation to relocate
-			// the family on the device: the level's own locate would sweep and
-			// materialize the intermediates the batch exists to keep resident.
+			// A batch that failed or declined gave no verdict, so the level
+			// restarts on the CPU route from the host's own image. Nothing
+			// comes back from the device for it.
 			if batchErr != nil || d == nil {
 				return nil, readNoFinders, false, false, capabilities
 			}
@@ -846,6 +853,7 @@ func decodeBitmapFindingGPUCapabilities(
 					return nil, stage, evidence, true, 0
 				}
 				historical, historicalRelease, err := session.TakeHistoricalLevel(level)
+				secondWeighedOnDevice = true
 				if err == nil {
 					release()
 					d, release, batch.Second = historical.Detector, historicalRelease, historical.Second
@@ -892,38 +900,66 @@ func decodeBitmapFindingGPUCapabilities(
 			}
 		}
 	}
-	// A locate with no family left would binarize the level for nobody.
 	if wantedFinders == 0 {
 		return nil, priorStage, priorEvidence, true, 0
 	}
-	var trace *detect.DetectorTrace
-	if detail != nil {
-		trace = &detail.DetectorTrace
-	}
-	d, foundFinders, release, err := session.LocateLevelFamilies(
-		level,
-		wantedFinders,
-		detect.IntensiveDetect,
-		quit,
-		trace,
-	)
-	if err != nil || d == nil {
+	if secondWeighedOnDevice {
 		return nil, priorStage, priorEvidence, false, remaining
 	}
-	// The lease covers this level's whole decode, so the balanced pixels stay
-	// on the device until a host stage here actually reads one.
-	defer release()
-	data, stage, evidence = decodeGPUDetectorCapabilities(
-		d,
-		foundFinders,
-		f,
-		detail,
-		capabilities,
-	)
-	if priorStage > stage {
-		stage = priorStage
-	}
+	data, stage, evidence, weighed := decodeGPUSecondFamilyLevel(session, level, quit, f, capabilities)
+	stage = max(stage, priorStage)
 	evidence = evidence || priorEvidence
+	if !weighed {
+		return nil, stage, evidence, false, remaining
+	}
+	return data, stage, evidence, true, 0
+}
+
+// decodeGPUSecondFamilyLevel weighs the second family on a level no device
+// pass has run it on, in that family's own resident batch. weighed is false
+// where the device gave no verdict, an error or a family the batch did not
+// judge, and the level then reads that family on the CPU route.
+func decodeGPUSecondFamilyLevel(
+	session *detect.GPUDecodeSession,
+	level int,
+	quit func() bool,
+	f *finding,
+	capabilities wire.Capabilities,
+) (data *Message, stage readStage, evidence bool, weighed bool) {
+	historical, count := historicalObservationVariants(capabilities)
+	wanted := detect.FinderFamilyBSI.Mask()
+	d, batch, release, err := session.DecodeLevelCurrentBatch(
+		level, nil, historical[:count], wanted, detect.IntensiveDetect, quit,
+	)
+	if err != nil || d == nil {
+		return nil, readNoFinders, false, false
+	}
+	defer release()
+	return decodeGPUSecondFamilyBatch(d, batch, wanted, f, capabilities)
+}
+
+// decodeGPUStagedLevel is the diagnostic read of one level, which still runs
+// the staged locate so its trace can record every pass.
+func decodeGPUStagedLevel(
+	quit func() bool,
+	f *finding,
+	detail *DiagnosticAttempt,
+	capabilities wire.Capabilities,
+	session *detect.GPUDecodeSession,
+	level int,
+) (data *Message, stage readStage, evidence bool, handled bool, remaining wire.Capabilities) {
+	d, foundFinders, release, err := session.LocateLevelFamilies(
+		level,
+		finderFamiliesForCapabilities(capabilities),
+		detect.IntensiveDetect,
+		quit,
+		&detail.DetectorTrace,
+	)
+	if err != nil || d == nil {
+		return nil, readNoFinders, false, false, capabilities
+	}
+	defer release()
+	data, stage, evidence = decodeGPUDetectorCapabilities(d, foundFinders, f, detail, capabilities)
 	return data, stage, evidence, true, 0
 }
 
@@ -1312,20 +1348,17 @@ func narrowAfterCurrentBatch(
 }
 
 // levelLocateAfterBatch decides what a level does once its resident batch has
-// run: which families its own device locate still covers, which capabilities a
-// host route would have to cover instead, and whether it takes that host route.
+// run: which families it still has to weigh, the capabilities those families
+// read, and whether the whole level goes to the CPU route instead.
 //
 // **A batch that did not weigh the whole retry graph sends the level to the
-// host.** Leaving the current family on the device locate would put it back
-// through the directional sweeps, and those materialize now that the fold that
-// read them where they lay is gone - trading the fold's readback for compacted
-// candidates and their tails under neighbouring labels.
+// CPU route**, since the device gave the current family no verdict there.
 // **The two families carry separate verdicts.** batch.Weighed covers the
 // current family's graph and says nothing about the second's, so the second is
-// taken off the level's own locate only where the batch weighed that family
-// itself. A decline there is incomplete evidence - an invalid or deferred
-// assembly, a dropped fold or pool record - and treating it as "no finder"
-// would suppress a decoder family this build compiles in.
+// settled only where the batch weighed that family itself. A decline there is
+// incomplete evidence - an invalid or deferred assembly, a dropped fold or pool
+// record - and treating it as "no finder" would suppress a decoder family this
+// build compiles in.
 func levelLocateAfterBatch(
 	wanted detect.FinderFamilySet,
 	capabilities wire.Capabilities,

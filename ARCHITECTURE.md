@@ -282,14 +282,18 @@ the level routes rather than ahead of them. Where the current family located
 something, the levels go on to their CPU searches and a historical route reads
 the pass's answers; where it located nothing, each level waits for its own
 answer, which is then its only evidence. A level whose historical family the
-pass did not judge, an unfinished tree or a failed pass, keeps its own staged
-locate, and so does a corrected level whose message does not parse. LDPC
-success stops the pass from being recorded but is not a message, so a level
-that corrected nothing waits for the corrected levels' final verdicts and
-takes its own fallback when none of them parsed; a level the pass left empty
-likewise waits for the levels it returned attempts for. No message parser,
-integrity field or verification pass is added, and the corrected bits still
-return in the fixed result batches.
+pass did not judge, an unfinished tree or a failed pass, reads that family on
+the CPU route from the host's own level image. A level whose current family
+corrected without becoming a message is not located again; its historical
+family, which no pass recorded, runs in its own resident batch on that level.
+LDPC success stops the pass from being recorded but is not a message, so a
+level that corrected nothing waits for the corrected levels' final verdicts
+and goes on to its historical batch when none of them parsed; a level the pass
+left empty likewise waits for the levels it returned attempts for. A device
+error, or a batch that declines, restarts the level on the CPU route from the
+host's image; nothing is read back from the device to feed it. No message
+parser, integrity field or verification pass is added, and the corrected bits
+still return in the fixed result batches.
 
 **The transfer contract.** The device decode route owes one host-to-device
 upload and one compact device-to-host download per image, with no exemption for

@@ -460,10 +460,10 @@ func decodePyramidCapabilitiesWithGPU(
 
 // decodeHistoricalPass is the pyramid's historical route: it reads the
 // historical pass's answer for every level the pass covers, coarsest first,
-// while the level routes go on with their CPU searches. A level whose family
-// the pass did not judge, an unfinished tree or a failed pass, takes its own
-// staged locate, but only once every judged answer has been read and none
-// decoded.
+// while the level routes go on with their CPU searches. A level the pass gave
+// no verdict, an unfinished tree or a failed pass, reads its historical
+// families on the CPU route from the host's level image, but only once every
+// judged answer has been read and none decoded.
 func decodeHistoricalPass(
 	p *pyramid,
 	session *detect.GPUDecodeSession,
@@ -472,7 +472,7 @@ func decodeHistoricalPass(
 	capabilities wire.Capabilities,
 ) (data *Message, side int, ok bool) {
 	wanted := finderFamiliesForCapabilities(capabilities)
-	families, historical := narrowAfterCurrentBatch(wanted, capabilities)
+	_, historical := narrowAfterCurrentBatch(wanted, capabilities)
 	n := p.count()
 	attempt := func(i int, f *finding, stage readStage, data *Message) bool {
 		var levelTrace *routeTrace
@@ -517,15 +517,14 @@ func decodeHistoricalPass(
 			return nil, 0, false
 		}
 		var f finding
-		stage := readNoFinders
-		var data *Message
-		d, found, release, err := session.LocateLevelFamilies(
-			n-1-i, families, detect.IntensiveDetect, quit, nil,
-		)
-		if err == nil && d != nil {
-			data, stage, _ = decodeGPUDetectorCapabilities(d, found, &f, nil, historical)
-			release()
+		release, ok := acquireCPURouteBody(quit)
+		if !ok {
+			return nil, 0, false
 		}
+		data, stage, _ := decodeBitmapFindingTracedCapabilities(
+			core.BitmapFromImage(p.level(i)), quit, &f, nil, historical,
+		)
+		release()
 		if attempt(i, &f, stage, data) {
 			return data, p.side(i), true
 		}

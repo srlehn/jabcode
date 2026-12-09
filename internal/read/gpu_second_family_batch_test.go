@@ -401,15 +401,16 @@ func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 // not correct. The level routes leave the historical answers to that route and
 // go on to their CPU searches, so the route itself has to read a historical
 // symbol out of the pass, from the one historical download. Where the pass
-// judged nothing, here because it failed, the route still owes the levels it
-// covers their own staged locate.
+// judged nothing, here because it failed, the route reads the levels it covers
+// on the CPU route from the host's images, and nothing more crosses the device
+// boundary.
 func TestGPUHistoricalRouteReadsBesideACurrentHypothesis(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		cancel bool
 	}{
 		{"from the pass", false},
-		{"by staged locate after the pass failed", true},
+		{"on the CPU route after the pass failed", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			readHistoricalBesideACurrentHypothesis(t, tc.cancel)
@@ -490,15 +491,13 @@ func readHistoricalBesideACurrentHypothesis(t *testing.T, cancel bool) {
 	if !ok || string(messageTransmission(data)) != payload {
 		t.Fatalf("historical route = %q, ok=%v, want %q", messageTransmission(data), ok, payload)
 	}
-	if cancel {
-		return
-	}
 	for label, count := range counts {
-		if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") {
+		if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||
+			count.Ops == 0 {
 			continue
 		}
 		if label != "download.primary_result_batch" &&
-			label != "download.historical_result_batch" || count.Ops != 1 {
+			(cancel || label != "download.historical_result_batch") || count.Ops != 1 {
 			t.Errorf("composite pyramid crossed %s %d times", label, count.Ops)
 		}
 	}
