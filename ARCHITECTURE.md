@@ -111,6 +111,9 @@ Everything else lives under `internal/`.
 - **`internal/diag`** - the passive diagnostic renderer behind
   `jabcode decode --diag`; renders the detailed observation trace returned by
   `internal/read` and never invokes a second decode pipeline.
+- **`internal/overlay`** - the diagnostic marks, finder quads, the module
+  grid and the primitives every other mark uses, drawn through one recipe on
+  a host image or recorded as segments the device draws over its own frame.
 - **`internal/ecc`** - LDPC construction/encode/decode (hard and soft),
   interleaving, and the fixed-seed PRNG they share.
 - **`internal/ldpccatalog`** - the precomputed pivot transcripts the device
@@ -309,6 +312,12 @@ into byte masks lazily, only when a fallback walk, a vertical scan or
 diagnostics reads mask pixels. Each of these exists because a host stage still
 consumes it, and each disappears when that stage moves onto the device. Treat
 them as the remaining work, not as design.
+`--diag` on a device level runs the same batched route, with both finder
+families in one batch. Its one exception, behind `--diag` only, is images
+that come down to be written: each weighed pass's input and packed masks,
+copied aside on the device inside the batch's submission, and the finder and
+grid overlays the device draws over its own frame from segments the host
+sends.
 Routes run concurrently: each leases a route context sized for its
 canvas from the workspace pool, owning the parameter buffer, binding sets,
 resident binarizer and finder-pass preparer it mutates, while the device, the
@@ -633,7 +642,10 @@ remain open Stream work rather than a claim of this platform proof.
   palette, correction, alignment and secondary observations without rerunning
   any of them.
 - **`diagimg.go`** - the per-stage annotated image sink behind `Diagnose`'s
-  image-directory mode. It shows the untouched input and pyramid levels,
+  image-directory mode. It writes a batched device attempt's overlays as the
+  device drew them and draws the others through `internal/overlay`. A
+  batched attempt reports its passes without the per-pass finder counters a
+  host detector records. It shows the untouched input and pyramid levels,
   separate region feature maps, detector retry
   inputs, finder and secondary geometry, warped grids, alignment patterns,
   print-aware channel sample positions, metadata and palette walks, payload
@@ -644,6 +656,12 @@ remain open Stream work rather than a claim of this platform proof.
   the trace. Docked traces name the established wire variant, and tagged
   pre-v2.0 secondaries retain their authoritative payload classification from
   the same decode. The sink remains observation only.
+
+### `internal/overlay`
+
+- **`overlay.go`** - the finder and grid recipes and their primitives over a
+  `Canvas`, which is either a host image or a segment list the device paints
+  with `diag_overlay_mark.wgsl` and `diag_overlay_resolve.wgsl`.
 
 ### `internal/ecc`
 

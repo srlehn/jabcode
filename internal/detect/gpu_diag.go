@@ -1,0 +1,263 @@
+//go:build !js
+
+package detect
+
+import (
+	"encoding/binary"
+	"fmt"
+	"image"
+	"math"
+
+	"github.com/srlehn/vulki"
+
+	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/phaseprobe"
+)
+
+// gpuOverlaySegmentWords is one OverlaySegment as the overlay shaders read it:
+// both end points, the thickness and the packed colour.
+const gpuOverlaySegmentWords = 6
+
+// gpuOverlayMarkWorkgroup is diag_overlay_mark.wgsl's workgroup width.
+const gpuOverlayMarkWorkgroup = 64
+
+// DrawOverlay paints segments over the prepared image of the pass the route
+// last balanced and returns the finished image, for `--diag` to write. The
+// frame never leaves the device to be drawn on; only the painted image comes
+// back.
+func (resident *gpuResidentBinarizer) DrawOverlay(
+	width, height int,
+	segments []OverlaySegment,
+) (*image.NRGBA, error) {
+	if resident == nil {
+		return nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
+	}
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	if resident.closed || resident.binarizer == nil || resident.balanced == nil {
+		return nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
+	}
+	if width <= 0 || height <= 0 || width > resident.binarizer.maxWidth || height > resident.binarizer.maxHeight {
+		return nil, fmt.Errorf("jabcode: GPU overlay %dx%d exceeds the resident frame", width, height)
+	}
+	mark, err := resident.kernels.diagOverlayMark()
+	if err != nil {
+		return nil, err
+	}
+	resolve, err := resident.kernels.diagOverlayResolve()
+	if err != nil {
+		return nil, err
+	}
+	packed := make([]byte, max(len(segments), 1)*gpuOverlaySegmentWords*4)
+	for index, segment := range segments {
+		words := packed[index*gpuOverlaySegmentWords*4:]
+		for word, value := range [gpuOverlaySegmentWords]uint32{
+			math.Float32bits(float32(segment.A.X)), math.Float32bits(float32(segment.A.Y)),
+			math.Float32bits(float32(segment.B.X)), math.Float32bits(float32(segment.B.Y)),
+			uint32(max(segment.Thickness, 0)),
+			uint32(segment.Color.R) | uint32(segment.Color.G)<<8 |
+				uint32(segment.Color.B)<<16 | uint32(segment.Color.A)<<24,
+		} {
+			binary.LittleEndian.PutUint32(words[word*4:], value)
+		}
+	}
+	var params [12]byte
+	binary.LittleEndian.PutUint32(params[0:], uint32(width))
+	binary.LittleEndian.PutUint32(params[4:], uint32(height))
+	binary.LittleEndian.PutUint32(params[8:], uint32(len(segments)))
+
+	pixels := uint64(width * height * 4)
+	var buffers []*vulki.Buffer
+	defer func() {
+		for _, buffer := range buffers {
+			_ = buffer.Close()
+		}
+	}()
+	newBuffer := func(size uint64) (*vulki.Buffer, error) {
+		buffer, err := resident.device.NewBuffer(size)
+		if err != nil {
+			return nil, fmt.Errorf("jabcode: allocate GPU overlay buffer: %w", err)
+		}
+		buffers = append(buffers, buffer)
+		return buffer, nil
+	}
+	segmentBuffer, err := newBuffer(uint64(len(packed)))
+	if err != nil {
+		return nil, err
+	}
+	paramBuffer, err := newBuffer(uint64(len(params)))
+	if err != nil {
+		return nil, err
+	}
+	owner, err := newBuffer(pixels)
+	if err != nil {
+		return nil, err
+	}
+	painted, err := newBuffer(pixels)
+	if err != nil {
+		return nil, err
+	}
+	markBindings, err := mark.NewBindings(
+		vulki.BindBuffer(0, segmentBuffer),
+		vulki.BindBuffer(1, owner),
+		vulki.BindBuffer(2, paramBuffer),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("jabcode: bind GPU overlay mark: %w", err)
+	}
+	defer markBindings.Close()
+	resolveBindings, err := resolve.NewBindings(
+		vulki.BindBuffer(0, resident.balanced),
+		vulki.BindBuffer(1, owner),
+		vulki.BindBuffer(2, segmentBuffer),
+		vulki.BindBuffer(3, painted),
+		vulki.BindBuffer(4, paramBuffer),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("jabcode: bind GPU overlay resolve: %w", err)
+	}
+	defer resolveBindings.Close()
+
+	recorder, err := resident.device.NewRecorder()
+	if err != nil {
+		return nil, fmt.Errorf("jabcode: create GPU overlay recorder: %w", err)
+	}
+	defer recorder.Close()
+	regions := []vulki.UploadRegion{
+		{Buffer: segmentBuffer, Data: packed},
+		{Buffer: paramBuffer, Data: params[:]},
+	}
+	phaseprobe.Count("upload.diag_overlay_segments", gpuUploadBytes(regions))
+	if err := recorder.UploadRegions(regions...); err != nil {
+		return nil, fmt.Errorf("jabcode: upload GPU overlay segments: %w", err)
+	}
+	if err := recorder.Fill(owner, 0, pixels, 0); err != nil {
+		return nil, fmt.Errorf("jabcode: clear GPU overlay owners: %w", err)
+	}
+	if err := recorder.Barrier(segmentBuffer, paramBuffer, owner); err != nil {
+		return nil, fmt.Errorf("jabcode: synchronize GPU overlay inputs: %w", err)
+	}
+	if len(segments) > 0 {
+		groups := vulki.Workgroups{
+			X: uint32((len(segments) + gpuOverlayMarkWorkgroup - 1) / gpuOverlayMarkWorkgroup),
+			Y: 1, Z: 1,
+		}
+		if err := recorder.Dispatch(mark, markBindings, groups); err != nil {
+			return nil, fmt.Errorf("jabcode: dispatch GPU overlay mark: %w", err)
+		}
+		if err := recorder.Barrier(owner); err != nil {
+			return nil, fmt.Errorf("jabcode: synchronize GPU overlay owners: %w", err)
+		}
+	}
+	if err := recorder.Dispatch(resolve, resolveBindings, gpuCanvasWorkgroups(width, height)); err != nil {
+		return nil, fmt.Errorf("jabcode: dispatch GPU overlay resolve: %w", err)
+	}
+	if err := recorder.Barrier(painted); err != nil {
+		return nil, fmt.Errorf("jabcode: synchronize GPU overlay image: %w", err)
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, width, height))
+	phaseprobe.Count("download.diag_overlay", len(out.Pix))
+	if err := recorder.Download(painted, 0, out.Pix); err != nil {
+		return nil, fmt.Errorf("jabcode: record GPU overlay download: %w", err)
+	}
+	if err := submitAndWait(recorder); err != nil {
+		return nil, fmt.Errorf("jabcode: draw GPU overlay: %w", err)
+	}
+	return out, nil
+}
+
+// gpuPassCapture keeps every finder pass's input image and packed masks for
+// `--diag`. The batch overwrites both with each pass inside one submission, so
+// the copies are recorded into that submission, and they reach the host only
+// to be written.
+type gpuPassCapture struct {
+	device        *vulki.Device
+	width, height int
+	inputs        [maxFinderPreparedPasses]*vulki.Buffer
+	masks         [maxFinderPreparedPasses]*vulki.Buffer
+}
+
+func (capture *gpuPassCapture) inputBytes() uint64 { return uint64(capture.width * capture.height * 4) }
+
+func (capture *gpuPassCapture) maskBytes() uint64 {
+	return uint64(((capture.width*capture.height + 7) / 8) * 4)
+}
+
+// record copies pass's input and masks aside before the next pass replaces
+// them.
+func (capture *gpuPassCapture) record(
+	recorder *vulki.Recorder,
+	pass int,
+	input, masks *vulki.Buffer,
+) error {
+	if pass < 0 || pass >= maxFinderPreparedPasses {
+		return fmt.Errorf("jabcode: GPU pass capture has no pass %d", pass)
+	}
+	var err error
+	if capture.inputs[pass] == nil {
+		if capture.inputs[pass], err = capture.device.NewBuffer(capture.inputBytes()); err != nil {
+			return fmt.Errorf("jabcode: allocate GPU pass input capture: %w", err)
+		}
+	}
+	if capture.masks[pass] == nil {
+		if capture.masks[pass], err = capture.device.NewBuffer(capture.maskBytes()); err != nil {
+			return fmt.Errorf("jabcode: allocate GPU pass mask capture: %w", err)
+		}
+	}
+	if err := recorder.Copy(capture.inputs[pass], 0, input, 0, capture.inputBytes()); err != nil {
+		return fmt.Errorf("jabcode: capture GPU pass input: %w", err)
+	}
+	if err := recorder.Copy(capture.masks[pass], 0, masks, 0, capture.maskBytes()); err != nil {
+		return fmt.Errorf("jabcode: capture GPU pass masks: %w", err)
+	}
+	if err := recorder.Barrier(input, masks); err != nil {
+		return fmt.Errorf("jabcode: synchronize GPU pass capture: %w", err)
+	}
+	return nil
+}
+
+// images downloads one captured pass for writing.
+func (capture *gpuPassCapture) images(pass int) (*core.Bitmap, [3]*core.Bitmap, error) {
+	if pass < 0 || pass >= maxFinderPreparedPasses ||
+		capture.inputs[pass] == nil || capture.masks[pass] == nil {
+		return nil, [3]*core.Bitmap{}, fmt.Errorf("jabcode: GPU pass %d was not captured", pass)
+	}
+	input := core.NewBitmap(capture.width, capture.height, 4)
+	phaseprobe.Count("download.diag_pass_input", len(input.Pix))
+	if err := capture.inputs[pass].Download(input.Pix); err != nil {
+		return nil, [3]*core.Bitmap{}, fmt.Errorf("jabcode: download GPU pass input: %w", err)
+	}
+	words := make([]byte, capture.maskBytes())
+	phaseprobe.Count("download.diag_pass_masks", len(words))
+	if err := capture.masks[pass].Download(words); err != nil {
+		return nil, [3]*core.Bitmap{}, fmt.Errorf("jabcode: download GPU pass masks: %w", err)
+	}
+	shape := core.Bitmap{Width: capture.width, Height: capture.height}
+	return input, unpackGPUBinarizerMasks(&shape, words), nil
+}
+
+func (capture *gpuPassCapture) close() {
+	for pass := range capture.inputs {
+		if capture.inputs[pass] != nil {
+			_ = capture.inputs[pass].Close()
+		}
+		if capture.masks[pass] != nil {
+			_ = capture.masks[pass].Close()
+		}
+	}
+}
+
+// finderPreparedPassLabel names a batched pass as the staged route names the
+// same pass, so a report reads the same on either route.
+func finderPreparedPassLabel(pass int) string {
+	switch retry := pass - 2; {
+	case pass == 0:
+		return "raw"
+	case pass == 1:
+		return "avg-RGB retry"
+	case retry < finderRetryPrintFirst:
+		return fmt.Sprintf("resident descreen retry %d", retry+1)
+	default:
+		return fmt.Sprintf("resident print retry %d", retry-finderRetryPrintFirst+1)
+	}
+}

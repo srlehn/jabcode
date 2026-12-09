@@ -90,6 +90,14 @@ type PrimaryBatch struct {
 	Second   PrimaryBatchSecondFamily
 }
 
+// BatchPass is one finder pass a diagnosed level batch weighed: its label, as
+// the staged route names the same pass, the image it binarized and its masks.
+type BatchPass struct {
+	Label    string
+	Input    *core.Bitmap
+	Channels [3]*core.Bitmap
+}
+
 // PrimaryBatchSecondFamily is the BSI-era family's resident result: its
 // coverage verdict, selected quad and every enabled wire interpretation that
 // reached compact corrected candidate bits.
@@ -580,6 +588,10 @@ type PrimaryDetector struct {
 	// sampleGrid; nil means SampleBlocks assembles over BM on the host.
 	sampleBlocks func(image.Point, []AlignmentBlock) (*core.Bitmap, error)
 
+	// drawOverlay paints diagnostic segments over the prepared frame where it
+	// already is. Device-backed detectors set it; a host detector draws on BM.
+	drawOverlay func([]OverlaySegment) (*image.NRGBA, error)
+
 	// correctPayload runs classification through error correction where the
 	// module grid already is, so a decode that sampled on the device never
 	// sends the grid back to be classified. Device-backed detectors set it;
@@ -932,6 +944,16 @@ func (d *PrimaryDetector) FinderQuadHypotheses(family FinderFamily) []FinderQuad
 // whether one was ever selected. A quad means nothing without it: the two
 // families have different finder geometry, so attributing one family's quad to
 // the other misreads the geometry that produced every downstream number.
+// DrawOverlay returns the prepared frame with segments drawn over it, for
+// `--diag` to write, painted on the device that holds the frame. It fails on
+// a host detector, whose caller draws on its own pixels.
+func (d *PrimaryDetector) DrawOverlay(segments []OverlaySegment) (*image.NRGBA, error) {
+	if d == nil || d.drawOverlay == nil {
+		return nil, fmt.Errorf("jabcode: detector has no device frame to draw on")
+	}
+	return d.drawOverlay(segments)
+}
+
 func (d *PrimaryDetector) ActiveFinderFamily() (FinderFamily, bool) {
 	return d.activeFamily, d.hasActiveFamily
 }

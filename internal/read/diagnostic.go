@@ -77,6 +77,14 @@ type DiagnosticAttempt struct {
 	Alignments     []*detect.AlignmentTrace
 	Secondaries    []DiagnosticSecondary
 	Payload        []byte
+
+	// Batched marks an attempt the batched device route ran. Its pass list
+	// names the passes the batch weighed, with their images, and carries none
+	// of the per-pass counters a host detector records.
+	Batched bool
+	// Overlays are finished images the device drew over its own frame, keyed by
+	// the stage name they are written under.
+	Overlays map[string]image.Image
 }
 
 // DiagnosticSecondary records one docked-secondary sample and decode result.

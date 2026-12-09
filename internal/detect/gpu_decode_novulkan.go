@@ -110,6 +110,17 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	return nil, PrimaryBatch{}, nil, errGPUDecodeUnavailable
 }
 
+func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
+	level int,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+	mode int,
+	quit func() bool,
+) (*PrimaryDetector, PrimaryBatch, []BatchPass, func(), error) {
+	return nil, PrimaryBatch{}, nil, nil, errGPUDecodeUnavailable
+}
+
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(
 	variants []wire.Variant,
 	historical []wire.Variant,

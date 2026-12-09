@@ -480,7 +480,7 @@ func (resident *gpuResidentBinarizer) FoldLocateBatchResident(
 	quit func() bool,
 ) ([]PrimaryBatchAttempt, error) {
 	out, err := resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, nil, nil, 0, nil,
+		variants, secondVariants, families, quit, nil, nil, 0, nil, nil,
 	)
 	if err != nil {
 		return nil, err
@@ -514,7 +514,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResidentInto(
 		return fmt.Errorf("jabcode: resident GPU pyramid batch needs the caller's recorder and result buffer")
 	}
 	_, err := resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, preparer, destination, offset, into,
+		variants, secondVariants, families, quit, preparer, destination, offset, into, nil,
 	)
 	return err
 }
@@ -556,6 +556,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	destination *vulki.Buffer,
 	offset uint64,
 	into *vulki.Recorder,
+	capture *gpuPassCapture,
 ) ([]byte, error) {
 	// A batch without the current family traverses the second family alone:
 	// the historical pass that runs only after the current pyramid failed.
@@ -816,6 +817,19 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		afterRow func(*vulki.Recorder) error,
 		afterPass func(*vulki.Recorder) error,
 	) error {
+		// The first two passes binarize the balanced frame; every later one
+		// binarizes its retry filter's output.
+		if capture != nil {
+			input := resident.balanced
+			if pass >= 2 {
+				input = preparer.descreenFiltered
+			}
+			if err := capture.record(
+				recorder, int(pass), input, resident.binarizer.packedMasks,
+			); err != nil {
+				return err
+			}
+		}
 		return resident.recordFinderImageDecisionLanes(
 			recorder, scanStage, lanes, rowAssembly, directionalAssembly,
 			pass, afterRow, afterPass,

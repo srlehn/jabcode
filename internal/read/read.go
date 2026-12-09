@@ -20,6 +20,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/overlay"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -794,7 +795,7 @@ func decodeBitmapFindingGPUCapabilities(
 	// waiting for its verdict on every return.
 	defer func() { session.SettleHypothesis(level, data != nil && stage == readDecoded) }()
 	if detail != nil {
-		return decodeGPUStagedLevel(quit, f, detail, capabilities, session, level)
+		return decodeGPUDiagnosedLevel(quit, f, detail, capabilities, session, level)
 	}
 	remaining = capabilities
 	wantedFinders := finderFamiliesForCapabilities(capabilities)
@@ -938,9 +939,13 @@ func decodeGPUSecondFamilyLevel(
 	return decodeGPUSecondFamilyBatch(d, batch, wanted, f, capabilities)
 }
 
-// decodeGPUStagedLevel is the diagnostic read of one level, which still runs
-// the staged locate so its trace can record every pass.
-func decodeGPUStagedLevel(
+// decodeGPUDiagnosedLevel is the diagnostic read of one level on the batched
+// device route. It runs the ordinary read's batch with both finder families
+// at once, as one locate covers both on the host, and records each pass the
+// batch weighed with its images, and the finder and grid overlays the device
+// draws over its own frame. A family the device leaves unjudged hands the
+// level to the CPU route, whose host trace then describes the attempt.
+func decodeGPUDiagnosedLevel(
 	quit func() bool,
 	f *finding,
 	detail *DiagnosticAttempt,
@@ -948,19 +953,134 @@ func decodeGPUStagedLevel(
 	session *detect.GPUDecodeSession,
 	level int,
 ) (data *Message, stage readStage, evidence bool, handled bool, remaining wire.Capabilities) {
-	d, foundFinders, release, err := session.LocateLevelFamilies(
-		level,
-		finderFamiliesForCapabilities(capabilities),
-		detect.IntensiveDetect,
-		quit,
-		&detail.DetectorTrace,
+	variants, variantCount := currentObservationVariants(capabilities)
+	historical, historicalCount := historicalObservationVariants(capabilities)
+	families := finderFamiliesForCapabilities(capabilities)
+	if variantCount == 0 {
+		families &^= detect.FinderFamilyCurrent.Mask()
+	}
+	if historicalCount == 0 {
+		families &^= detect.FinderFamilyBSI.Mask()
+	}
+	if families == 0 {
+		return nil, readNoFinders, false, false, capabilities
+	}
+	d, batch, passes, release, err := session.DecodeLevelBatchDiagnosed(
+		level, variants[:variantCount], historical[:historicalCount], families,
+		detect.IntensiveDetect, quit,
 	)
 	if err != nil || d == nil {
 		return nil, readNoFinders, false, false, capabilities
 	}
 	defer release()
-	data, stage, evidence = decodeGPUDetectorCapabilities(d, foundFinders, f, detail, capabilities)
+	stage = readNoFinders
+	if families.Has(detect.FinderFamilyCurrent) {
+		data, stage, evidence, _ = decodeGPUPrimaryBatch(
+			d, batch.Attempts, f, capabilities, detect.FinderFamilyCurrent,
+		)
+		if data == nil && !batch.Weighed {
+			remaining |= capabilities & currentFamilyCapabilities
+		}
+	}
+	if data == nil && families.Has(detect.FinderFamilyBSI) {
+		bsiData, bsiStage, bsiEvidence, tried := decodeGPUSecondFamilyBatch(
+			d, batch, families, f, capabilities,
+		)
+		evidence = evidence || bsiEvidence
+		switch {
+		case bsiData != nil:
+			data, stage = bsiData, bsiStage
+		case tried:
+			stage = max(stage, bsiStage)
+		default:
+			remaining |= capabilities & (wire.BSI.Mask() | wire.PreV2C.Mask())
+		}
+	}
+	if data == nil && remaining != 0 {
+		*detail = DiagnosticAttempt{Route: detail.Route}
+		return nil, stage, evidence, false, remaining
+	}
+	recordBatchDiagnostics(d, detail, batch, passes, families, f)
 	return data, stage, evidence, true, 0
+}
+
+// recordBatchDiagnostics fills detail from a diagnosed batch: the passes it
+// weighed with their images, the quad it sampled, and the finder and grid
+// overlays, drawn on the device over the frame it holds.
+func recordBatchDiagnostics(
+	d *detect.PrimaryDetector,
+	detail *DiagnosticAttempt,
+	batch detect.PrimaryBatch,
+	passes []detect.BatchPass,
+	families detect.FinderFamilySet,
+	f *finding,
+) {
+	detail.Batched = true
+	for _, pass := range passes {
+		detail.Detector.Passes = append(detail.Detector.Passes, detect.FinderPassStats{Label: pass.Label})
+		detail.DetectorTrace.PassInputs = append(detail.DetectorTrace.PassInputs, pass.Input)
+		detail.DetectorTrace.PassChannels = append(detail.DetectorTrace.PassChannels, pass.Channels)
+		detail.DetectorTrace.FinderPasses = append(detail.DetectorTrace.FinderPasses,
+			detect.FinderPassTrace{Families: families})
+	}
+	if len(passes) > 0 {
+		detail.Balanced = passes[0].Input
+		detail.InitialChannels = passes[0].Channels
+	}
+	active, sampled := d.ActiveFinderFamily()
+	if sampled && len(d.FPs) >= 4 {
+		detail.Finders = append([]detect.FinderPattern(nil), d.FPs[:4]...)
+		detail.FindersFamily = active
+	}
+	detail.PrintDetected = d.PrintDetected()
+	frame := image.Rect(0, 0, d.BM.Width, d.BM.Height)
+	drawOverlay := func(name string, paint func(*overlay.Segments)) {
+		segments := &overlay.Segments{Frame: frame}
+		paint(segments)
+		img, err := d.DrawOverlay(segments.List)
+		if err != nil {
+			return
+		}
+		if detail.Overlays == nil {
+			detail.Overlays = make(map[string]image.Image)
+		}
+		detail.Overlays[name] = img
+	}
+	finalOf := func(family detect.FinderFamily) []detect.FinderPattern {
+		if !sampled || active != family {
+			return nil
+		}
+		return detail.Finders
+	}
+	if families.Has(detect.FinderFamilyCurrent) {
+		var quad []detect.FinderPattern
+		if len(batch.Attempts) > 0 {
+			quad = batch.Attempts[0].Patterns[:]
+		}
+		drawOverlay("finders", func(s *overlay.Segments) {
+			overlay.DrawFinders(s, overlay.Finders{
+				Quad: quad, Final: finalOf(detect.FinderFamilyCurrent),
+			})
+		})
+	}
+	if families.Has(detect.FinderFamilyBSI) {
+		var quad []detect.FinderPattern
+		if batch.Second.Have {
+			quad = batch.Second.Patterns[:]
+		}
+		drawOverlay("bsi_finders", func(s *overlay.Segments) {
+			overlay.DrawFinders(s, overlay.Finders{
+				Quad: quad, Final: finalOf(detect.FinderFamilyBSI),
+			})
+		})
+	}
+	if f != nil && f.located {
+		detail.Transform = core.PerspectiveTransform(f.quad[0], f.quad[1], f.quad[2], f.quad[3], f.side)
+		detail.HasTransform = true
+		drawOverlay("grid", func(s *overlay.Segments) {
+			overlay.DrawGrid(s, detail.Transform, f.side)
+		})
+	}
 }
 
 type gpuPrimaryMessageCandidate struct {

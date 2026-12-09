@@ -15,6 +15,7 @@ import (
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/overlay"
 	"github.com/srlehn/jabcode/internal/read"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/testutil"
@@ -129,10 +130,10 @@ func TestTraceRenderingSeparatesFinderFamilies(t *testing.T) {
 	if current == nil || bsi == nil {
 		t.Fatalf("one of the two family overlays is missing: %v", images)
 	}
-	if countColor(bsi, diagColFinal) == 0 {
+	if countColor(bsi, overlay.ColFinal) == 0 {
 		t.Error("the BSI overlay does not draw the quad its own signature sampled")
 	}
-	if n := countColor(current, diagColFinal); n != 0 {
+	if n := countColor(current, overlay.ColFinal); n != 0 {
 		t.Errorf("the current-family overlay draws %d pixels of the BSI sampled quad", n)
 	}
 }
@@ -441,13 +442,13 @@ func TestDiagImageTypeSelection(t *testing.T) {
 // probe works, otherwise the skipped case proves nothing.
 func TestDiagImageSelectionSkipsRendering(t *testing.T) {
 	unreadable := &core.Bitmap{Width: 64, Height: 64, Channels: 4}
-	overlay := finderOverlay{cands: []detect.FinderPattern{
+	finders := overlay.Finders{Cands: []detect.FinderPattern{
 		{Typ: 0, Center: core.Pt(8, 8), ModuleSize: 2, FoundCount: 3},
 	}}
 	render := func(types map[string]bool) (rendered bool) {
 		sink := &diagImageSink{seq: new(int), types: types, record: func(string, image.Image) {}}
 		defer func() { rendered = recover() != nil }()
-		sink.saveFinders(unreadable, overlay)
+		sink.saveFinders(unreadable, finders)
 		if *sink.seq != 1 {
 			t.Errorf("sequence advanced to %d, want 1", *sink.seq)
 		}

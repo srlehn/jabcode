@@ -2044,11 +2044,41 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	mode int,
 	quit func() bool,
 ) (detector *PrimaryDetector, batch PrimaryBatch, release func(), err error) {
+	detector, batch, _, release, err = session.decodeLevelBatch(
+		level, variants, secondVariants, families, mode, quit, false,
+	)
+	return detector, batch, release, err
+}
+
+// DecodeLevelBatchDiagnosed is DecodeLevelCurrentBatch for `--diag`: the same
+// batch, never taken from a prepared pyramid, which also hands back every pass
+// it weighed with that pass's image and masks, in pass order. Only those
+// images cross beyond the result batch, and only to be written.
+func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
+	level int,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+	mode int,
+	quit func() bool,
+) (*PrimaryDetector, PrimaryBatch, []BatchPass, func(), error) {
+	return session.decodeLevelBatch(level, variants, secondVariants, families, mode, quit, true)
+}
+
+func (session *GPUDecodeSession) decodeLevelBatch(
+	level int,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+	mode int,
+	quit func() bool,
+	diagnosed bool,
+) (detector *PrimaryDetector, batch PrimaryBatch, passes []BatchPass, release func(), err error) {
 	phaseprobe.Markf("level.batch.enter", "level=%d", level)
 	workspace, err := session.enter()
 	if err != nil {
 		phaseprobe.Markf("level.batch.return", "level=%d", level)
-		return nil, batch, nil, err
+		return nil, batch, nil, nil, err
 	}
 	held := false
 	defer func() {
@@ -2058,15 +2088,21 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		}
 	}()
 	if level < 0 || level >= len(workspace.ladder.levels) {
-		return nil, batch, nil, fmt.Errorf("jabcode: invalid GPU decode level %d", level)
+		return nil, batch, nil, nil, fmt.Errorf("jabcode: invalid GPU decode level %d", level)
 	}
 	if quit != nil && quit() {
-		return nil, batch, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled")
+		return nil, batch, nil, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled")
 	}
-	if prepared, ok := session.takePreparedPrimaryLevel(level, variants, secondVariants, mode); ok {
+	// A diagnosed batch always runs its own, so it leaves a prepared level be.
+	var prepared gpuPreparedPrimaryLevel
+	ok := false
+	if !diagnosed {
+		prepared, ok = session.takePreparedPrimaryLevel(level, variants, secondVariants, mode)
+	}
+	if ok {
 		if prepared.state.Decline != 0 {
 			workspace.contexts.release(prepared.ctx)
-			return nil, batch, nil, fmt.Errorf(
+			return nil, batch, nil, nil, fmt.Errorf(
 				"jabcode: resident GPU primary batch declined level %d (%#x)",
 				level, prepared.state.Decline,
 			)
@@ -2076,7 +2112,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		return prepared.detector, PrimaryBatch{
 			Attempts: prepared.attempts,
 			Weighed:  prepared.state.weighedEveryPass(),
-		}, func() {
+		}, nil, func() {
 			once.Do(func() {
 				workspace.contexts.release(prepared.ctx)
 				session.leave()
@@ -2087,15 +2123,15 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	if !workspace.kernels.finderChainsReady() ||
 		!workspace.kernels.pitchLagKernelsReady() ||
 		!workspace.kernels.directionalFinderChainReady() {
-		return nil, batch, nil, fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
+		return nil, batch, nil, nil, fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
 	}
 	if err := workspace.kernels.directionalFinderChainError(); err != nil {
-		return nil, batch, nil, err
+		return nil, batch, nil, nil, err
 	}
 	retained := workspace.ladder.levels[level]
 	ctx, err := workspace.contexts.acquire(retained.width, retained.height, quit)
 	if err != nil {
-		return nil, batch, nil, err
+		return nil, batch, nil, nil, err
 	}
 	defer func() {
 		if !held {
@@ -2107,16 +2143,23 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		mode, quit, families, nil, false, nil,
 	)
 	if err != nil {
-		return nil, batch, nil, err
+		return nil, batch, nil, nil, err
 	}
 	if quit != nil && quit() {
-		return nil, batch, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
+		return nil, batch, nil, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
+	}
+	var capture *gpuPassCapture
+	if diagnosed {
+		capture = &gpuPassCapture{
+			device: ctx.resident.device, width: retained.width, height: retained.height,
+		}
+		defer capture.close()
 	}
 	out, err := ctx.resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, ctx.preparer, nil, 0, nil,
+		variants, secondVariants, families, quit, ctx.preparer, nil, 0, nil, capture,
 	)
 	if err != nil {
-		return nil, batch, nil, err
+		return nil, batch, nil, nil, err
 	}
 	// The zero state has weighed nothing, which is what a batch that did no
 	// current work must report for that family.
@@ -2125,10 +2168,10 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	if families.Has(FinderFamilyCurrent) {
 		attempts, state, err = gpuPrimaryBatchResults(out, variants)
 		if err != nil {
-			return nil, batch, nil, err
+			return nil, batch, nil, nil, err
 		}
 		if state.Decline != 0 {
-			return nil, batch, nil, fmt.Errorf(
+			return nil, batch, nil, nil, fmt.Errorf(
 				"jabcode: resident GPU primary batch declined level %d (%#x)",
 				level, state.Decline,
 			)
@@ -2143,7 +2186,22 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 		secondResult, _, err = ctx.resident.historicalFamily(out, secondVariants)
 	}
 	if err != nil {
-		return nil, batch, nil, err
+		return nil, batch, nil, nil, err
+	}
+	if capture != nil {
+		weighed := state.Admitted | secondResult.Admitted
+		for pass := range maxFinderPreparedPasses {
+			if weighed&(1<<pass) == 0 {
+				continue
+			}
+			input, channels, err := capture.images(pass)
+			if err != nil {
+				return nil, batch, nil, nil, err
+			}
+			passes = append(passes, BatchPass{
+				Label: finderPreparedPassLabel(pass), Input: input, Channels: channels,
+			})
+		}
 	}
 	batch = PrimaryBatch{
 		Attempts: attempts,
@@ -2152,7 +2210,7 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	}
 	held = true
 	var once sync.Once
-	return detector, batch, func() {
+	return detector, batch, passes, func() {
 		once.Do(func() {
 			workspace.contexts.release(ctx)
 			session.leave()
@@ -2352,6 +2410,12 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 			return nil, fmt.Errorf("jabcode: GPU route context was released before the alignment resample")
 		}
 		return ctx.resident.SampleBlocks(width, height, side, blocks)
+	}
+	detector.drawOverlay = func(segments []OverlaySegment) (*image.NRGBA, error) {
+		if ctx.epoch.Load() != leaseEpoch {
+			return nil, fmt.Errorf("jabcode: GPU route context was released before the overlay")
+		}
+		return ctx.resident.DrawOverlay(width, height, segments)
 	}
 	detector.correctPayload = gpuPayloadCorrector{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}
 	detector.walkMetadata = gpuMetadataWalker{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}

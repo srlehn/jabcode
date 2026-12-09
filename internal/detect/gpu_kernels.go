@@ -265,6 +265,20 @@ func (set *gpuDecodeKernels) halve() (*vulki.Kernel, error) {
 	return set.kernel("half-scale", halveNRGBAWGSL, gpuKernelLayoutInOutParams)
 }
 
+func (set *gpuDecodeKernels) diagOverlayMark() (*vulki.Kernel, error) {
+	return set.kernel("diagnostic overlay mark", diagOverlayMarkWGSL, gpuKernelLayoutInOutParams)
+}
+
+func (set *gpuDecodeKernels) diagOverlayResolve() (*vulki.Kernel, error) {
+	return set.kernel("diagnostic overlay resolve", diagOverlayResolveWGSL, []vulki.BindingLayout{
+		{Binding: 0, Access: vulki.BufferReadOnly},
+		{Binding: 1, Access: vulki.BufferReadOnly},
+		{Binding: 2, Access: vulki.BufferReadOnly},
+		{Binding: 3, Access: vulki.BufferReadWrite},
+		{Binding: 4, Access: vulki.BufferReadOnly},
+	})
+}
+
 func (set *gpuDecodeKernels) histogramRGB() (*vulki.Kernel, error) {
 	return set.kernel("RGB histogram", histogramRGBWGSL, gpuKernelLayoutInOutParams)
 }

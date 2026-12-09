@@ -11,6 +11,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/overlay"
 	"github.com/srlehn/jabcode/internal/palette"
 	"github.com/srlehn/jabcode/internal/read"
 	"github.com/srlehn/jabcode/internal/spec"
@@ -68,7 +69,7 @@ func logFinderFamilyPass(w io.Writer, label string, p detect.FinderFamilyPassSta
 			mark = "*"
 		}
 		diagLogf(w, "   %s dir=%-4g overlay=%-7s groups(fc>=3)=%d/%d/%d/%d best=%d/%d/%d/%d selected=%d/%d/%d/%d missing=%d status=%s corner=%s consistent=%v",
-			mark, s.Degrees, diagColScanName[i%len(diagColScanName)],
+			mark, s.Degrees, overlay.ColScanName[i%len(overlay.ColScanName)],
 			s.Preprune[0], s.Preprune[1], s.Preprune[2], s.Preprune[3],
 			s.Preselect[0], s.Preselect[1], s.Preselect[2], s.Preselect[3],
 			s.Selected[0], s.Selected[1], s.Selected[2], s.Selected[3],

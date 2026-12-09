@@ -7,6 +7,7 @@ import (
 
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/overlay"
 	"github.com/srlehn/jabcode/internal/read"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -117,7 +118,12 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		if passTokens[token] > 1 {
 			token += fmt.Sprintf("%02d", passTokens[token])
 		}
-		logFinderPass(w, fmt.Sprintf("attempt %d %s", index, pass.Label), pass, passTrace.Families)
+		if attempt.Batched {
+			diagLogf(w, "pass attempt %d %s: weighed by the batched device route, "+
+				"which records no per-pass counters", index, pass.Label)
+		} else {
+			logFinderPass(w, fmt.Sprintf("attempt %d %s", index, pass.Label), pass, passTrace.Families)
+		}
 		s := sink.withPrefix(token + "_")
 		if i < len(attempt.DetectorTrace.PassInputs) {
 			if !s.skipStage("input") {
@@ -136,6 +142,12 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 			diagLogf(w, "  %s finder overlay not written; only the stage an attempt ends on is drawn", pass.Label)
 			continue
 		}
+		// The device drew a batched attempt's overlays over its own frame.
+		if attempt.Batched {
+			s.save("finders", attempt.Overlays["finders"])
+			s.withPrefix("bsi_").save("finders", attempt.Overlays["bsi_finders"])
+			continue
+		}
 		// The sampled quad belongs to exactly one signature, so it is drawn on
 		// that signature's overlay only. Attaching it to the current-family
 		// image unconditionally would leave a BSI-only read with no sampled quad
@@ -148,22 +160,22 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 			return attempt.Finders
 		}
 		if passTrace.Families.Has(detect.FinderFamilyCurrent) {
-			s.saveFinders(attempt.Balanced, finderOverlay{
-				cands: pass.Candidates,
-				quad:  passTrace.Finders[detect.FinderFamilyCurrent],
-				scans: familyScans(passTrace.Scans, detect.FinderFamilyCurrent),
-				stats: pass.Scans,
-				final: finalOf(detect.FinderFamilyCurrent),
+			s.saveFinders(attempt.Balanced, overlay.Finders{
+				Cands: pass.Candidates,
+				Quad:  passTrace.Finders[detect.FinderFamilyCurrent],
+				Scans: familyScans(passTrace.Scans, detect.FinderFamilyCurrent),
+				Stats: pass.Scans,
+				Final: finalOf(detect.FinderFamilyCurrent),
 			})
 		}
 		if passTrace.Families.Has(detect.FinderFamilyBSI) {
 			bsi, _ := pass.BSIFamilyStats()
-			s.withPrefix("bsi_").saveFinders(attempt.Balanced, finderOverlay{
-				cands: bsi.Candidates,
-				quad:  passTrace.Finders[detect.FinderFamilyBSI],
-				scans: familyScans(passTrace.Scans, detect.FinderFamilyBSI),
-				stats: bsi.Scans,
-				final: finalOf(detect.FinderFamilyBSI),
+			s.withPrefix("bsi_").saveFinders(attempt.Balanced, overlay.Finders{
+				Cands: bsi.Candidates,
+				Quad:  passTrace.Finders[detect.FinderFamilyBSI],
+				Scans: familyScans(passTrace.Scans, detect.FinderFamilyBSI),
+				Stats: bsi.Scans,
+				Final: finalOf(detect.FinderFamilyBSI),
 			})
 		}
 	}
@@ -186,7 +198,10 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 	if len(attempt.Detector.Passes) == 0 {
 		sink.saveThresholdMasks("threshold_masks", attempt.InitialChannels)
 	}
-	if attempt.HasTransform {
+	switch {
+	case attempt.Batched:
+		sink.save("grid", attempt.Overlays["grid"])
+	case attempt.HasTransform:
 		sink.saveGrid(attempt.Balanced, attempt.Transform, attempt.Side)
 	}
 	if attempt.PrintDetected && attempt.HasTransform {
@@ -231,8 +246,8 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 			s.saveMatrix(diagImageSuffixSecondaryMetadata, secondary.MetadataMatrix)
 		}
 		if secondary.HasTransform {
-			s.saveFinders(attempt.Balanced, finderOverlay{
-				cands: secondary.Patterns, quad: secondary.Patterns,
+			s.saveFinders(attempt.Balanced, overlay.Finders{
+				Cands: secondary.Patterns, Quad: secondary.Patterns,
 			})
 			s.saveGrid(attempt.Balanced, secondary.Transform, secondary.Side)
 		}

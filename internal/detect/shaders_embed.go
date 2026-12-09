@@ -5,6 +5,12 @@ import _ "embed"
 //go:embed shaders/halve_nrgba.wgsl
 var halveNRGBAWGSL string
 
+//go:embed shaders/diag_overlay_mark.wgsl
+var diagOverlayMarkWGSL string
+
+//go:embed shaders/diag_overlay_resolve.wgsl
+var diagOverlayResolveWGSL string
+
 //go:embed shaders/histogram_rgb.wgsl
 var histogramRGBWGSL string
 
