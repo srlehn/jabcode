@@ -2216,17 +2216,14 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			diag.Passes = append(diag.Passes, record)
 		}
 		for _, attempt := range batch.Attempts {
-			if attempt.AlignmentRetry || diag.Grids[attempt.Geometry] != nil {
-				continue
-			}
-			grid, err := capture.grid(attempt.Geometry, attempt.Side)
+			grid, err := capture.grid(attempt)
 			if err != nil {
 				return nil, batch, diag, nil, err
 			}
 			if diag.Grids == nil {
-				diag.Grids = make(map[int]*core.Bitmap)
+				diag.Grids = make(map[BatchGridKey]*core.Bitmap)
 			}
-			diag.Grids[attempt.Geometry] = grid
+			diag.Grids[attempt.GridKey()] = grid
 		}
 	}
 	held = true

@@ -952,7 +952,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, err
 		}
 		if capture != nil {
-			if err := capture.recordGrid(recorder, geometry, resident.sampleResult); err != nil {
+			if err := capture.recordDirectGrid(recorder, geometry, resident.sampleResult); err != nil {
 				return nil, err
 			}
 		}
@@ -982,6 +982,11 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				recorder, variant, directSlot, compact,
 			); err != nil {
 				return nil, err
+			}
+			if capture != nil {
+				if err := capture.recordAlignedGrid(recorder, directSlot, resident.sampleResult); err != nil {
+					return nil, err
+				}
 			}
 			alignmentSlot := gpuPrimaryResultDirectSlots + directSlot
 			if err := resident.recordMetadataWalkReady(

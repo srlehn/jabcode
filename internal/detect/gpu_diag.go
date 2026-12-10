@@ -172,9 +172,10 @@ func (resident *gpuResidentBinarizer) DrawOverlay(
 // the host only to be written: an input as it is, masks as the one composed
 // picture.
 //
-// It keeps each current-family geometry's sampled module grid the same way:
-// every geometry samples into the one working grid. The report walks the grid,
-// so it is kept whatever images are written.
+// It keeps each current-family sampled module grid the same way, since every
+// sample lands in the one working grid: each geometry's direct sample, which
+// both its variants read, and each alignment retry's resample, one per direct
+// slot. The report walks the grid, so it is kept whatever images are written.
 type gpuPassCapture struct {
 	device        *vulki.Device
 	kernels       *gpuDecodeKernels
@@ -182,23 +183,36 @@ type gpuPassCapture struct {
 	width, height int
 	inputs        [maxFinderPreparedPasses]*vulki.Buffer
 	masks         [maxFinderPreparedPasses]*vulki.Buffer
-	grids         [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
+	direct        [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
+	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
 }
 
-// recordGrid copies geometry's sample aside before the next geometry
-// overwrites it.
-func (capture *gpuPassCapture) recordGrid(recorder *vulki.Recorder, geometry int, sample *vulki.Buffer) error {
-	if geometry < 0 || geometry >= len(capture.grids) {
+// recordDirectGrid copies geometry's direct sample aside before its alignment
+// retries or the next geometry overwrite it.
+func (capture *gpuPassCapture) recordDirectGrid(recorder *vulki.Recorder, geometry int, sample *vulki.Buffer) error {
+	if geometry < 0 || geometry >= len(capture.direct) {
 		return fmt.Errorf("jabcode: GPU grid capture has no geometry %d", geometry)
 	}
-	if capture.grids[geometry] == nil {
+	return capture.recordGrid(recorder, &capture.direct[geometry], sample)
+}
+
+// recordAlignedGrid copies the alignment retry's resample of directSlot aside.
+func (capture *gpuPassCapture) recordAlignedGrid(recorder *vulki.Recorder, directSlot int, sample *vulki.Buffer) error {
+	if directSlot < 0 || directSlot >= len(capture.aligned) {
+		return fmt.Errorf("jabcode: GPU grid capture has no direct slot %d", directSlot)
+	}
+	return capture.recordGrid(recorder, &capture.aligned[directSlot], sample)
+}
+
+func (capture *gpuPassCapture) recordGrid(recorder *vulki.Recorder, kept **vulki.Buffer, sample *vulki.Buffer) error {
+	if *kept == nil {
 		buffer, err := capture.device.NewBuffer(gpuSampleResultWords * 4)
 		if err != nil {
 			return fmt.Errorf("jabcode: allocate GPU grid capture: %w", err)
 		}
-		capture.grids[geometry] = buffer
+		*kept = buffer
 	}
-	if err := recorder.Copy(capture.grids[geometry], 0, sample, 0, gpuSampleResultWords*4); err != nil {
+	if err := recorder.Copy(*kept, 0, sample, 0, gpuSampleResultWords*4); err != nil {
 		return fmt.Errorf("jabcode: capture GPU sampled grid: %w", err)
 	}
 	if err := recorder.Barrier(sample); err != nil {
@@ -207,19 +221,27 @@ func (capture *gpuPassCapture) recordGrid(recorder *vulki.Recorder, geometry int
 	return nil
 }
 
-// grid downloads one geometry's captured sample. Its words follow a status
-// word and are packed in the balanced image's channel order, as
-// MaterializeGrid reads the working grid.
-func (capture *gpuPassCapture) grid(geometry int, side image.Point) (*core.Bitmap, error) {
-	if geometry < 0 || geometry >= len(capture.grids) || capture.grids[geometry] == nil {
-		return nil, fmt.Errorf("jabcode: GPU geometry %d was not captured", geometry)
+// grid downloads the captured sample an attempt was read from. Its words
+// follow a status word and are packed in the balanced image's channel order,
+// as MaterializeGrid reads the working grid.
+func (capture *gpuPassCapture) grid(attempt PrimaryBatchAttempt) (*core.Bitmap, error) {
+	var kept *vulki.Buffer
+	switch {
+	case attempt.AlignmentRetry && attempt.Slot >= 0 && attempt.Slot < len(capture.aligned):
+		kept = capture.aligned[attempt.Slot]
+	case !attempt.AlignmentRetry && attempt.Geometry >= 0 && attempt.Geometry < len(capture.direct):
+		kept = capture.direct[attempt.Geometry]
 	}
+	if kept == nil {
+		return nil, fmt.Errorf("jabcode: GPU sample of attempt %+v was not captured", attempt.GridKey())
+	}
+	side := attempt.Side
 	if side.X <= 0 || side.Y <= 0 || 1+side.X*side.Y > gpuSampleResultWords {
 		return nil, fmt.Errorf("jabcode: GPU grid capture cannot hold %dx%d modules", side.X, side.Y)
 	}
 	words := make([]byte, (1+side.X*side.Y)*4)
 	phaseprobe.Count("download.diag_sampled_grid", len(words))
-	if err := capture.grids[geometry].DownloadAt(0, words); err != nil {
+	if err := kept.DownloadAt(0, words); err != nil {
 		return nil, fmt.Errorf("jabcode: download GPU sampled grid: %w", err)
 	}
 	return &core.Bitmap{Width: side.X, Height: side.Y, Channels: 4, Pix: words[4:]}, nil
@@ -365,7 +387,7 @@ func (capture *gpuPassCapture) close() {
 			_ = capture.masks[pass].Close()
 		}
 	}
-	for _, grid := range capture.grids {
+	for _, grid := range append(capture.direct[:], capture.aligned[:]...) {
 		if grid != nil {
 			_ = grid.Close()
 		}

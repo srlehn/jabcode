@@ -108,12 +108,24 @@ type BatchPass struct {
 }
 
 // BatchDiagnostics is what a diagnosed level batch keeps for the report
-// beside its result: every pass it weighed, and the module grid the device
-// sampled at each current-family geometry an attempt came from, keyed by the
-// attempt's Geometry.
+// beside its result: every pass it weighed, and the module grid each
+// current-family attempt was read from, keyed by the attempt's GridKey.
 type BatchDiagnostics struct {
 	Passes []BatchPass
-	Grids  map[int]*core.Bitmap
+	Grids  map[BatchGridKey]*core.Bitmap
+}
+
+// BatchGridKey names one batch attempt. An alignment retry shares its direct
+// partner's slot and geometry but reads a grid of its own, resampled through
+// the alignment patterns, so the retry flag is part of the identity.
+type BatchGridKey struct {
+	Slot           int
+	AlignmentRetry bool
+}
+
+// GridKey returns the attempt's identity within its batch.
+func (attempt PrimaryBatchAttempt) GridKey() BatchGridKey {
+	return BatchGridKey{Slot: attempt.Slot, AlignmentRetry: attempt.AlignmentRetry}
 }
 
 // PrimaryBatchSecondFamily is the BSI-era family's resident result: its

@@ -261,6 +261,24 @@ type finding struct {
 	payload *Message            // full decoded message when the route also decoded
 	deg     float64             // scan direction that produced the quad, -1 when none
 	located bool
+	// attempt names the device batch attempt the geometry came from, when
+	// batched is set, so the report shows the sample that attempt read.
+	attempt detect.BatchGridKey
+	batched bool
+}
+
+// locateFromBatch publishes a batch attempt's geometry as the finding.
+func (f *finding) locateFromBatch(attempt detect.PrimaryBatchAttempt, family detect.FinderFamily) {
+	for i, pattern := range attempt.Patterns {
+		f.quad[i] = pattern.Center
+		f.sizes[i] = pattern.ModuleSize
+	}
+	f.side = attempt.Side
+	f.family = family
+	f.deg = attempt.Degrees
+	f.located = true
+	f.attempt = attempt.GridKey()
+	f.batched = true
 }
 
 // attemptDeg reports the scan direction an attempt's quad came from, or -1 when
@@ -1109,20 +1127,15 @@ func recordBatchDiagnostics(
 func recordBatchSample(
 	detail *DiagnosticAttempt,
 	attempts []detect.PrimaryBatchAttempt,
-	grids map[int]*core.Bitmap,
+	grids map[detect.BatchGridKey]*core.Bitmap,
 	f *finding,
 	capabilities wire.Capabilities,
 ) {
-	if f.family != detect.FinderFamilyCurrent {
+	if f.family != detect.FinderFamilyCurrent || !f.batched {
 		return
 	}
 	index := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
-		for i, pattern := range attempt.Patterns {
-			if pattern.Center != f.quad[i] {
-				return false
-			}
-		}
-		return true
+		return attempt.GridKey() == f.attempt
 	})
 	if index < 0 {
 		return
@@ -1130,7 +1143,7 @@ func recordBatchSample(
 	attempt := attempts[index]
 	detail.Side = attempt.Side
 	detail.FinderCorner = attempt.Corner
-	grid := grids[attempt.Geometry]
+	grid := grids[f.attempt]
 	if grid == nil {
 		return
 	}
@@ -1190,14 +1203,7 @@ func decodeGPUPrimaryBatch(
 		if ok {
 			d.PublishPrimaryBatchAttempt(candidate.attempt, family)
 			if f != nil {
-				for i, pattern := range candidate.attempt.Patterns {
-					f.quad[i] = pattern.Center
-					f.sizes[i] = pattern.ModuleSize
-				}
-				f.side = candidate.attempt.Side
-				f.family = family
-				f.deg = candidate.attempt.Degrees
-				f.located = true
+				f.locateFromBatch(candidate.attempt, family)
 				f.payload = cloneMessage(candidate.message)
 			}
 			return candidate.message, readDecoded, evidence, true
@@ -1249,14 +1255,7 @@ func decodeGPUPrimaryBatch(
 	selected := candidates[winner]
 	d.PublishPrimaryBatchAttempt(selected.attempt, family)
 	if f != nil {
-		for i, pattern := range selected.attempt.Patterns {
-			f.quad[i] = pattern.Center
-			f.sizes[i] = pattern.ModuleSize
-		}
-		f.side = selected.attempt.Side
-		f.family = family
-		f.deg = selected.attempt.Degrees
-		f.located = true
+		f.locateFromBatch(selected.attempt, family)
 		f.payload = cloneMessage(selected.message)
 	}
 	return selected.message, readDecoded, evidence, true
@@ -1277,14 +1276,7 @@ func publishBatchGeometry(
 		if attempt.AlignmentRetry || attempt.Side.X <= 0 || attempt.Side.Y <= 0 {
 			continue
 		}
-		for i, pattern := range attempt.Patterns {
-			f.quad[i] = pattern.Center
-			f.sizes[i] = pattern.ModuleSize
-		}
-		f.side = attempt.Side
-		f.family = family
-		f.deg = attempt.Degrees
-		f.located = true
+		f.locateFromBatch(attempt, family)
 		return
 	}
 }
