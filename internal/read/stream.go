@@ -369,7 +369,6 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 			f.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
 		}
 		wanted := wantedFinders
-		deviceFailed := false
 		if gpuSession != nil && !hyp.enlarged {
 			read := s.readDevice(gpuSession, streamGPULevel(p, hyp.side), wanted, capabilities)
 			if read.data != nil {
@@ -399,22 +398,18 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 				if s.work.correctionChains > before {
 					return nil, false
 				}
-				deviceFailed = true
 			case read.unjudged == 0:
 				return nil, false
 			default:
 				wanted = read.unjudged
 			}
 		}
+		// A batch that failed on the device spent no host correction, so a
+		// host locate that finds nothing leaves the frame its other scans.
 		var rf finding
 		host := frame()
 		observed := s.observePreparedFrame(host, &rf, capabilities, wanted)
 		if observed == nil {
-			// A failed batch has spent the frame's correction even where the
-			// host found nothing to spend another on.
-			if deviceFailed {
-				s.work.correctionChains = max(s.work.correctionChains, 1)
-			}
 			return nil, false
 		}
 		if rf.located {
