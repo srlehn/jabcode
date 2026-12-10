@@ -572,47 +572,14 @@ func (s *diagImageSink) saveROIScoreMap(name string, m detect.ROITileMap, values
 // saveAlignment overlays expected AP locations, resolved AP locations and the
 // AP-grid rectangles selected for block sampling.
 func (s *diagImageSink) saveAlignment(name string, bm *core.Bitmap, trace *detect.AlignmentTrace) {
-	if s == nil || bm == nil || trace == nil || !trace.Attempted ||
-		(len(trace.Expected) == 0 && len(trace.Patterns) == 0 && len(trace.Rectangles) == 0) {
+	if s == nil || bm == nil || !trace.HasMarks() {
 		return
 	}
 	if s.skipStage(name) {
 		return
 	}
 	dst := diagBitmapImage(bm)
-	cv := overlay.Image{NRGBA: dst}
-	th := overlay.Stroke(dst.Bounds())
-	for _, p := range trace.Expected {
-		arm := max(3*th, int(p.ModuleSize*2))
-		overlay.CrossMark(cv, p.Center, arm, th, overlay.ColGrid)
-	}
-	for _, p := range trace.Patterns {
-		if p.FoundCount <= 0 {
-			continue
-		}
-		arm := max(4*th, int(p.ModuleSize*2.5))
-		overlay.CrossMark(cv, p.Center, arm, th+1, overlay.ColQuad)
-	}
-	if trace.Grid.X > 0 {
-		for _, r := range trace.Rectangles {
-			tl := r.TopLeft.Y*trace.Grid.X + r.TopLeft.X
-			tr := r.TopLeft.Y*trace.Grid.X + r.BottomRight.X
-			br := r.BottomRight.Y*trace.Grid.X + r.BottomRight.X
-			bl := r.BottomRight.Y*trace.Grid.X + r.TopLeft.X
-			if tl < 0 || tr < 0 || br < 0 || bl < 0 ||
-				tl >= len(trace.Patterns) || tr >= len(trace.Patterns) ||
-				br >= len(trace.Patterns) || bl >= len(trace.Patterns) {
-				continue
-			}
-			q := [4]core.PointF{
-				trace.Patterns[tl].Center, trace.Patterns[tr].Center,
-				trace.Patterns[br].Center, trace.Patterns[bl].Center,
-			}
-			for i := range 4 {
-				cv.Line(q[i], q[(i+1)%4], th, overlay.ColType[2])
-			}
-		}
-	}
+	overlay.DrawAlignment(overlay.Image{NRGBA: dst}, trace)
 	s.save(name, dst)
 }
 
@@ -644,41 +611,16 @@ func (s *diagImageSink) saveGrid(bm *core.Bitmap, pt core.Perspective, side imag
 }
 
 // saveChannelOffsets overlays the sparse per-channel sample positions used by
-// print-aware sampling. Red uses a horizontal mark, green a vertical mark and
-// blue a diagonal cross, so coincident zero-offset positions remain visible.
+// print-aware sampling.
 func (s *diagImageSink) saveChannelOffsets(bm *core.Bitmap, pt core.Perspective, side image.Point, delta [3]core.PointF) {
 	if s == nil || side.X <= 0 || side.Y <= 0 {
 		return
 	}
-	// A batched attempt brings its frame back only when a stage drawn on it is
-	// written, so the stage is numbered before the frame is looked at.
 	if s.skipStage("channel_offsets") || bm == nil {
 		return
 	}
 	dst := diagBitmapImage(bm)
-	cv := overlay.Image{NRGBA: dst}
-	th := max(1, overlay.Stroke(dst.Bounds())/2)
-	arm := max(2, th*2)
-	stride := max(1, max(side.X, side.Y)/16)
-	cols := [3]color.NRGBA{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 96, 255, 255}}
-	for y := 0; y < side.Y; y += stride {
-		for x := 0; x < side.X; x += stride {
-			p := pt.Warp(core.Pt(float64(x)+0.5, float64(y)+0.5))
-			for c := range 3 {
-				q := core.Pt(p.X+delta[c].X, p.Y+delta[c].Y)
-				cv.Line(p, q, th, cols[c])
-				a := float64(arm)
-				switch c {
-				case 0:
-					cv.Line(core.Pt(q.X-a, q.Y), core.Pt(q.X+a, q.Y), th, cols[c])
-				case 1:
-					cv.Line(core.Pt(q.X, q.Y-a), core.Pt(q.X, q.Y+a), th, cols[c])
-				case 2:
-					overlay.CrossMark(cv, q, arm, th, cols[c])
-				}
-			}
-		}
-	}
+	overlay.DrawChannelOffsets(overlay.Image{NRGBA: dst}, pt, side, delta)
 	s.save("channel_offsets", dst)
 }
 

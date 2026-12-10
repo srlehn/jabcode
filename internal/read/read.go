@@ -23,6 +23,7 @@ import (
 	"github.com/srlehn/jabcode/internal/overlay"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/tables"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -980,11 +981,9 @@ func decodeGPUDiagnosedLevel(
 	if families == 0 {
 		return nil, readNoFinders, false, false, capabilities
 	}
-	// The batch's first input is also the attempt's balanced image, which the
-	// balanced and channel-offset stages draw on.
+	// The batch's first input is also the attempt's balanced image.
 	images := detect.BatchImages{
-		Inputs: detail.wants("input") || detail.wants("balanced") ||
-			detail.wants("channel_offsets"),
+		Inputs:     detail.wants("input") || detail.wants("balanced"),
 		Thresholds: detail.wants("threshold_masks"),
 	}
 	d, batch, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
@@ -1115,56 +1114,155 @@ func recordBatchDiagnostics(
 		drawOverlay("grid", "grid", func(s *overlay.Segments) {
 			overlay.DrawGrid(s, detail.Transform, f.side)
 		})
-		recordBatchSample(detail, batch.Attempts, diagnostics.Grids, f, capabilities)
+		if recordBatchSample(detail, batch.Attempts, diagnostics, f, capabilities) {
+			drawOverlay("channel_offsets", "channel_offsets", func(s *overlay.Segments) {
+				overlay.DrawChannelOffsets(s, detail.Transform, f.side, detail.ChannelOffsets)
+			})
+		}
+		for i, alignment := range detail.Alignments {
+			if alignment.HasMarks() {
+				drawOverlay(AlignmentImageName(i), "alignment", func(s *overlay.Segments) {
+					overlay.DrawAlignment(s, alignment)
+				})
+			}
+		}
 	}
+}
+
+// AlignmentImageName names an attempt's index-th alignment image, the stage
+// its overlay is written under: the first is plain, later ones are numbered.
+func AlignmentImageName(index int) string {
+	if index == 0 {
+		return "alignment"
+	}
+	return fmt.Sprintf("alignment%02d", index+1)
 }
 
 // recordBatchSample reports the current-family attempt the read published, as
 // a host attempt reports its sample: its side and weakest corner, the module
-// grid the device sampled there, and the host's traced interpretation of that
-// grid under each current variant, the walk the staged route made of the same
-// device sample. The interpretation only fills the report.
+// grid the device sampled at its quad with the channel offsets it sampled
+// with, and the host's traced interpretation of that grid under each current
+// variant in turn, the walk the staged route made of the same device sample.
+// A variant whose direct sample does not decode reports the alignment search
+// the device ran for it and walks its resample, as the staged route's
+// fallback did. The walk ends at the published attempt. The interpretation
+// only fills the report. It reports whether the channel offsets were measured.
 func recordBatchSample(
 	detail *DiagnosticAttempt,
 	attempts []detect.PrimaryBatchAttempt,
-	grids map[detect.BatchGridKey]*core.Bitmap,
+	diagnostics detect.BatchDiagnostics,
 	f *finding,
 	capabilities wire.Capabilities,
-) {
+) (offsets bool) {
 	if f.family != detect.FinderFamilyCurrent || !f.batched {
-		return
+		return false
 	}
-	index := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
-		return attempt.GridKey() == f.attempt
-	})
+	find := func(key detect.BatchGridKey) int {
+		return slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
+			return attempt.GridKey() == key
+		})
+	}
+	index := find(f.attempt)
 	if index < 0 {
-		return
+		return false
 	}
-	attempt := attempts[index]
-	detail.Side = attempt.Side
-	detail.FinderCorner = attempt.Corner
-	grid := grids[f.attempt]
+	published := attempts[index]
+	detail.Side = published.Side
+	detail.FinderCorner = published.Corner
+	if published.PrintDetected {
+		detail.ChannelOffsets, offsets = diagnostics.ChannelOffsets[published.Geometry]
+	}
+	// Every variant of a geometry reads the same direct sample, so the
+	// published attempt's direct partner names it either way.
+	partner := find(detect.BatchGridKey{Slot: published.Slot})
+	if partner < 0 {
+		return offsets
+	}
+	grid := diagnostics.Grids[attempts[partner].GridKey()]
 	if grid == nil {
-		return
+		return offsets
 	}
 	detail.Sampled = grid
-	base := core.DecodedSymbol{SideSize: attempt.Side}
-	for i, pattern := range attempt.Patterns {
+	base := core.DecodedSymbol{SideSize: attempts[partner].Side}
+	for i, pattern := range published.Patterns {
 		base.PatternPositions[i] = pattern.Center
 		base.ModuleSize += pattern.ModuleSize / 4
 	}
 	host := &detect.PrimaryDetector{}
 	variants, count := currentObservationVariants(capabilities)
 	for _, variant := range variants[:count] {
+		direct := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
+			return attempt.Geometry == published.Geometry && attempt.Variant == variant && !attempt.AlignmentRetry
+		})
+		if direct < 0 {
+			continue
+		}
 		traceStart := primaryTraceCount(detail)
 		symbol := base
 		symbol.WireVariant = variant
 		decoded := decodePrimaryAttempt(host, grid, &symbol, detail, nil) == core.Success
+		if !decoded {
+			slot := attempts[direct].Slot
+			decoded = walkBatchAlignment(host, detail, &symbol, attempts, diagnostics, slot,
+				published.AlignmentRetry && slot == published.Slot)
+		}
 		normalizeCurrentVariant(&symbol, detail, capabilities, traceStart)
-		if decoded {
-			return
+		if decoded || attempts[direct].Slot == published.Slot {
+			return offsets
 		}
 	}
+	return offsets
+}
+
+// walkBatchAlignment reports the alignment search the device ran beside the
+// direct attempt in slot, once the host's walk of that attempt's sample has
+// failed with its side version read, and walks the resample where the search
+// produced one. The resample the read published is reported whatever the
+// host read. It reports whether the resample decoded.
+func walkBatchAlignment(
+	host *detect.PrimaryDetector,
+	detail *DiagnosticAttempt,
+	symbol *core.DecodedSymbol,
+	attempts []detect.PrimaryBatchAttempt,
+	diagnostics detect.BatchDiagnostics,
+	slot int,
+	published bool,
+) bool {
+	sv := symbol.Meta.SideVersion
+	read := sv.X >= 1 && sv.X <= spec.MaxSideVersion && sv.Y >= 1 && sv.Y <= spec.MaxSideVersion
+	if !read && !published {
+		return false
+	}
+	key := detect.BatchGridKey{Slot: slot, AlignmentRetry: true}
+	searched := diagnostics.Alignments[key]
+	if searched == nil {
+		return false
+	}
+	trace := *searched
+	retry := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
+		return attempt.GridKey() == key
+	})
+	if retry >= 0 {
+		trace.Matrix = diagnostics.Grids[key]
+	}
+	// The device says only that it prepared no grid; the metadata the host
+	// read from the same sample says why, where the host search would have.
+	if trace.Grid == (image.Point{}) && read {
+		switch {
+		case sv.X < tables.FirstAlignmentVersion && sv.Y < tables.FirstAlignmentVersion:
+			trace.Reason = "side version has no alignment grid"
+		case symbol.Meta.DefaultMode:
+			trace.Reason = "default-mode side confirmation failed"
+		}
+	}
+	detail.Alignments = append(detail.Alignments, &trace)
+	if trace.Matrix == nil {
+		return false
+	}
+	side := attempts[retry].Side
+	symbol.SideSize = side
+	symbol.Meta.SideVersion = image.Pt(spec.SizeToVersion(side.X), spec.SizeToVersion(side.Y))
+	return decodePrimaryAttempt(host, trace.Matrix, symbol, detail, nil) == core.Success
 }
 
 type gpuPrimaryMessageCandidate struct {

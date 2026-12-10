@@ -244,6 +244,73 @@ func DrawFinders(dst Canvas, o Finders) {
 	}
 }
 
+// DrawAlignment marks an alignment resample: the expected pattern positions,
+// the patterns found and the alignment-grid rectangles its blocks were
+// sampled from.
+func DrawAlignment(dst Canvas, trace *detect.AlignmentTrace) {
+	th := Stroke(dst.Bounds())
+	for _, p := range trace.Expected {
+		arm := max(3*th, int(p.ModuleSize*2))
+		CrossMark(dst, p.Center, arm, th, ColGrid)
+	}
+	for _, p := range trace.Patterns {
+		if p.FoundCount <= 0 {
+			continue
+		}
+		arm := max(4*th, int(p.ModuleSize*2.5))
+		CrossMark(dst, p.Center, arm, th+1, ColQuad)
+	}
+	if trace.Grid.X <= 0 {
+		return
+	}
+	for _, r := range trace.Rectangles {
+		tl := r.TopLeft.Y*trace.Grid.X + r.TopLeft.X
+		tr := r.TopLeft.Y*trace.Grid.X + r.BottomRight.X
+		br := r.BottomRight.Y*trace.Grid.X + r.BottomRight.X
+		bl := r.BottomRight.Y*trace.Grid.X + r.TopLeft.X
+		if tl < 0 || tr < 0 || br < 0 || bl < 0 ||
+			tl >= len(trace.Patterns) || tr >= len(trace.Patterns) ||
+			br >= len(trace.Patterns) || bl >= len(trace.Patterns) {
+			continue
+		}
+		q := [4]core.PointF{
+			trace.Patterns[tl].Center, trace.Patterns[tr].Center,
+			trace.Patterns[br].Center, trace.Patterns[bl].Center,
+		}
+		for i := range 4 {
+			dst.Line(q[i], q[(i+1)%4], th, ColType[2])
+		}
+	}
+}
+
+// DrawChannelOffsets marks the sparse per-channel sample positions of
+// print-aware sampling. Red uses a horizontal mark, green a vertical mark and
+// blue a diagonal cross, so coincident zero-offset positions remain visible.
+func DrawChannelOffsets(dst Canvas, pt core.Perspective, side image.Point, delta [3]core.PointF) {
+	th := max(1, Stroke(dst.Bounds())/2)
+	arm := max(2, th*2)
+	stride := max(1, max(side.X, side.Y)/16)
+	cols := [3]color.NRGBA{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 96, 255, 255}}
+	for y := 0; y < side.Y; y += stride {
+		for x := 0; x < side.X; x += stride {
+			p := pt.Warp(core.Pt(float64(x)+0.5, float64(y)+0.5))
+			for c := range 3 {
+				q := core.Pt(p.X+delta[c].X, p.Y+delta[c].Y)
+				dst.Line(p, q, th, cols[c])
+				a := float64(arm)
+				switch c {
+				case 0:
+					dst.Line(core.Pt(q.X-a, q.Y), core.Pt(q.X+a, q.Y), th, cols[c])
+				case 1:
+					dst.Line(core.Pt(q.X, q.Y-a), core.Pt(q.X, q.Y+a), th, cols[c])
+				case 2:
+					CrossMark(dst, q, arm, th, cols[c])
+				}
+			}
+		}
+	}
+}
+
 // DrawGrid marks the module grid warped through the same transform sampling
 // uses; a misaligned grid shows a bad quad or side size immediately.
 func DrawGrid(dst Canvas, pt core.Perspective, side image.Point) {

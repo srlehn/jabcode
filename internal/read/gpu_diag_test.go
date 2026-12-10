@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/draw"
+	"math"
 	"strings"
 	"testing"
 
@@ -141,6 +143,90 @@ func TestGPUDiagnosedLevelDrawsOnlyWrittenOverlays(t *testing.T) {
 	}
 }
 
+// bentSymbol is a symbol whose middle rows are pushed sideways by up to
+// bend modules while its corners stay put, so a grid through the four finder
+// centres misses the middle and only a resample through the alignment
+// patterns, which move with their rows, reads it.
+func bentSymbol(t *testing.T, payload []byte, version image.Point, bend float64) image.Image {
+	t.Helper()
+	const module = 8
+	symbol, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: module, SymbolNumber: 1,
+		SymbolPositions: []int{0}, SymbolVersions: []image.Point{version},
+		SymbolECCLevels: []int{3},
+	}, payload)
+	if err != nil {
+		t.Fatalf("encode bent symbol: %v", err)
+	}
+	b := symbol.Bounds()
+	const margin = 4 * module
+	frame := image.NewNRGBA(image.Rect(0, 0, b.Dx()+2*margin, b.Dy()+2*margin))
+	draw.Draw(frame, frame.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	// The finder centres sit 3.5 modules in from each edge; the shift is zero
+	// there and peaks halfway between them.
+	span := float64(b.Dy())/module - 7
+	for y := range b.Dy() {
+		along := min(1, max(0, (float64(y)/module-3.5)/span))
+		shift := int(math.Round(bend * module * (1 - math.Abs(2*along-1))))
+		row := image.Rect(margin+shift, margin+y, margin+shift+b.Dx(), margin+y+1)
+		draw.Draw(frame, row, symbol, image.Pt(b.Min.X, b.Min.Y+y), draw.Src)
+	}
+	return frame
+}
+
+// TestGPUDiagnosticReportsTheDeviceAlignmentSearch holds a diagnosed read
+// whose direct sample fails and whose alignment retry decodes to the staged
+// route's report of the same fallback: the direct sample as the attempt's
+// sample, then the alignment search the device ran, with its pattern grid,
+// the patterns it found, the rectangles its blocks came from and its
+// resample, drawn on the device, and the walk of the resample admitted.
+func TestGPUDiagnosticReportsTheDeviceAlignmentSearch(t *testing.T) {
+	payload := bytes.Repeat([]byte("bent rows need the alignment patterns "), 10)
+	img := bentSymbol(t, payload, image.Pt(17, 17), 0.65)
+	session := openDiagnosticSession(t, img, 1)
+	var f finding
+	detail := &DiagnosticAttempt{}
+	phaseprobe.Enable()
+	data, _, _, handled, _ := decodeGPUDiagnosedLevel(nil, &f, detail, wire.ISO23634.Mask(), session, 0)
+	counts := phaseprobe.SnapshotCounts()
+	phaseprobe.Disable()
+	if !handled || data == nil || !bytes.Equal(data.Data, payload) {
+		t.Fatalf("diagnosed level handled %t, decoded %v", handled, data != nil)
+	}
+	if !f.attempt.AlignmentRetry {
+		t.Fatal("the direct sample decoded; the fixture no longer needs its alignment patterns")
+	}
+	if detail.Sampled == nil || len(detail.Alignments) != 1 {
+		t.Fatalf("sampled %t, alignment searches %d", detail.Sampled != nil, len(detail.Alignments))
+	}
+	search := detail.Alignments[0]
+	found := 0
+	for _, p := range search.Patterns {
+		found += p.FoundCount
+	}
+	if !search.Attempted || search.Reason != "" || search.Grid.X < 3 || search.Grid.Y < 3 ||
+		len(search.Patterns) != search.Grid.X*search.Grid.Y || found <= 4 || len(search.Rectangles) == 0 {
+		t.Fatalf("alignment search %+v found %d patterns", search, found)
+	}
+	if search.Matrix == nil || bytes.Equal(search.Matrix.Pix, detail.Sampled.Pix) {
+		t.Fatal("the alignment search carries no resample of its own")
+	}
+	if len(detail.Primary) < 2 {
+		t.Fatalf("primary walks %d, want the direct one and the resample's", len(detail.Primary))
+	}
+	direct, resample := detail.Primary[0], detail.Primary[len(detail.Primary)-1]
+	if direct.CorrectionAttempted && direct.CorrectionResult == core.Success ||
+		!resample.Admitted || resample.CorrectionResult != core.Success {
+		t.Fatalf("primary walks %d; the direct one must fail and the resample's be admitted", len(detail.Primary))
+	}
+	if detail.Overlays[AlignmentImageName(0)] == nil {
+		t.Fatal("the device drew no alignment overlay")
+	}
+	if counts["download.diag_alignment"].Ops == 0 {
+		t.Fatal("the alignment search did not come from the device")
+	}
+}
+
 // diagBitmapNRGBA is the frame a host overlay draws on: the device's pixels,
 // opaque.
 func diagBitmapNRGBA(bm *core.Bitmap) *image.NRGBA {
@@ -155,8 +241,8 @@ func diagBitmapNRGBA(bm *core.Bitmap) *image.NRGBA {
 // TestGPUDiagnosticReadTakesTheBatchedRoute holds a `--diag` read of a device
 // level to the batched route: it decodes, its attempt carries every pass the
 // batch weighed and the device's sample of the decoding quad, and nothing
-// crosses but the one result batch, that sample and the pictures the run
-// writes. A text-only run brings back no picture, and a run writing one stage
+// crosses but the one result batch, that sample with the alignment search and
+// sampler control beside it, and the pictures the run writes. A text-only run brings back no picture, and a run writing one stage
 // brings back that stage's alone.
 func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 	payload := []byte("a diagnosed read stays on the batched route")
@@ -246,7 +332,10 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				}
 			}
 			// An overlay is held only where its stage is written, on every level.
-			stages := map[string]string{"finders": "finders", "bsi_finders": "finders", "grid": "grid"}
+			stages := map[string]string{
+				"finders": "finders", "bsi_finders": "finders", "grid": "grid",
+				"channel_offsets": "channel_offsets", AlignmentImageName(0): "alignment",
+			}
 			for _, detail := range tr.details {
 				for name, img := range detail.Overlays {
 					if img != nil && tc.wantImage != nil && !tc.wantImage(stages[name]) {
@@ -267,6 +356,8 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				"upload.frame_base":             true,
 				"download.primary_result_batch": true,
 				"download.diag_sampled_grid":    true,
+				"download.diag_alignment":       true,
+				"download.diag_sample_params":   true,
 			}
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||

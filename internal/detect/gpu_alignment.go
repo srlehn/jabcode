@@ -79,6 +79,16 @@ const (
 	gpuAlignMaxRects  = 8 * 8
 )
 
+// The rectangle fields a diagnostic reads back, matching alignment_rects.wgsl.
+const (
+	gpuAlignRectValid   = 0
+	gpuAlignRectArea    = 1
+	gpuAlignRectOriginX = 2
+	gpuAlignRectOriginY = 3
+	gpuAlignRectSizeX   = 4
+	gpuAlignRectSizeY   = 5
+)
+
 // The first two indirect commands deliberately match the sampler and
 // one-workgroup offsets used by the rest of the resident primary chain. The
 // confirmation pairs are the two ordered default-mode side searches; the grid
@@ -101,6 +111,10 @@ const (
 	gpuAlignIndirectConfirmedX   = 36
 	gpuAlignIndirectConfirmedY   = 37
 	gpuAlignIndirectWords        = 38
+
+	// gpuAlignStateReady is the state word of a retry whose grid was prepared
+	// and sampled, matching STATE_READY in alignment_prepare.wgsl.
+	gpuAlignStateReady = 5
 )
 
 // The alignment-pattern table the resident chain reads: one pattern count per

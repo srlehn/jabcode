@@ -675,6 +675,12 @@ type AlignmentTrace struct {
 	Matrix     *core.Bitmap
 }
 
+// HasMarks reports whether the trace holds anything an overlay can draw.
+func (trace *AlignmentTrace) HasMarks() bool {
+	return trace != nil && trace.Attempted &&
+		(len(trace.Expected) > 0 || len(trace.Patterns) > 0 || len(trace.Rectangles) > 0)
+}
+
 // AlignmentRectangle identifies one AP-grid rectangle used to sample a block.
 type AlignmentRectangle struct {
 	TopLeft     image.Point

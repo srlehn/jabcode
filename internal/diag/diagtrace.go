@@ -210,22 +210,28 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 	case attempt.HasTransform:
 		sink.saveGrid(attempt.Balanced, attempt.Transform, attempt.Side)
 	}
-	if attempt.PrintDetected && attempt.HasTransform {
+	// A batched attempt has channel offsets where the device measured them, and
+	// then the device drew them.
+	_, measured := attempt.Overlays["channel_offsets"]
+	if attempt.PrintDetected && attempt.HasTransform && (measured || !attempt.Batched) {
 		d := attempt.ChannelOffsets
 		diagLogf(w, "  channel offsets: R=(%.2f,%.2f) G=(%.2f,%.2f) B=(%.2f,%.2f)",
 			d[0].X, d[0].Y, d[1].X, d[1].Y, d[2].X, d[2].Y)
-		sink.saveChannelOffsets(attempt.Balanced, attempt.Transform, attempt.Side, d)
+		if attempt.Batched {
+			sink.saveOverlay("channel_offsets", attempt.Overlays, "channel_offsets")
+		} else {
+			sink.saveChannelOffsets(attempt.Balanced, attempt.Transform, attempt.Side, d)
+		}
 	}
 	if attempt.Sampled != nil {
 		sink.saveMatrix("sampled", attempt.Sampled)
 	}
 	for i, alignment := range attempt.Alignments {
 		label := diagImageSuffixAlignment
-		imageName := diagImageSuffixAlignment
+		imageName := read.AlignmentImageName(i)
 		alignmentSink := sink
 		if i > 0 {
 			label = fmt.Sprintf("%s %d", diagImageSuffixAlignment, i+1)
-			imageName = fmt.Sprintf("%s%02d", diagImageSuffixAlignment, i+1)
 			alignmentSink = sink.withPrefix(imageName + "_")
 		}
 		diagLogf(w, "  %s: attempted=%v grid=(%d,%d) patterns=%d rectangles=%d reason=%q",
@@ -234,7 +240,11 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		if alignment.ReuseCount > 0 {
 			diagLogf(w, "  %s sample reused by %d equivalent wire interpretations", label, alignment.ReuseCount)
 		}
-		sink.saveAlignment(imageName, attempt.Balanced, alignment)
+		if attempt.Batched {
+			sink.saveOverlay(imageName, attempt.Overlays, imageName)
+		} else {
+			sink.saveAlignment(imageName, attempt.Balanced, alignment)
+		}
 		if alignment.Matrix != nil {
 			alignmentSink.saveMatrix(diagImageSuffixSampledAP, alignment.Matrix)
 		}

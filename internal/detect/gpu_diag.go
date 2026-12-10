@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"slices"
 
 	"github.com/srlehn/vulki"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
+	"github.com/srlehn/jabcode/internal/spec"
 )
 
 // gpuOverlaySegmentWords is one OverlaySegment as the overlay shaders read it:
@@ -176,6 +178,9 @@ func (resident *gpuResidentBinarizer) DrawOverlay(
 // sample lands in the one working grid: each geometry's direct sample, which
 // both its variants read, and each alignment retry's resample, one per direct
 // slot. The report walks the grid, so it is kept whatever images are written.
+// Beside a direct grid it keeps the sampler control, which holds the channel
+// offsets the sample used, and beside a resample the alignment search that
+// placed its blocks.
 type gpuPassCapture struct {
 	device        *vulki.Device
 	kernels       *gpuDecodeKernels
@@ -187,26 +192,66 @@ type gpuPassCapture struct {
 	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
 }
 
-// recordDirectGrid copies geometry's direct sample aside before its alignment
-// retries or the next geometry overwrite it.
-func (capture *gpuPassCapture) recordDirectGrid(recorder *vulki.Recorder, geometry int, sample *vulki.Buffer) error {
+// A capture's layout after its grid's words. A direct capture adds the sampler
+// control. A resample adds the retry's control words, its parameters through
+// the alignment-pattern positions, its cell table and its rectangle table.
+const (
+	gpuDiagDirectParams = gpuSampleResultWords
+
+	gpuDiagAlignIndirect   = gpuSampleResultWords
+	gpuDiagAlignParams     = gpuDiagAlignIndirect + gpuAlignIndirectWords
+	gpuDiagAlignParamWords = gpuAlignParamAPPosY + gpuAlignTableStride
+	gpuDiagAlignCells      = gpuDiagAlignParams + gpuDiagAlignParamWords
+	gpuDiagAlignRects      = gpuDiagAlignCells + gpuAlignMaxCells*gpuAlignCellWords
+	gpuDiagAlignedWords    = gpuDiagAlignRects + gpuAlignMaxRects*gpuAlignRectWords
+)
+
+// gpuCaptureRange is a resident buffer's leading words that a capture keeps
+// after the grid.
+type gpuCaptureRange struct {
+	source *vulki.Buffer
+	words  int
+}
+
+// recordDirectGrid copies geometry's direct sample and its sampler control
+// aside before its alignment retries or the next geometry overwrite them.
+func (capture *gpuPassCapture) recordDirectGrid(recorder *vulki.Recorder, geometry int, resident *gpuResidentBinarizer) error {
 	if geometry < 0 || geometry >= len(capture.direct) {
 		return fmt.Errorf("jabcode: GPU grid capture has no geometry %d", geometry)
 	}
-	return capture.recordGrid(recorder, &capture.direct[geometry], sample)
+	return capture.recordGrid(recorder, &capture.direct[geometry], resident.sampleResult,
+		gpuCaptureRange{resident.sampleParams, gpuSampleParamWords},
+	)
 }
 
-// recordAlignedGrid copies the alignment retry's resample of directSlot aside.
-func (capture *gpuPassCapture) recordAlignedGrid(recorder *vulki.Recorder, directSlot int, sample *vulki.Buffer) error {
+// recordAlignedGrid copies the alignment retry's resample of directSlot aside,
+// with the search that resampled it.
+func (capture *gpuPassCapture) recordAlignedGrid(recorder *vulki.Recorder, directSlot int, resident *gpuResidentBinarizer) error {
 	if directSlot < 0 || directSlot >= len(capture.aligned) {
 		return fmt.Errorf("jabcode: GPU grid capture has no direct slot %d", directSlot)
 	}
-	return capture.recordGrid(recorder, &capture.aligned[directSlot], sample)
+	return capture.recordGrid(recorder, &capture.aligned[directSlot], resident.sampleResult,
+		gpuCaptureRange{resident.alignIndirect, gpuAlignIndirectWords},
+		gpuCaptureRange{resident.alignParams, gpuDiagAlignParamWords},
+		gpuCaptureRange{resident.alignCells, gpuAlignMaxCells * gpuAlignCellWords},
+		gpuCaptureRange{resident.alignRects, gpuAlignMaxRects * gpuAlignRectWords},
+	)
 }
 
-func (capture *gpuPassCapture) recordGrid(recorder *vulki.Recorder, kept **vulki.Buffer, sample *vulki.Buffer) error {
+func (capture *gpuPassCapture) recordGrid(
+	recorder *vulki.Recorder,
+	kept **vulki.Buffer,
+	sample *vulki.Buffer,
+	extra ...gpuCaptureRange,
+) error {
+	words := gpuSampleResultWords
+	sources := []*vulki.Buffer{sample}
+	for _, r := range extra {
+		words += r.words
+		sources = append(sources, r.source)
+	}
 	if *kept == nil {
-		buffer, err := capture.device.NewBuffer(gpuSampleResultWords * 4)
+		buffer, err := capture.device.NewBuffer(uint64(words * 4))
 		if err != nil {
 			return fmt.Errorf("jabcode: allocate GPU grid capture: %w", err)
 		}
@@ -215,10 +260,150 @@ func (capture *gpuPassCapture) recordGrid(recorder *vulki.Recorder, kept **vulki
 	if err := recorder.Copy(*kept, 0, sample, 0, gpuSampleResultWords*4); err != nil {
 		return fmt.Errorf("jabcode: capture GPU sampled grid: %w", err)
 	}
-	if err := recorder.Barrier(sample); err != nil {
+	at := gpuSampleResultWords
+	for _, r := range extra {
+		if err := recorder.Copy(*kept, uint64(at*4), r.source, 0, uint64(r.words*4)); err != nil {
+			return fmt.Errorf("jabcode: capture GPU sample record: %w", err)
+		}
+		at += r.words
+	}
+	if err := recorder.Barrier(sources...); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU grid capture: %w", err)
 	}
 	return nil
+}
+
+// channelOffsets downloads the per-channel displacements geometry's direct
+// sample was taken with, zero where the sample used none.
+func (capture *gpuPassCapture) channelOffsets(geometry int) ([3]core.PointF, error) {
+	var delta [3]core.PointF
+	if geometry < 0 || geometry >= len(capture.direct) || capture.direct[geometry] == nil {
+		return delta, fmt.Errorf("jabcode: GPU sample of geometry %d was not captured", geometry)
+	}
+	params := make([]byte, gpuSampleParamWords*4)
+	phaseprobe.Count("download.diag_sample_params", len(params))
+	if err := capture.direct[geometry].DownloadAt(gpuDiagDirectParams*4, params); err != nil {
+		return delta, fmt.Errorf("jabcode: download GPU sampler control: %w", err)
+	}
+	return gpuSampleChannelOffsets(params), nil
+}
+
+// gpuSampleChannelOffsets reads the channel offsets out of a sampler control
+// block.
+func gpuSampleChannelOffsets(params []byte) [3]core.PointF {
+	var delta [3]core.PointF
+	word := func(index int) uint32 { return binary.LittleEndian.Uint32(params[index*4:]) }
+	if word(gpuSampleParamUseDelta) == 0 {
+		return delta
+	}
+	for c := range delta {
+		delta[c] = core.PointF{
+			X: float64(math.Float32frombits(word(gpuSampleParamDelta + c*2))),
+			Y: float64(math.Float32frombits(word(gpuSampleParamDelta + c*2 + 1))),
+		}
+	}
+	return delta
+}
+
+// alignment downloads the alignment search the retry beside directSlot ran,
+// as the trace the host search records of its own, without the matrix.
+func (capture *gpuPassCapture) alignment(directSlot int) (*AlignmentTrace, error) {
+	if directSlot < 0 || directSlot >= len(capture.aligned) || capture.aligned[directSlot] == nil {
+		return nil, fmt.Errorf("jabcode: GPU alignment retry of slot %d was not captured", directSlot)
+	}
+	record := make([]byte, (gpuDiagAlignedWords-gpuDiagAlignIndirect)*4)
+	phaseprobe.Count("download.diag_alignment", len(record))
+	if err := capture.aligned[directSlot].DownloadAt(gpuDiagAlignIndirect*4, record); err != nil {
+		return nil, fmt.Errorf("jabcode: download GPU alignment search: %w", err)
+	}
+	return parseAlignmentRecord(record), nil
+}
+
+// parseAlignmentRecord turns one captured alignment search into its trace: the
+// pattern grid, every cell as found or as last predicted, and the distinct
+// rectangles the blocks were sampled from, widest first as the host orders
+// them. A retry the device did not prepare has no grid to report.
+func parseAlignmentRecord(record []byte) *AlignmentTrace {
+	trace := &AlignmentTrace{Attempted: true}
+	word := func(index int) uint32 { return binary.LittleEndian.Uint32(record[index*4:]) }
+	const (
+		params = gpuDiagAlignParams - gpuDiagAlignIndirect
+		cells  = gpuDiagAlignCells - gpuDiagAlignIndirect
+		rects  = gpuDiagAlignRects - gpuDiagAlignIndirect
+	)
+	if word(gpuAlignIndirectState) != gpuAlignStateReady {
+		trace.Reason = "the device prepared no alignment grid"
+		return trace
+	}
+	nApX, nApY := int(word(params+gpuAlignParamNAPX)), int(word(params+gpuAlignParamNAPY))
+	if nApX < 2 || nApY < 2 || nApX > gpuAlignTableStride || nApY > gpuAlignTableStride {
+		trace.Reason = "the device's alignment grid is out of range"
+		return trace
+	}
+	trace.Grid = image.Pt(nApX, nApY)
+	trace.Patterns = parseAlignmentCells(record[cells*4:], nApX*nApY, apx)
+	trace.Expected = append([]FinderPattern(nil), trace.Patterns...)
+	posX := make([]int, nApX)
+	posY := make([]int, nApY)
+	for at := range posX {
+		posX[at] = int(word(params + gpuAlignParamAPPosX + at))
+	}
+	for at := range posY {
+		posY[at] = int(word(params + gpuAlignParamAPPosY + at))
+	}
+	type selected struct {
+		rect AlignmentRectangle
+		area int
+	}
+	var chosen []selected
+	for cell := range (nApX - 1) * (nApY - 1) {
+		base := rects + cell*gpuAlignRectWords
+		if word(base+gpuAlignRectValid) == 0 {
+			continue
+		}
+		x0, x1, okX := alignmentRectangleSpan(int(word(base+gpuAlignRectOriginX)), int(word(base+gpuAlignRectSizeX)), posX)
+		y0, y1, okY := alignmentRectangleSpan(int(word(base+gpuAlignRectOriginY)), int(word(base+gpuAlignRectSizeY)), posY)
+		if !okX || !okY {
+			continue
+		}
+		rect := AlignmentRectangle{TopLeft: image.Pt(x0, y0), BottomRight: image.Pt(x1, y1)}
+		if !slices.ContainsFunc(chosen, func(s selected) bool { return s.rect == rect }) {
+			chosen = append(chosen, selected{rect, int(word(base + gpuAlignRectArea))})
+		}
+	}
+	slices.SortStableFunc(chosen, func(a, b selected) int { return b.area - a.area })
+	for _, s := range chosen {
+		trace.Rectangles = append(trace.Rectangles, s.rect)
+	}
+	return trace
+}
+
+// alignmentRectangleSpan recovers the alignment-grid cells one axis of a
+// device rectangle spans from the module origin and size alignment_rects.wgsl
+// wrote for it. The origin is a module before the first cell's position, or
+// the symbol edge for the first cell, and the size runs to the last cell's
+// position, reaching to the symbol edge at either outer cell.
+func alignmentRectangleSpan(origin, size int, pos []int) (first, last int, ok bool) {
+	const edge = spec.DistanceToBorder - 1
+	if origin != 0 {
+		first = slices.Index(pos, origin+1)
+	}
+	if first < 0 {
+		return 0, 0, false
+	}
+	for last = first + 1; last < len(pos); last++ {
+		span := pos[last] - pos[first] + 1
+		if first == 0 {
+			span += edge
+		}
+		if last == len(pos)-1 {
+			span += edge
+		}
+		if span == size {
+			return first, last, true
+		}
+	}
+	return 0, 0, false
 }
 
 // grid downloads the captured sample an attempt was read from. Its words

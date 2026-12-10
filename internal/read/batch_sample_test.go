@@ -12,8 +12,9 @@ import (
 // TestBatchSampleReportsTheAlignmentRetryThatDecoded holds the report to the
 // attempt the read published. An alignment retry shares its failed direct
 // partner's finder centres, slot and geometry, so only its identity tells the
-// two samples apart; the report must show the resample that produced the
-// payload, not the direct sample that failed.
+// two samples apart. The report lays them out as the staged route did: the
+// direct sample as the attempt's sample, and a published retry's resample as
+// the matrix of the alignment search beside it.
 func TestBatchSampleReportsTheAlignmentRetryThatDecoded(t *testing.T) {
 	side := image.Pt(21, 21)
 	var patterns [4]detect.FinderPattern
@@ -27,20 +28,35 @@ func TestBatchSampleReportsTheAlignmentRetryThatDecoded(t *testing.T) {
 	aligned.AlignmentRetry = true
 	aligned.Corner = detect.CornerPooled
 	grid := func() *core.Bitmap { return core.NewBitmap(side.X, side.Y, 4) }
-	grids := map[detect.BatchGridKey]*core.Bitmap{
-		direct.GridKey():  grid(),
-		aligned.GridKey(): grid(),
+	diagnostics := detect.BatchDiagnostics{
+		Grids: map[detect.BatchGridKey]*core.Bitmap{
+			direct.GridKey():  grid(),
+			aligned.GridKey(): grid(),
+		},
+		Alignments: map[detect.BatchGridKey]*detect.AlignmentTrace{
+			aligned.GridKey(): {Attempted: true, Grid: image.Pt(2, 2)},
+		},
 	}
 	for _, published := range []detect.PrimaryBatchAttempt{aligned, direct} {
 		var f finding
 		f.locateFromBatch(published, detect.FinderFamilyCurrent)
 		detail := &DiagnosticAttempt{}
-		recordBatchSample(detail, []detect.PrimaryBatchAttempt{direct, aligned}, grids, &f, wire.ISO23634.Mask())
-		if detail.Sampled != grids[published.GridKey()] {
-			t.Fatalf("published %+v reported the sample of another attempt", published.GridKey())
+		recordBatchSample(detail, []detect.PrimaryBatchAttempt{direct, aligned}, diagnostics, &f, wire.ISO23634.Mask())
+		if detail.Sampled != diagnostics.Grids[direct.GridKey()] {
+			t.Fatalf("published %+v reported a sample other than the direct one", published.GridKey())
 		}
 		if detail.FinderCorner != published.Corner {
 			t.Fatalf("published %+v reported corner %v", published.GridKey(), detail.FinderCorner)
 		}
+		switch {
+		case !published.AlignmentRetry && len(detail.Alignments) != 0:
+			t.Fatalf("published direct attempt reported %d alignment searches", len(detail.Alignments))
+		case published.AlignmentRetry && (len(detail.Alignments) != 1 ||
+			detail.Alignments[0].Matrix != diagnostics.Grids[aligned.GridKey()]):
+			t.Fatalf("published retry did not report its own resample beside the direct sample")
+		}
+	}
+	if diagnostics.Alignments[aligned.GridKey()].Matrix != nil {
+		t.Fatal("the report wrote its matrix into the batch's own trace")
 	}
 }
