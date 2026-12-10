@@ -2067,14 +2067,14 @@ func (session *GPUDecodeSession) DecodeLevelCurrentBatch(
 	quit func() bool,
 ) (detector *PrimaryDetector, batch PrimaryBatch, release func(), err error) {
 	detector, batch, _, release, err = session.decodeLevelBatch(
-		level, variants, secondVariants, families, mode, quit, false,
+		level, variants, secondVariants, families, mode, quit, nil,
 	)
 	return detector, batch, release, err
 }
 
 // DecodeLevelBatchDiagnosed is DecodeLevelCurrentBatch for `--diag`: the same
 // batch, never taken from a prepared pyramid, which also hands back every pass
-// it weighed with that pass's image and masks, in pass order, and the module
+// it weighed, in pass order, with the pictures images asks for, and the module
 // grid sampled at each current-family geometry an attempt came from. Only
 // those cross beyond the result batch, and only to be reported.
 func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
@@ -2084,10 +2084,13 @@ func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
 	families FinderFamilySet,
 	mode int,
 	quit func() bool,
+	images BatchImages,
 ) (*PrimaryDetector, PrimaryBatch, BatchDiagnostics, func(), error) {
-	return session.decodeLevelBatch(level, variants, secondVariants, families, mode, quit, true)
+	return session.decodeLevelBatch(level, variants, secondVariants, families, mode, quit, &images)
 }
 
+// decodeLevelBatch runs one level's batch; diagnose is nil for an ordinary
+// read and names the pictures to bring back for a diagnosed one.
 func (session *GPUDecodeSession) decodeLevelBatch(
 	level int,
 	variants []wire.Variant,
@@ -2095,7 +2098,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 	families FinderFamilySet,
 	mode int,
 	quit func() bool,
-	diagnosed bool,
+	diagnose *BatchImages,
 ) (detector *PrimaryDetector, batch PrimaryBatch, diag BatchDiagnostics, release func(), err error) {
 	phaseprobe.Markf("level.batch.enter", "level=%d", level)
 	workspace, err := session.enter()
@@ -2119,7 +2122,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 	// A diagnosed batch always runs its own, so it leaves a prepared level be.
 	var prepared gpuPreparedPrimaryLevel
 	ok := false
-	if !diagnosed {
+	if diagnose == nil {
 		prepared, ok = session.takePreparedPrimaryLevel(level, variants, secondVariants, mode)
 	}
 	if ok {
@@ -2172,9 +2175,10 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 		return nil, batch, diag, nil, fmt.Errorf("jabcode: GPU primary batch was cancelled after binarization")
 	}
 	var capture *gpuPassCapture
-	if diagnosed {
+	if diagnose != nil {
 		capture = &gpuPassCapture{
-			device: ctx.resident.device, width: retained.width, height: retained.height,
+			device: ctx.resident.device, kernels: ctx.resident.kernels, images: *diagnose,
+			width: retained.width, height: retained.height,
 		}
 		defer capture.close()
 	}
@@ -2194,13 +2198,18 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			if weighed&(1<<pass) == 0 {
 				continue
 			}
-			input, channels, err := capture.images(pass)
-			if err != nil {
-				return nil, batch, diag, nil, err
+			record := BatchPass{Label: finderPreparedPassLabel(pass)}
+			if capture.images.Inputs {
+				if record.Input, err = capture.input(pass); err != nil {
+					return nil, batch, diag, nil, err
+				}
 			}
-			diag.Passes = append(diag.Passes, BatchPass{
-				Label: finderPreparedPassLabel(pass), Input: input, Channels: channels,
-			})
+			if capture.images.Thresholds {
+				if record.Thresholds, err = capture.thresholds(pass); err != nil {
+					return nil, batch, diag, nil, err
+				}
+			}
+			diag.Passes = append(diag.Passes, record)
 		}
 		for _, attempt := range batch.Attempts {
 			if attempt.AlignmentRetry || diag.Grids[attempt.Geometry] != nil {

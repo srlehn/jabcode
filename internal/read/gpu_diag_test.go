@@ -61,7 +61,7 @@ func TestGPUDiagnosticOverlayMatchesHostDrawing(t *testing.T) {
 	session := openDiagnosticSession(t, img, 1)
 	d, _, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
 		0, []wire.Variant{wire.ISO23634}, nil, detect.FinderFamilyCurrent.Mask(),
-		detect.IntensiveDetect, nil,
+		detect.IntensiveDetect, nil, detect.BatchImages{Inputs: true},
 	)
 	if err != nil {
 		t.Fatalf("diagnosed batch: %v", err)
@@ -98,6 +98,49 @@ func TestGPUDiagnosticOverlayMatchesHostDrawing(t *testing.T) {
 	}
 }
 
+// TestGPUDiagnosedLevelDrawsOnlyWrittenOverlays counts the overlays one
+// diagnosed level brings back. A whole read's count also depends on which
+// levels its partial trace keeps; one level's does not. An overlay the run
+// does not write is recorded without an image, so the report numbers it.
+func TestGPUDiagnosedLevelDrawsOnlyWrittenOverlays(t *testing.T) {
+	img, err := encode.Run(encode.Config{Colors: 8, ModuleSize: 12, SymbolNumber: 1}, []byte("one level"))
+	if err != nil {
+		t.Fatalf("encode level symbol: %v", err)
+	}
+	for _, tc := range []struct {
+		name  string
+		stage string
+		drawn int64
+	}{
+		{name: "text only"},
+		{name: "grid only", stage: "grid", drawn: 1},
+		{name: "finders only", stage: "finders", drawn: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := openDiagnosticSession(t, img, 1)
+			detail := &DiagnosticAttempt{wantImage: func(stage string) bool { return stage == tc.stage }}
+			phaseprobe.Enable()
+			data, _, _, handled, _ := decodeGPUDiagnosedLevel(
+				nil, &finding{}, detail, wire.ISO23634.Mask(), session, 0,
+			)
+			counts := phaseprobe.SnapshotCounts()
+			phaseprobe.Disable()
+			if data == nil || !handled {
+				t.Fatalf("diagnosed level decoded %v, handled %t", data, handled)
+			}
+			if got := counts["download.diag_overlay"].Ops; got != tc.drawn {
+				t.Fatalf("%d overlays came down, want %d", got, tc.drawn)
+			}
+			for _, name := range []string{"finders", "grid"} {
+				img, recorded := detail.Overlays[name]
+				if !recorded || (img != nil) != (name == tc.stage) {
+					t.Errorf("overlay %s recorded %t with image %t", name, recorded, img != nil)
+				}
+			}
+		})
+	}
+}
+
 // diagBitmapNRGBA is the frame a host overlay draws on: the device's pixels,
 // opaque.
 func diagBitmapNRGBA(bm *core.Bitmap) *image.NRGBA {
@@ -110,9 +153,11 @@ func diagBitmapNRGBA(bm *core.Bitmap) *image.NRGBA {
 }
 
 // TestGPUDiagnosticReadTakesTheBatchedRoute holds a `--diag` read of a device
-// level to the batched route: it decodes, its attempt carries the image and
-// masks of every pass the batch weighed and the overlays the device drew, and
-// nothing crosses but the one result batch and those images.
+// level to the batched route: it decodes, its attempt carries every pass the
+// batch weighed and the device's sample of the decoding quad, and nothing
+// crosses but the one result batch, that sample and the pictures the run
+// writes. A text-only run brings back no picture, and a run writing one stage
+// brings back that stage's alone.
 func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 	payload := []byte("a diagnosed read stays on the batched route")
 	img, err := encode.Run(encode.Config{Colors: 8, ModuleSize: 32, SymbolNumber: 1}, payload)
@@ -123,72 +168,115 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 	if p == nil || p.count() < 2 {
 		t.Fatal("the diagnostic image does not hold at least two pyramid levels")
 	}
-	session := openDiagnosticSession(t, img, p.count())
-	phaseprobe.Enable()
-	tr := &routeTrace{level: -1, detailed: true}
-	data, _, ok := decodePyramidCapabilitiesWithGPU(
-		p, tr, compiledCapabilities(),
-		func(got *core.Bitmap, _ int) (*detect.GPUDecodeSession, error) {
-			if err := session.ReplaceBase(got); err != nil {
-				return nil, err
-			}
-			return session, nil
+	pictures := map[string]string{
+		"download.diag_pass_input":      "input",
+		"upload.diag_threshold_params":  "threshold_masks",
+		"download.diag_pass_thresholds": "threshold_masks",
+		"upload.diag_overlay_segments":  "overlay",
+		"download.diag_overlay":         "overlay",
+	}
+	for _, tc := range []struct {
+		name      string
+		wantImage func(string) bool
+		crossed   map[string]bool // the pictures that may cross, by kind
+		overlays  []string
+	}{
+		{
+			name:     "every image",
+			crossed:  map[string]bool{"input": true, "threshold_masks": true, "overlay": true},
+			overlays: []string{"finders", "grid"},
 		},
-	)
-	counts := phaseprobe.SnapshotCounts()
-	phaseprobe.Disable()
-	if !ok || !bytes.Equal(messageTransmission(data), isoPayload(payload)) {
-		t.Fatalf("diagnosed read = %q, ok=%v", messageTransmission(data), ok)
-	}
-	var decoded *DiagnosticAttempt
-	for i := range tr.details {
-		if tr.details[i].Stage == readDecoded.String() && tr.details[i].Route.Kind == "frame" {
-			decoded = &tr.details[i]
-		}
-	}
-	if decoded == nil {
-		t.Fatal("no frame attempt decoded")
-	}
-	if !decoded.Batched {
-		t.Fatal("the decoding frame attempt did not run on the batched route")
-	}
-	passes := len(decoded.Detector.Passes)
-	if passes == 0 || len(decoded.DetectorTrace.PassInputs) != passes ||
-		len(decoded.DetectorTrace.PassChannels) != passes {
-		t.Fatalf("passes %d, inputs %d, masks %d", passes,
-			len(decoded.DetectorTrace.PassInputs), len(decoded.DetectorTrace.PassChannels))
-	}
-	for i, channels := range decoded.DetectorTrace.PassChannels {
-		if !decoded.DetectorTrace.PassInputs[i].HasPixels() || !channels[0].HasPixels() {
-			t.Fatalf("pass %d image or masks have no pixels", i)
-		}
-	}
-	for _, name := range []string{"finders", "grid"} {
-		if decoded.Overlays[name] == nil {
-			t.Errorf("the device drew no %s overlay", name)
-		}
-	}
-	// The device's own sample of the decoding quad, walked as the staged route
-	// walked it, down to an admitted primary.
-	if decoded.Sampled == nil || !decoded.Sampled.HasPixels() || decoded.Sampled.Width != decoded.Side.X {
-		t.Fatalf("sampled grid %v for side %v", decoded.Sampled, decoded.Side)
-	}
-	if len(decoded.Primary) == 0 || !decoded.Primary[len(decoded.Primary)-1].Admitted {
-		t.Fatalf("primary traces %d, none admitted", len(decoded.Primary))
-	}
-	allowed := map[string]bool{
-		"upload.frame_base":             true,
-		"download.primary_result_batch": true,
-		"download.diag_pass_input":      true,
-		"download.diag_pass_masks":      true,
-		"download.diag_sampled_grid":    true,
-		"upload.diag_overlay_segments":  true,
-		"download.diag_overlay":         true,
-	}
-	for label, count := range counts {
-		if (strings.HasPrefix(label, "upload.") || strings.HasPrefix(label, "download.")) &&
-			count.Ops != 0 && !allowed[label] {
-			t.Errorf("the diagnosed read crossed %s %d times", label, count.Ops)
-		}
+		{
+			name:      "text only",
+			wantImage: func(string) bool { return false },
+		},
+		{
+			name:      "grid only",
+			wantImage: func(stage string) bool { return stage == "grid" },
+			crossed:   map[string]bool{"overlay": true},
+			overlays:  []string{"grid"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			session := openDiagnosticSession(t, img, p.count())
+			phaseprobe.Enable()
+			tr := &routeTrace{level: -1, detailed: true, wantImage: tc.wantImage}
+			data, _, ok := decodePyramidCapabilitiesWithGPU(
+				p, tr, compiledCapabilities(),
+				func(got *core.Bitmap, _ int) (*detect.GPUDecodeSession, error) {
+					if err := session.ReplaceBase(got); err != nil {
+						return nil, err
+					}
+					return session, nil
+				},
+			)
+			counts := phaseprobe.SnapshotCounts()
+			phaseprobe.Disable()
+			if !ok || !bytes.Equal(messageTransmission(data), isoPayload(payload)) {
+				t.Fatalf("diagnosed read = %q, ok=%v", messageTransmission(data), ok)
+			}
+			var decoded *DiagnosticAttempt
+			for i := range tr.details {
+				if tr.details[i].Stage == readDecoded.String() && tr.details[i].Route.Kind == "frame" {
+					decoded = &tr.details[i]
+				}
+			}
+			if decoded == nil {
+				t.Fatal("no frame attempt decoded")
+			}
+			if !decoded.Batched {
+				t.Fatal("the decoding frame attempt did not run on the batched route")
+			}
+			passes := len(decoded.Detector.Passes)
+			if passes == 0 || len(decoded.DetectorTrace.PassInputs) != passes ||
+				len(decoded.PassThresholds) != passes {
+				t.Fatalf("passes %d, inputs %d, thresholds %d", passes,
+					len(decoded.DetectorTrace.PassInputs), len(decoded.PassThresholds))
+			}
+			for i := range passes {
+				input, thresholds := decoded.DetectorTrace.PassInputs[i], decoded.PassThresholds[i]
+				if input.HasPixels() != tc.crossed["input"] || (thresholds != nil) != tc.crossed["threshold_masks"] {
+					t.Fatalf("pass %d input %t thresholds %t, want %t and %t", i,
+						input.HasPixels(), thresholds != nil, tc.crossed["input"], tc.crossed["threshold_masks"])
+				}
+			}
+			for _, name := range tc.overlays {
+				if decoded.Overlays[name] == nil {
+					t.Errorf("the device drew no %s overlay", name)
+				}
+			}
+			// An overlay is held only where its stage is written, on every level.
+			stages := map[string]string{"finders": "finders", "bsi_finders": "finders", "grid": "grid"}
+			for _, detail := range tr.details {
+				for name, img := range detail.Overlays {
+					if img != nil && tc.wantImage != nil && !tc.wantImage(stages[name]) {
+						t.Errorf("level %d attempt holds a %s overlay", detail.Route.Level, name)
+					}
+				}
+			}
+			// The device's own sample of the decoding quad, walked as the staged
+			// route walked it, down to an admitted primary: the text of the report,
+			// which every selection keeps.
+			if decoded.Sampled == nil || !decoded.Sampled.HasPixels() || decoded.Sampled.Width != decoded.Side.X {
+				t.Fatalf("sampled grid %v for side %v", decoded.Sampled, decoded.Side)
+			}
+			if len(decoded.Primary) == 0 || !decoded.Primary[len(decoded.Primary)-1].Admitted {
+				t.Fatalf("primary traces %d, none admitted", len(decoded.Primary))
+			}
+			allowed := map[string]bool{
+				"upload.frame_base":             true,
+				"download.primary_result_batch": true,
+				"download.diag_sampled_grid":    true,
+			}
+			for label, count := range counts {
+				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||
+					count.Ops == 0 || allowed[label] {
+					continue
+				}
+				if kind, picture := pictures[label]; !picture || !tc.crossed[kind] {
+					t.Errorf("the diagnosed read crossed %s %d times", label, count.Ops)
+				}
+			}
+		})
 	}
 }

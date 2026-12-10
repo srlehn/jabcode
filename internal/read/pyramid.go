@@ -265,11 +265,11 @@ func decodePyramidCapabilitiesWithGPU(
 	// nil-safe no-ops then.
 	traces := make([]*routeTrace, 2*n+2)
 	if tr != nil {
-		traces[1] = &routeTrace{level: -1, detailed: tr.detailed}
-		traces[historicalSlot] = &routeTrace{level: -1, detailed: tr.detailed}
+		traces[1] = tr.slot(-1)
+		traces[historicalSlot] = tr.slot(-1)
 		for i := range n {
-			traces[frameSlot(i)] = &routeTrace{level: i, detailed: tr.detailed}
-			traces[searchSlot(i)] = &routeTrace{level: i, detailed: tr.detailed}
+			traces[frameSlot(i)] = tr.slot(i)
+			traces[searchSlot(i)] = tr.slot(i)
 		}
 	}
 	// A diagnostic read has to run the whole ladder: its report describes every
@@ -477,7 +477,7 @@ func decodeHistoricalPass(
 	attempt := func(i int, f *finding, stage readStage, data *Message) bool {
 		var levelTrace *routeTrace
 		if tr != nil {
-			levelTrace = &routeTrace{level: i, detailed: tr.detailed}
+			levelTrace = tr.slot(i)
 		}
 		levelTrace.finishAttempt(
 			routeAttempt{kind: "frame", roi: -1, stage: stage, side: f.side, deg: attemptDeg(f)},

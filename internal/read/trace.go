@@ -75,7 +75,11 @@ type routeTrace struct {
 	// the whole search.
 	levels int
 
-	detailed      bool
+	detailed bool
+	// wantImage reports whether the diagnostic writes an image stage, nil for
+	// every stage. Only the batched device route consults it: its pictures
+	// cross from the device, a host attempt's are already in host memory.
+	wantImage     func(stage string) bool
 	pyramid       []image.Point
 	pyramidImages []image.Image
 	rois          []DiagnosticROIs
@@ -110,13 +114,22 @@ func (tr *routeTrace) merge(other *routeTrace) {
 	tr.details = append(tr.details, other.details...)
 }
 
+// slot opens a trace for one route slot, stamped with level, that records in
+// the same detail as tr.
+func (tr *routeTrace) slot(level int) *routeTrace {
+	if tr == nil {
+		return &routeTrace{level: level}
+	}
+	return &routeTrace{level: level, detailed: tr.detailed, wantImage: tr.wantImage}
+}
+
 // beginAttempt opens a detailed attempt record; the route's kind is named once,
 // at the matching finishAttempt, and stamped onto this record there.
 func (tr *routeTrace) beginAttempt(roi int) *DiagnosticAttempt {
 	if tr == nil || !tr.detailed {
 		return nil
 	}
-	return &DiagnosticAttempt{Route: DiagnosticRoute{Level: tr.level, ROI: roi}}
+	return &DiagnosticAttempt{Route: DiagnosticRoute{Level: tr.level, ROI: roi}, wantImage: tr.wantImage}
 }
 
 func (tr *routeTrace) finishAttempt(a routeAttempt, detail *DiagnosticAttempt, payload []byte) {

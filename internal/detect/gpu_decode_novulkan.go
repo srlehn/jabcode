@@ -127,6 +127,7 @@ func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
 	families FinderFamilySet,
 	mode int,
 	quit func() bool,
+	images BatchImages,
 ) (*PrimaryDetector, PrimaryBatch, BatchDiagnostics, func(), error) {
 	return nil, PrimaryBatch{}, BatchDiagnostics{}, nil, errGPUDecodeUnavailable
 }

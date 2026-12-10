@@ -279,6 +279,10 @@ func (set *gpuDecodeKernels) diagOverlayResolve() (*vulki.Kernel, error) {
 	})
 }
 
+func (set *gpuDecodeKernels) diagThresholdComposite() (*vulki.Kernel, error) {
+	return set.kernel("diagnostic threshold composite", diagThresholdCompositeWGSL, gpuKernelLayoutInOutParams)
+}
+
 func (set *gpuDecodeKernels) histogramRGB() (*vulki.Kernel, error) {
 	return set.kernel("RGB histogram", histogramRGBWGSL, gpuKernelLayoutInOutParams)
 }

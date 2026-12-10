@@ -28,7 +28,7 @@ import (
 // format or to any subset. Pass the compiled set for an unrestricted run.
 func DiagnoseCapabilities(img image.Image, w io.Writer, imageDir, sourceName string, capabilities wire.Capabilities, imageTypes []string) ([]byte, error) {
 	sink := newDiagImageSink(imageDir, w, sourceName, imageTypes)
-	data, trace, err := read.DecodeWithTraceCapabilities(img, capabilities)
+	data, trace, err := read.DecodeWithTraceImages(img, capabilities, sink.wants)
 	renderTrace(w, sink, trace)
 	if err != nil {
 		diagLogf(w, "Decode: FAILED: %v", err)

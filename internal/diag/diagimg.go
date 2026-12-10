@@ -176,6 +176,22 @@ func (s *diagImageSink) skipStage(name string) bool {
 	return true
 }
 
+// wants reports whether the sink writes stage type, before the decode runs, so
+// a picture only the device holds is fetched only to be written.
+func (s *diagImageSink) wants(stage string) bool {
+	return s != nil && (s.types == nil || s.types[stage])
+}
+
+// saveOverlay writes the device-drawn overlay stored under key. A key without
+// an image is an overlay the run did not fetch; it still takes its number.
+func (s *diagImageSink) saveOverlay(stage string, overlays map[string]image.Image, key string) {
+	img, ok := overlays[key]
+	if !ok || s.skipStage(stage) {
+		return
+	}
+	s.save(stage, img)
+}
+
 // stageType strips a stage name's repetition index, so selecting "alignment"
 // selects "alignment01" and "alignment02" as the flag's help implies.
 func stageType(name string) string {
@@ -631,10 +647,12 @@ func (s *diagImageSink) saveGrid(bm *core.Bitmap, pt core.Perspective, side imag
 // print-aware sampling. Red uses a horizontal mark, green a vertical mark and
 // blue a diagonal cross, so coincident zero-offset positions remain visible.
 func (s *diagImageSink) saveChannelOffsets(bm *core.Bitmap, pt core.Perspective, side image.Point, delta [3]core.PointF) {
-	if s == nil || bm == nil || side.X <= 0 || side.Y <= 0 {
+	if s == nil || side.X <= 0 || side.Y <= 0 {
 		return
 	}
-	if s.skipStage("channel_offsets") {
+	// A batched attempt brings its frame back only when a stage drawn on it is
+	// written, so the stage is numbered before the frame is looked at.
+	if s.skipStage("channel_offsets") || bm == nil {
 		return
 	}
 	dst := diagBitmapImage(bm)

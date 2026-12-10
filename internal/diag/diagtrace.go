@@ -102,7 +102,9 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		diagLogf(w, "  finder hypotheses=%d retained=%s ambiguous=%t",
 			attempt.FinderHypotheses, attempt.FinderCorner, attempt.AmbiguousFinders)
 	}
-	if attempt.Balanced != nil {
+	// A batched attempt that weighed a pass has a balanced frame on the device
+	// even where this run did not bring it back.
+	if attempt.Balanced != nil || attempt.Batched && len(attempt.Detector.Passes) > 0 {
 		if !sink.skipStage("balanced") {
 			sink.save("balanced", diagBitmapImage(attempt.Balanced))
 		}
@@ -133,6 +135,10 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		if i < len(attempt.DetectorTrace.PassChannels) {
 			s.saveThresholdMasks("threshold_masks", attempt.DetectorTrace.PassChannels[i])
 		}
+		// The device composed a batched pass's masks as saveThresholdMasks does.
+		if i < len(attempt.PassThresholds) && !s.skipStage("threshold_masks") {
+			s.save("threshold_masks", attempt.PassThresholds[i])
+		}
 		// One finder overlay per route, from the pass the attempt ended on. The
 		// retry passes differ only in preprocessing, and emitting the overlay for
 		// each turns a single read into hundreds of full-frame images. Suppressed
@@ -144,8 +150,8 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		}
 		// The device drew a batched attempt's overlays over its own frame.
 		if attempt.Batched {
-			s.save("finders", attempt.Overlays["finders"])
-			s.withPrefix("bsi_").save("finders", attempt.Overlays["bsi_finders"])
+			s.saveOverlay("finders", attempt.Overlays, "finders")
+			s.withPrefix("bsi_").saveOverlay("finders", attempt.Overlays, "bsi_finders")
 			continue
 		}
 		// The sampled quad belongs to exactly one signature, so it is drawn on
@@ -200,7 +206,7 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 	}
 	switch {
 	case attempt.Batched:
-		sink.save("grid", attempt.Overlays["grid"])
+		sink.saveOverlay("grid", attempt.Overlays, "grid")
 	case attempt.HasTransform:
 		sink.saveGrid(attempt.Balanced, attempt.Transform, attempt.Side)
 	}

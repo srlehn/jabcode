@@ -90,12 +90,21 @@ type PrimaryBatch struct {
 	Second   PrimaryBatchSecondFamily
 }
 
+// BatchImages selects the pass pictures a diagnosed level batch brings back.
+// Each exists only to be written, so one nobody writes stays on the device.
+type BatchImages struct {
+	Inputs     bool // each weighed pass's input image
+	Thresholds bool // each weighed pass's masks, composed on the device into one picture
+}
+
 // BatchPass is one finder pass a diagnosed level batch weighed: its label, as
-// the staged route names the same pass, the image it binarized and its masks.
+// the staged route names the same pass, and the pictures BatchImages asked
+// for, nil otherwise: the image it binarized and its threshold masks composed
+// as the host route writes them.
 type BatchPass struct {
-	Label    string
-	Input    *core.Bitmap
-	Channels [3]*core.Bitmap
+	Label      string
+	Input      *core.Bitmap
+	Thresholds *image.NRGBA
 }
 
 // BatchDiagnostics is what a diagnosed level batch keeps for the report

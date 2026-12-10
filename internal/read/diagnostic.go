@@ -82,9 +82,20 @@ type DiagnosticAttempt struct {
 	// names the passes the batch weighed, with their images, and carries none
 	// of the per-pass counters a host detector records.
 	Batched bool
+	// PassThresholds are a batched attempt's per-pass threshold masks as the
+	// device composed them, in pass order, nil where the stage is not written.
+	PassThresholds []image.Image
 	// Overlays are finished images the device drew over its own frame, keyed by
 	// the stage name they are written under.
 	Overlays map[string]image.Image
+
+	wantImage func(stage string) bool
+}
+
+// wants reports whether the diagnostic writes stage, so the device route
+// brings back only pictures that are written.
+func (a *DiagnosticAttempt) wants(stage string) bool {
+	return a.wantImage == nil || a.wantImage(stage)
 }
 
 // DiagnosticSecondary records one docked-secondary sample and decode result.
@@ -116,7 +127,20 @@ func DecodeWithTraceOnly(img image.Image, variant wire.Variant) ([]byte, *Diagno
 
 // DecodeWithTraceCapabilities is DecodeWithTrace with an additive decoder mask.
 func DecodeWithTraceCapabilities(img image.Image, capabilities wire.Capabilities) ([]byte, *DiagnosticTrace, error) {
-	tr := &routeTrace{level: -1, detailed: true}
+	return DecodeWithTraceImages(img, capabilities, nil)
+}
+
+// DecodeWithTraceImages is DecodeWithTraceCapabilities for a caller that
+// writes only some image stages: wantImage reports whether a stage, an image
+// name without its prefix or index, is written, and nil writes every stage. A
+// picture that would have to come from the device for a stage nobody writes is
+// left there; the text of the trace is the same either way.
+func DecodeWithTraceImages(
+	img image.Image,
+	capabilities wire.Capabilities,
+	wantImage func(stage string) bool,
+) ([]byte, *DiagnosticTrace, error) {
+	tr := &routeTrace{level: -1, detailed: true, wantImage: wantImage}
 	if err := validateCapabilities(capabilities); err != nil {
 		return nil, &DiagnosticTrace{Input: img}, err
 	}

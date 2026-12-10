@@ -11,6 +11,9 @@ var diagOverlayMarkWGSL string
 //go:embed shaders/diag_overlay_resolve.wgsl
 var diagOverlayResolveWGSL string
 
+//go:embed shaders/diag_threshold_composite.wgsl
+var diagThresholdCompositeWGSL string
+
 //go:embed shaders/histogram_rgb.wgsl
 var histogramRGBWGSL string
 

@@ -474,10 +474,7 @@ func decodeEnlarged(
 	// The enlarged ladder repeats the whole-frame, rotation and region kinds, so
 	// its attempts are stamped with their own trace level: a diagnostic reader
 	// must be able to tell which scale an attempt ran on.
-	sub := &routeTrace{level: enlargedTraceLevel}
-	if tr != nil {
-		sub.detailed = tr.detailed
-	}
+	sub := tr.slot(enlargedTraceLevel)
 	data, ok = decodeSearchScaled(detect.UpscaleNRGBA(nrgbaBase(img), enlargeFactor), quit, sub, capabilities, false)
 	tr.merge(sub)
 	return data, ok
@@ -573,7 +570,7 @@ func runRouteSlots(
 	traces := make([]*routeTrace, count)
 	if tr != nil {
 		for slot := range traces {
-			traces[slot] = &routeTrace{level: tr.level, detailed: tr.detailed}
+			traces[slot] = tr.slot(tr.level)
 		}
 	}
 	var winner atomic.Int64
@@ -686,7 +683,7 @@ func decodeRetriesRegionsLevel(
 			plan.crop = detect.CropImage(img, plan.bounds)
 			plan.off = plan.bounds.Intersect(img.Bounds()).Min.Sub(b.Min)
 			if tr != nil {
-				plan.tr = &routeTrace{level: tr.level, detailed: tr.detailed}
+				plan.tr = tr.slot(tr.level)
 			}
 		}()
 	}
@@ -965,9 +962,16 @@ func decodeGPUDiagnosedLevel(
 	if families == 0 {
 		return nil, readNoFinders, false, false, capabilities
 	}
+	// The batch's first input is also the attempt's balanced image, which the
+	// balanced and channel-offset stages draw on.
+	images := detect.BatchImages{
+		Inputs: detail.wants("input") || detail.wants("balanced") ||
+			detail.wants("channel_offsets"),
+		Thresholds: detail.wants("threshold_masks"),
+	}
 	d, batch, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
 		level, variants[:variantCount], historical[:historicalCount], families,
-		detect.IntensiveDetect, quit,
+		detect.IntensiveDetect, quit, images,
 	)
 	if err != nil || d == nil {
 		return nil, readNoFinders, false, false, capabilities
@@ -997,7 +1001,7 @@ func decodeGPUDiagnosedLevel(
 		}
 	}
 	if data == nil && remaining != 0 {
-		*detail = DiagnosticAttempt{Route: detail.Route}
+		*detail = DiagnosticAttempt{Route: detail.Route, wantImage: detail.wantImage}
 		return nil, stage, evidence, false, remaining
 	}
 	recordBatchDiagnostics(d, detail, batch, diagnostics, families, f, capabilities)
@@ -1005,9 +1009,9 @@ func decodeGPUDiagnosedLevel(
 }
 
 // recordBatchDiagnostics fills detail from a diagnosed batch: the passes it
-// weighed with their images, the quad it sampled with the module grid the
-// device sampled there, and the finder and grid overlays, drawn on the device
-// over the frame it holds.
+// weighed with the images the diagnostic writes, the quad it sampled with the
+// module grid the device sampled there, and the finder and grid overlays it
+// writes, drawn on the device over the frame it holds.
 func recordBatchDiagnostics(
 	d *detect.PrimaryDetector,
 	detail *DiagnosticAttempt,
@@ -1022,13 +1026,16 @@ func recordBatchDiagnostics(
 	for _, pass := range passes {
 		detail.Detector.Passes = append(detail.Detector.Passes, detect.FinderPassStats{Label: pass.Label})
 		detail.DetectorTrace.PassInputs = append(detail.DetectorTrace.PassInputs, pass.Input)
-		detail.DetectorTrace.PassChannels = append(detail.DetectorTrace.PassChannels, pass.Channels)
+		var thresholds image.Image
+		if pass.Thresholds != nil {
+			thresholds = pass.Thresholds
+		}
+		detail.PassThresholds = append(detail.PassThresholds, thresholds)
 		detail.DetectorTrace.FinderPasses = append(detail.DetectorTrace.FinderPasses,
 			detect.FinderPassTrace{Families: families})
 	}
 	if len(passes) > 0 {
 		detail.Balanced = passes[0].Input
-		detail.InitialChannels = passes[0].Channels
 	}
 	active, sampled := d.ActiveFinderFamily()
 	if sampled && len(d.FPs) >= 4 {
@@ -1037,15 +1044,22 @@ func recordBatchDiagnostics(
 	}
 	detail.PrintDetected = d.PrintDetected()
 	frame := image.Rect(0, 0, d.BM.Width, d.BM.Height)
-	drawOverlay := func(name string, paint func(*overlay.Segments)) {
+	// An overlay the diagnostic does not write is recorded without an image, so
+	// the report still numbers it as a full run does.
+	drawOverlay := func(name, stage string, paint func(*overlay.Segments)) {
+		if detail.Overlays == nil {
+			detail.Overlays = make(map[string]image.Image)
+		}
+		if !detail.wants(stage) {
+			detail.Overlays[name] = nil
+			return
+		}
 		segments := &overlay.Segments{Frame: frame}
 		paint(segments)
 		img, err := d.DrawOverlay(segments.List)
 		if err != nil {
+			delete(detail.Overlays, name)
 			return
-		}
-		if detail.Overlays == nil {
-			detail.Overlays = make(map[string]image.Image)
 		}
 		detail.Overlays[name] = img
 	}
@@ -1060,7 +1074,7 @@ func recordBatchDiagnostics(
 		if len(batch.Attempts) > 0 {
 			quad = batch.Attempts[0].Patterns[:]
 		}
-		drawOverlay("finders", func(s *overlay.Segments) {
+		drawOverlay("finders", "finders", func(s *overlay.Segments) {
 			overlay.DrawFinders(s, overlay.Finders{
 				Quad: quad, Final: finalOf(detect.FinderFamilyCurrent),
 			})
@@ -1071,7 +1085,7 @@ func recordBatchDiagnostics(
 		if batch.Second.Have {
 			quad = batch.Second.Patterns[:]
 		}
-		drawOverlay("bsi_finders", func(s *overlay.Segments) {
+		drawOverlay("bsi_finders", "finders", func(s *overlay.Segments) {
 			overlay.DrawFinders(s, overlay.Finders{
 				Quad: quad, Final: finalOf(detect.FinderFamilyBSI),
 			})
@@ -1080,7 +1094,7 @@ func recordBatchDiagnostics(
 	if f != nil && f.located {
 		detail.Transform = core.PerspectiveTransform(f.quad[0], f.quad[1], f.quad[2], f.quad[3], f.side)
 		detail.HasTransform = true
-		drawOverlay("grid", func(s *overlay.Segments) {
+		drawOverlay("grid", "grid", func(s *overlay.Segments) {
 			overlay.DrawGrid(s, detail.Transform, f.side)
 		})
 		recordBatchSample(detail, batch.Attempts, diagnostics.Grids, f, capabilities)
