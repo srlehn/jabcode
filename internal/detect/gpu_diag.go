@@ -180,7 +180,8 @@ func (resident *gpuResidentBinarizer) DrawOverlay(
 // slot. The report walks the grid, so it is kept whatever images are written.
 // Beside a direct grid it keeps the sampler control, which holds the channel
 // offsets the sample used, and beside a resample the alignment search that
-// placed its blocks.
+// placed its blocks. The historical family's geometries are kept as the
+// current family's direct samples are.
 type gpuPassCapture struct {
 	device        *vulki.Device
 	kernels       *gpuDecodeKernels
@@ -190,6 +191,7 @@ type gpuPassCapture struct {
 	masks         [maxFinderPreparedPasses]*vulki.Buffer
 	direct        [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
 	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
+	historical    [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
 }
 
 // A capture's layout after its grid's words. A direct capture adds the sampler
@@ -215,13 +217,28 @@ type gpuCaptureRange struct {
 
 // recordDirectGrid copies geometry's direct sample and its sampler control
 // aside before its alignment retries or the next geometry overwrite them.
-func (capture *gpuPassCapture) recordDirectGrid(recorder *vulki.Recorder, geometry int, resident *gpuResidentBinarizer) error {
-	if geometry < 0 || geometry >= len(capture.direct) {
+// family names which family's geometry it is.
+func (capture *gpuPassCapture) recordDirectGrid(
+	recorder *vulki.Recorder,
+	family FinderFamily,
+	geometry int,
+	resident *gpuResidentBinarizer,
+) error {
+	kept := capture.directOf(family)
+	if geometry < 0 || geometry >= len(kept) {
 		return fmt.Errorf("jabcode: GPU grid capture has no geometry %d", geometry)
 	}
-	return capture.recordGrid(recorder, &capture.direct[geometry], resident.sampleResult,
+	return capture.recordGrid(recorder, &kept[geometry], resident.sampleResult,
 		gpuCaptureRange{resident.sampleParams, gpuSampleParamWords},
 	)
+}
+
+// directOf is where family's direct samples are kept.
+func (capture *gpuPassCapture) directOf(family FinderFamily) *[gpuFinderDecisionMaxAlts + 1]*vulki.Buffer {
+	if family == FinderFamilyBSI {
+		return &capture.historical
+	}
+	return &capture.direct
 }
 
 // recordAlignedGrid copies the alignment retry's resample of directSlot aside,
@@ -273,16 +290,73 @@ func (capture *gpuPassCapture) recordGrid(
 	return nil
 }
 
-// channelOffsets downloads the per-channel displacements geometry's direct
-// sample was taken with, zero where the sample used none.
-func (capture *gpuPassCapture) channelOffsets(geometry int) ([3]core.PointF, error) {
+// collectBatchSamples downloads what the report needs of each listed attempt
+// of both families: the grid it was read from, the alignment search beside
+// each current-family direct attempt, and the channel offsets of each
+// print-detected direct attempt's geometry.
+func collectBatchSamples(capture *gpuPassCapture, diag *BatchDiagnostics, attempts []PrimaryBatchAttempt) error {
+	type geometryKey struct {
+		family   FinderFamily
+		geometry int
+	}
+	offsets := make(map[geometryKey][3]core.PointF)
+	for _, attempt := range attempts {
+		grid, err := capture.grid(attempt)
+		if err != nil {
+			return err
+		}
+		if diag.Grids == nil {
+			diag.Grids = make(map[BatchGridKey]*core.Bitmap)
+		}
+		diag.Grids[attempt.GridKey()] = grid
+		if attempt.AlignmentRetry {
+			continue
+		}
+		// The device ran an alignment retry beside every current-family direct
+		// attempt, including those whose retry resampled nothing and so is not
+		// listed.
+		if attempt.Family == FinderFamilyCurrent {
+			trace, err := capture.alignment(attempt.Slot)
+			if err != nil {
+				return err
+			}
+			if diag.Alignments == nil {
+				diag.Alignments = make(map[BatchGridKey]*AlignmentTrace)
+			}
+			retry := attempt.GridKey()
+			retry.AlignmentRetry = true
+			diag.Alignments[retry] = trace
+		}
+		if !attempt.PrintDetected {
+			continue
+		}
+		at := geometryKey{attempt.Family, attempt.Geometry}
+		delta, have := offsets[at]
+		if !have {
+			if delta, err = capture.channelOffsets(attempt.Family, attempt.Geometry); err != nil {
+				return err
+			}
+			offsets[at] = delta
+		}
+		if diag.ChannelOffsets == nil {
+			diag.ChannelOffsets = make(map[BatchGridKey][3]core.PointF)
+		}
+		diag.ChannelOffsets[attempt.GridKey()] = delta
+	}
+	return nil
+}
+
+// channelOffsets downloads the per-channel displacements the direct sample of
+// family's geometry was taken with, zero where the sample used none.
+func (capture *gpuPassCapture) channelOffsets(family FinderFamily, geometry int) ([3]core.PointF, error) {
 	var delta [3]core.PointF
-	if geometry < 0 || geometry >= len(capture.direct) || capture.direct[geometry] == nil {
+	kept := capture.directOf(family)
+	if geometry < 0 || geometry >= len(kept) || kept[geometry] == nil {
 		return delta, fmt.Errorf("jabcode: GPU sample of geometry %d was not captured", geometry)
 	}
 	params := make([]byte, gpuSampleParamWords*4)
 	phaseprobe.Count("download.diag_sample_params", len(params))
-	if err := capture.direct[geometry].DownloadAt(gpuDiagDirectParams*4, params); err != nil {
+	if err := kept[geometry].DownloadAt(gpuDiagDirectParams*4, params); err != nil {
 		return delta, fmt.Errorf("jabcode: download GPU sampler control: %w", err)
 	}
 	return gpuSampleChannelOffsets(params), nil
@@ -411,11 +485,13 @@ func alignmentRectangleSpan(origin, size int, pos []int) (first, last int, ok bo
 // as MaterializeGrid reads the working grid.
 func (capture *gpuPassCapture) grid(attempt PrimaryBatchAttempt) (*core.Bitmap, error) {
 	var kept *vulki.Buffer
+	direct := capture.directOf(attempt.Family)
 	switch {
-	case attempt.AlignmentRetry && attempt.Slot >= 0 && attempt.Slot < len(capture.aligned):
+	case attempt.AlignmentRetry && attempt.Family == FinderFamilyCurrent &&
+		attempt.Slot >= 0 && attempt.Slot < len(capture.aligned):
 		kept = capture.aligned[attempt.Slot]
-	case !attempt.AlignmentRetry && attempt.Geometry >= 0 && attempt.Geometry < len(capture.direct):
-		kept = capture.direct[attempt.Geometry]
+	case !attempt.AlignmentRetry && attempt.Geometry >= 0 && attempt.Geometry < len(direct):
+		kept = direct[attempt.Geometry]
 	}
 	if kept == nil {
 		return nil, fmt.Errorf("jabcode: GPU sample of attempt %+v was not captured", attempt.GridKey())
@@ -572,9 +648,11 @@ func (capture *gpuPassCapture) close() {
 			_ = capture.masks[pass].Close()
 		}
 	}
-	for _, grid := range append(capture.direct[:], capture.aligned[:]...) {
-		if grid != nil {
-			_ = grid.Close()
+	for _, kept := range [][]*vulki.Buffer{capture.direct[:], capture.aligned[:], capture.historical[:]} {
+		for _, grid := range kept {
+			if grid != nil {
+				_ = grid.Close()
+			}
 		}
 	}
 }

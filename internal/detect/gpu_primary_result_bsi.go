@@ -84,6 +84,7 @@ func gpuPrimaryBatchSecondFamily(
 		}
 		unfinished := false
 		for index := range attempts {
+			attempts[index].Family = FinderFamilyBSI
 			rootSlot := gpuPrimaryResultFamilySlots + attempts[index].Slot
 			root, ok := gpuPrimaryResultSlotBytes(out, rootSlot)
 			if !ok {

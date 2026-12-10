@@ -952,7 +952,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, err
 		}
 		if capture != nil {
-			if err := capture.recordDirectGrid(recorder, geometry, resident); err != nil {
+			if err := capture.recordDirectGrid(recorder, FinderFamilyCurrent, geometry, resident); err != nil {
 				return nil, err
 			}
 		}
@@ -1020,6 +1020,11 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			}
 			if err := resident.recordFinderGeometrySample(recorder, source); err != nil {
 				return nil, err
+			}
+			if capture != nil {
+				if err := capture.recordDirectGrid(recorder, FinderFamilyBSI, geometry, resident); err != nil {
+					return nil, err
+				}
 			}
 			for variantSlot, variant := range secondVariants {
 				if quit != nil && quit() {

@@ -1114,7 +1114,11 @@ func recordBatchDiagnostics(
 		drawOverlay("grid", "grid", func(s *overlay.Segments) {
 			overlay.DrawGrid(s, detail.Transform, f.side)
 		})
-		if recordBatchSample(detail, batch.Attempts, diagnostics, f, capabilities) {
+		attempts := batch.Attempts
+		if f.family == detect.FinderFamilyBSI {
+			attempts = batch.Second.Attempts
+		}
+		if recordBatchSample(detail, attempts, diagnostics, f, capabilities) {
 			drawOverlay("channel_offsets", "channel_offsets", func(s *overlay.Segments) {
 				overlay.DrawChannelOffsets(s, detail.Transform, f.side, detail.ChannelOffsets)
 			})
@@ -1138,15 +1142,16 @@ func AlignmentImageName(index int) string {
 	return fmt.Sprintf("alignment%02d", index+1)
 }
 
-// recordBatchSample reports the current-family attempt the read published, as
-// a host attempt reports its sample: its side and weakest corner, the module
-// grid the device sampled at its quad with the channel offsets it sampled
-// with, and the host's traced interpretation of that grid under each current
-// variant in turn, the walk the staged route made of the same device sample.
-// A variant whose direct sample does not decode reports the alignment search
-// the device ran for it and walks its resample, as the staged route's
-// fallback did. The walk ends at the published attempt. The interpretation
-// only fills the report. It reports whether the channel offsets were measured.
+// recordBatchSample reports the attempt the read published, among its family's
+// attempts, as a host attempt reports its sample: its side and weakest corner,
+// and the module grid the device sampled at its quad with the channel offsets
+// it sampled with. For the current family it adds the host's traced
+// interpretation of that grid under each current variant in turn, the walk
+// the staged route made of the same device sample. A variant whose direct
+// sample does not decode reports the alignment search the device ran for it
+// and walks its resample, as the staged route's fallback did. The walk ends at
+// the published attempt. The interpretation only fills the report. It reports
+// whether the channel offsets were measured.
 func recordBatchSample(
 	detail *DiagnosticAttempt,
 	attempts []detect.PrimaryBatchAttempt,
@@ -1154,7 +1159,7 @@ func recordBatchSample(
 	f *finding,
 	capabilities wire.Capabilities,
 ) (offsets bool) {
-	if f.family != detect.FinderFamilyCurrent || !f.batched {
+	if !f.batched {
 		return false
 	}
 	find := func(key detect.BatchGridKey) int {
@@ -1169,20 +1174,27 @@ func recordBatchSample(
 	published := attempts[index]
 	detail.Side = published.Side
 	detail.FinderCorner = published.Corner
-	if published.PrintDetected {
-		detail.ChannelOffsets, offsets = diagnostics.ChannelOffsets[published.Geometry]
-	}
 	// Every variant of a geometry reads the same direct sample, so the
 	// published attempt's direct partner names it either way.
-	partner := find(detect.BatchGridKey{Slot: published.Slot})
+	directKey := published.GridKey()
+	directKey.AlignmentRetry = false
+	if published.PrintDetected {
+		detail.ChannelOffsets, offsets = diagnostics.ChannelOffsets[directKey]
+	}
+	partner := find(directKey)
 	if partner < 0 {
 		return offsets
 	}
-	grid := diagnostics.Grids[attempts[partner].GridKey()]
+	grid := diagnostics.Grids[directKey]
 	if grid == nil {
 		return offsets
 	}
 	detail.Sampled = grid
+	// The staged route read the historical families' modules without a trace,
+	// so their report ends at the sample.
+	if published.Family != detect.FinderFamilyCurrent {
+		return offsets
+	}
 	base := core.DecodedSymbol{SideSize: attempts[partner].Side}
 	for i, pattern := range published.Patterns {
 		base.PatternPositions[i] = pattern.Center
@@ -1233,7 +1245,7 @@ func walkBatchAlignment(
 	if !read && !published {
 		return false
 	}
-	key := detect.BatchGridKey{Slot: slot, AlignmentRetry: true}
+	key := detect.BatchGridKey{Family: detect.FinderFamilyCurrent, Slot: slot, AlignmentRetry: true}
 	searched := diagnostics.Alignments[key]
 	if searched == nil {
 		return false

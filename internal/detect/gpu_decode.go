@@ -2215,40 +2215,8 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			}
 			diag.Passes = append(diag.Passes, record)
 		}
-		for _, attempt := range batch.Attempts {
-			grid, err := capture.grid(attempt)
-			if err != nil {
-				return nil, batch, diag, nil, err
-			}
-			if diag.Grids == nil {
-				diag.Grids = make(map[BatchGridKey]*core.Bitmap)
-			}
-			diag.Grids[attempt.GridKey()] = grid
-			if attempt.AlignmentRetry {
-				continue
-			}
-			// The device ran an alignment retry beside every direct attempt,
-			// including those whose retry resampled nothing and so is not
-			// listed.
-			trace, err := capture.alignment(attempt.Slot)
-			if err != nil {
-				return nil, batch, diag, nil, err
-			}
-			if diag.Alignments == nil {
-				diag.Alignments = make(map[BatchGridKey]*AlignmentTrace)
-			}
-			diag.Alignments[BatchGridKey{Slot: attempt.Slot, AlignmentRetry: true}] = trace
-			if _, have := diag.ChannelOffsets[attempt.Geometry]; !attempt.PrintDetected || have {
-				continue
-			}
-			delta, err := capture.channelOffsets(attempt.Geometry)
-			if err != nil {
-				return nil, batch, diag, nil, err
-			}
-			if diag.ChannelOffsets == nil {
-				diag.ChannelOffsets = make(map[int][3]core.PointF)
-			}
-			diag.ChannelOffsets[attempt.Geometry] = delta
+		if err := collectBatchSamples(capture, &diag, slices.Concat(batch.Attempts, batch.Second.Attempts)); err != nil {
+			return nil, batch, diag, nil, err
 		}
 	}
 	held = true

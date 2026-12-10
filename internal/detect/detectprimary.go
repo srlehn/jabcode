@@ -119,21 +119,24 @@ type BatchDiagnostics struct {
 	// in Grids under the same key.
 	Alignments map[BatchGridKey]*AlignmentTrace
 	// ChannelOffsets are the per-channel plane displacements each
-	// print-detected current-family geometry was sampled with, by geometry.
-	ChannelOffsets map[int][3]core.PointF
+	// print-detected direct attempt's geometry was sampled with, by the
+	// attempt's GridKey.
+	ChannelOffsets map[BatchGridKey][3]core.PointF
 }
 
 // BatchGridKey names one batch attempt. An alignment retry shares its direct
 // partner's slot and geometry but reads a grid of its own, resampled through
-// the alignment patterns, so the retry flag is part of the identity.
+// the alignment patterns, so the retry flag is part of the identity. The two
+// finder families number their slots alike, so the family is too.
 type BatchGridKey struct {
+	Family         FinderFamily
 	Slot           int
 	AlignmentRetry bool
 }
 
 // GridKey returns the attempt's identity within its batch.
 func (attempt PrimaryBatchAttempt) GridKey() BatchGridKey {
-	return BatchGridKey{Slot: attempt.Slot, AlignmentRetry: attempt.AlignmentRetry}
+	return BatchGridKey{Family: attempt.Family, Slot: attempt.Slot, AlignmentRetry: attempt.AlignmentRetry}
 }
 
 // PrimaryBatchSecondFamily is the BSI-era family's resident result: its
@@ -174,6 +177,8 @@ type PrimaryBatchAttempt struct {
 	Geometry       int
 	AlignmentRetry bool
 	PrintDetected  bool
+	// Family is the finder family whose quad the attempt sampled.
+	Family FinderFamily
 }
 
 // PublishPrimaryBatchAttempt makes the physical evidence behind a successful
