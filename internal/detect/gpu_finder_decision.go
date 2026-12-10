@@ -8,6 +8,7 @@ import (
 
 	"github.com/srlehn/vulki"
 
+	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -526,6 +527,26 @@ func (resident *gpuResidentBinarizer) settleFoldLocateBatch(ok bool) {
 	resident.mu.Lock()
 	defer resident.mu.Unlock()
 	resident.settleFoldLocateBatchLocked(ok)
+}
+
+// takeFoldTemporaries hands the binding sets of a fold recorded into a
+// reusable recording to that recording's owner, who releases them when the
+// recording closes instead of when one submission settles.
+func (resident *gpuResidentBinarizer) takeFoldTemporaries() []func() {
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	temporaries := resident.foldTemporaries
+	resident.foldTemporaries = nil
+	return temporaries
+}
+
+// LazyChannels returns fresh shape-only masks of the last binarization and
+// what fills them from the device, for a detector built over a replayed
+// recording, whose masks change with every submission.
+func (resident *gpuResidentBinarizer) LazyChannels(width, height int) ([3]*core.Bitmap, func() error) {
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	return resident.lazyChannelsLocked(width, height)
 }
 
 func (resident *gpuResidentBinarizer) settleFoldLocateBatchLocked(ok bool) {
@@ -1103,13 +1124,17 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		}
 	} else {
 		out = make([]byte, transferBytes)
-		phaseprobe.Count("download.primary_result_batch", len(out))
+		// A caller's recording counts its download where it submits, since a
+		// reusable one crosses on every submission.
+		if into == nil {
+			phaseprobe.Count("download.primary_result_batch", len(out))
+		}
 		if err := recorder.Download(source, 0, out); err != nil {
 			return nil, fmt.Errorf("jabcode: record resident GPU primary result batch download: %w", err)
 		}
 	}
 	if into != nil {
-		return nil, nil
+		return out, nil
 	}
 	err = submitAndWait(recorder)
 	resident.settleFoldLocateBatchLocked(err == nil)

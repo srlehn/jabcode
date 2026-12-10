@@ -336,80 +336,92 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 	}
 	tried := map[canvasKey]bool{}
 
-	// canvas builds (or reuses) the prepared balanced bitmap for one
-	// hypothesis; scan runs the full locate-and-read on it, banking winning
-	// geometry in frame coordinates so the next frame can seed from it
+	// canvas returns the host's prepared balanced bitmap for one hypothesis,
+	// built on first use: a level the device reads to a verdict never needs
+	// it. scan runs the full locate-and-read on the hypothesis, banking
+	// winning geometry in frame coordinates so the next frame can seed from it
 	// directly. Locate-only geometry stays out of the ring: promoting an
 	// unproven quad over a working lock misdirects the replay (cross-frame
 	// evidence banking is the accumulation step's separate store).
-	canvas := func(hyp streamHyp) (*preparedFrame, image.Rectangle) {
-		var lvl image.Image
-		if hyp.enlarged {
-			lvl = detect.UpscaleNRGBA(nrgbaBase(img), enlargeFactor)
-		} else {
-			lvl = nearestLevelImage(img, p, hyp.side)
+	canvas := func(hyp streamHyp) func() *preparedFrame {
+		var frame *preparedFrame
+		return func() *preparedFrame {
+			if frame == nil {
+				var lvl image.Image
+				if hyp.enlarged {
+					lvl = detect.UpscaleNRGBA(nrgbaBase(img), enlargeFactor)
+				} else {
+					lvl = nearestLevelImage(img, p, hyp.side)
+				}
+				frame = newPreparedFrame(core.BitmapFromImage(lvl))
+			}
+			return frame
 		}
-		return newPreparedFrame(core.BitmapFromImage(lvl)), lvl.Bounds()
 	}
-	scan := func(hyp streamHyp, frame *preparedFrame, lb image.Rectangle) (*Message, bool) {
+	scan := func(hyp streamHyp, frame func() *preparedFrame) (*Message, bool) {
+		lb := hypothesisBounds(img, p, hyp)
 		key := canvasKey{min(lb.Dx(), lb.Dy())}
 		if tried[key] {
 			return nil, false
 		}
 		tried[key] = true
-		var rf finding
-		var observed *streamObservation
-		gpuBitmap := frame.bitmap
-		gpuBounds := lb
-		var gpuChannelFn func() [3]*core.Bitmap
-		gpuUsed := false
+		toFrame := func(f *finding) {
+			f.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
+		}
+		wanted := wantedFinders
+		deviceFailed := false
 		if gpuSession != nil && !hyp.enlarged {
-			if level, ok := streamGPULevel(p, hyp.side); ok {
-				detector, found, release, err := gpuSession.LocateLevelFamilies(
-					level, wantedFinders, detect.IntensiveDetect, nil, nil,
-				)
-				size := image.Pt(s.gpuWidth, s.gpuHeight)
-				if p != nil {
-					size = p.dim(p.count() - 1 - level)
+			read := s.readDevice(gpuSession, streamGPULevel(p, hyp.side), wanted, capabilities)
+			if read.data != nil {
+				s.work.correctionChains++
+				s.selectDeviceRoute(capabilities, read.f.family, read.data.Variant)
+				// The group's evidence predates a read that needed none of it.
+				s.group = evidenceGroup{}
+				rf := read.f
+				toFrame(&rf)
+				rf.payload = nil
+				s.remember(streamPrior{side: key.side, f: rf, src: src})
+				return read.data, true
+			}
+			switch {
+			case read.sampled:
+				before := s.work.correctionChains
+				data, rf, ok := s.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
+				if ok {
+					rf.payload = nil
+					s.remember(streamPrior{side: key.side, f: rf, src: src})
+					return data, true
 				}
-				// The frame's bitmap and channels outlive this block, so they
-				// have to come off the device before the lease goes back. A
-				// one-shot read does not do this: it decodes inside the lease
-				// and leaves the pixels resident.
-				if err == nil && detector != nil && found != 0 && detector.EnsureBalanced() {
-					gpuChannelFn = func() [3]*core.Bitmap { return detector.Ch }
-					observed = s.observeLocatedDetector(
-						detector.BM,
-						detector, found, &rf, capabilities,
-					)
-					if observed != nil {
-						gpuBitmap = detector.BM
-						gpuBounds = image.Rect(0, 0, size.X, size.Y)
-						gpuUsed = true
-					}
+				// A seeded read that reached a correction has answered for the
+				// frame. One that could not sample or admit the batch's quad
+				// leaves the host's own locate, which finds a corner the batch
+				// had to construct.
+				if s.work.correctionChains > before {
+					return nil, false
 				}
-				if release != nil {
-					release()
-				}
+				deviceFailed = true
+			case read.unjudged == 0:
+				return nil, false
+			default:
+				wanted = read.unjudged
 			}
 		}
+		var rf finding
+		host := frame()
+		observed := s.observePreparedFrame(host, &rf, capabilities, wanted)
 		if observed == nil {
-			observed = s.observePreparedFrame(frame, &rf, capabilities, wantedFinders)
-		}
-		if observed == nil {
+			// A failed batch has spent the frame's correction even where the
+			// host found nothing to spend another on.
+			if deviceFailed {
+				s.work.correctionChains = max(s.work.correctionChains, 1)
+			}
 			return nil, false
 		}
 		if rf.located {
-			rf.toImage(image.Point{})
-			rf.scale(float64(src.X)/float64(gpuBounds.Dx()), float64(src.Y)/float64(gpuBounds.Dy()))
+			toFrame(&rf)
 		}
 		data, ok := s.finishStreamObservation(
-			gpuBitmap, func() [3]*core.Bitmap {
-				if gpuUsed {
-					return gpuChannelFn()
-				}
-				return frame.detectorChannels()
-			}, observed, rf, src, capabilities,
+			host.bitmap, host.detectorChannels, observed, rf, src, capabilities,
 		)
 		// An enlarged lock is not remembered: the ring replays on native-scale
 		// levels, so a quad in enlarged coordinates has no canvas to seed from,
@@ -423,8 +435,7 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 		return data, ok
 	}
 	attempt := func(hyp streamHyp) (*Message, bool) {
-		frame, lb := canvas(hyp)
-		return scan(hyp, frame, lb)
+		return scan(hyp, canvas(hyp))
 	}
 
 	// Replay the most recent remembered hypothesis: a located quad seeds the
@@ -437,16 +448,16 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 		r := s.ring[0]
 		s.work.replayAttempts++
 		hyp := streamHyp{side: r.side}
-		frame, lb := canvas(hyp)
+		frame := canvas(hyp)
 		if r.f.located && r.src == src {
-			if data, ok := s.replayQuad(frame, lb, r, capabilities); ok {
+			if data, ok := s.replayQuad(frame(), hypothesisBounds(img, p, hyp), r, capabilities); ok {
 				return data, nil
 			}
 			if s.work.correctionChains >= 1 {
 				return nil, errDecodeFailed
 			}
 		}
-		if data, ok := scan(hyp, frame, lb); ok {
+		if data, ok := scan(hyp, frame); ok {
 			return data, nil
 		}
 		if s.work.correctionChains >= 1 {
@@ -485,6 +496,145 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 	}
 
 	return nil, errDecodeFailed
+}
+
+// streamDeviceRead is what one batched device read of a level answers for a
+// stream frame, with every quad in that level's coordinates.
+type streamDeviceRead struct {
+	data     *Message
+	f        finding // the decoded quad
+	attempt  detect.PrimaryBatchAttempt
+	family   detect.FinderFamily
+	sampled  bool                   // attempt is a symbol the device sampled and could not read
+	unjudged detect.FinderFamilySet // wanted families the device gave no verdict on
+}
+
+// readDevice reads one retained level on the replayed device batch: locate,
+// sampling, metadata and correction in one submission, with one result
+// download. The current family goes first and the historical families run in
+// their own batch only on a level where the current one located nothing, as
+// an ordinary read runs them only after the current pyramid fails: their lane
+// and recursive secondary queue would otherwise be paid by every frame. A
+// family the batch did not weigh is left unjudged for the host canvas to read.
+func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
+	wanted detect.FinderFamilySet, capabilities wire.Capabilities) (read streamDeviceRead) {
+	read.unjudged = wanted
+	if wanted.Has(detect.FinderFamilyCurrent) {
+		current, count := currentObservationVariants(capabilities)
+		d, batch, _, err := session.ReplayLevelBatch(
+			level, current[:count], nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect,
+		)
+		if err != nil || d == nil || !batch.Weighed {
+			return read
+		}
+		read.unjudged &^= detect.FinderFamilyCurrent.Mask()
+		if data, _, _, _ := decodeGPUPrimaryBatch(
+			d, batch.Attempts, &read.f, capabilities, detect.FinderFamilyCurrent,
+		); data != nil {
+			read.data, read.unjudged = data, 0
+			return read
+		}
+		read.keepSampled(batch.Attempts, detect.FinderFamilyCurrent)
+		if read.sampled {
+			return read
+		}
+	}
+	if !wanted.Has(detect.FinderFamilyBSI) {
+		return read
+	}
+	historical, count := historicalObservationVariants(capabilities)
+	d, batch, _, err := session.ReplayLevelBatch(
+		level, nil, historical[:count], detect.FinderFamilyBSI.Mask(), detect.IntensiveDetect,
+	)
+	if err != nil || d == nil {
+		return read
+	}
+	if data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities); tried {
+		read.unjudged &^= detect.FinderFamilyBSI.Mask()
+		if data != nil {
+			read.data, read.unjudged = data, 0
+			return read
+		}
+		read.keepSampled(batch.Second.Attempts, detect.FinderFamilyBSI)
+	}
+	return read
+}
+
+// keepSampled retains the first symbol a family's batch sampled, the one the
+// host's seeded read starts from, unless an earlier family already gave one.
+func (read *streamDeviceRead) keepSampled(attempts []detect.PrimaryBatchAttempt, family detect.FinderFamily) {
+	if read.sampled {
+		return
+	}
+	for _, attempt := range attempts {
+		if attempt.AlignmentRetry || attempt.Side.X <= 0 || attempt.Side.Y <= 0 {
+			continue
+		}
+		read.attempt, read.family, read.sampled = attempt, family, true
+		return
+	}
+}
+
+// selectDeviceRoute makes the family the device read the stream's first
+// route. The message names the variant it parsed under, which can be the
+// narrower one an observation route normalizes to, so the family's first
+// route stands in where no route carries that variant.
+func (s *Stream) selectDeviceRoute(capabilities wire.Capabilities, family detect.FinderFamily, variant wire.Variant) {
+	routes, n := streamRoutes(capabilities)
+	selected, found := streamRoute{}, false
+	for _, route := range routes[:n] {
+		if route.family != family {
+			continue
+		}
+		if !found || route.variant == variant {
+			selected, found = route, true
+		}
+		if route.variant == variant {
+			break
+		}
+	}
+	if found {
+		s.selectRoute(capabilities, selected)
+	}
+}
+
+// readSeeded is the host's seeded read of a symbol a device batch sampled and
+// could not read: the batch's finder quad and print regime over the host's
+// own canvas, sampled by the host with its side-size walk and channel
+// offsets, then the frame's correction and the evidence group. It is the
+// stream's form of the CPU seeded route an ordinary read takes after a failed
+// batch, a different sampler and corrector rather than the batch again.
+func (s *Stream) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAttempt,
+	family detect.FinderFamily, toFrame func(*finding), src image.Point,
+	capabilities wire.Capabilities) (*Message, finding, bool) {
+	d := &detect.PrimaryDetector{BM: frame.bitmap, Mode: detect.IntensiveDetect}
+	d.PublishPrimaryBatchAttempt(attempt, family)
+	var rf finding
+	var sample streamSample
+	sampled := false
+	routes, n := s.orderedRoutes(capabilities)
+	for _, route := range routes[:n] {
+		if route.family != family {
+			continue
+		}
+		if !sampled {
+			sampled = true
+			matrix, stage := sampleLocatedPrimaryTraced(d, family, &sample.base, &rf, nil)
+			if stage != readSampled {
+				return nil, rf, false
+			}
+			sample.matrix = matrix
+		}
+		var observed streamObservation
+		if observeStreamRoute(sample, route, capabilities, &observed) {
+			toFrame(&rf)
+			data, ok := s.finishStreamObservation(
+				frame.bitmap, frame.detectorChannels, &observed, rf, src, capabilities,
+			)
+			return data, rf, ok
+		}
+	}
+	return nil, rf, false
 }
 
 // observePreparedFrame runs one integrated finder traversal on a prepared,
@@ -582,35 +732,16 @@ func (s *Stream) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPr
 	bm := frame.bitmap
 	// The canvas is the level itself, so scaling the frame-coordinate quad
 	// into it is the whole mapping.
-	sx := float64(lb.Dx()) / float64(r.src.X)
-	sy := float64(lb.Dy()) / float64(r.src.Y)
-	var fps [4]detect.FinderPattern
-	for i := range 4 {
-		fps[i] = detect.FinderPattern{
-			Typ:        i,
-			Center:     core.PointF{X: r.f.quad[i].X * sx, Y: r.f.quad[i].Y * sy},
-			ModuleSize: r.f.sizes[i] * (sx + sy) / 2,
-			FoundCount: 1,
-		}
-	}
-
-	pt := core.PerspectiveTransform(fps[0].Center, fps[1].Center, fps[2].Center, fps[3].Center, r.f.side)
-	matrix := detect.SampleSymbol(bm, pt, r.f.side)
-	if matrix == nil {
+	seed := r.f
+	seed.scale(float64(lb.Dx())/float64(r.src.X), float64(lb.Dy())/float64(r.src.Y))
+	sample, sampled := sampleQuad(bm, seed)
+	if !sampled {
 		return nil, false
-	}
-	base := core.DecodedSymbol{
-		Index: 0, HostIndex: 0, SideSize: r.f.side,
-		ModuleSize: (fps[0].ModuleSize + fps[1].ModuleSize + fps[2].ModuleSize + fps[3].ModuleSize) / 4.0,
-	}
-	for i := range 4 {
-		base.PatternPositions[i] = fps[i].Center
 	}
 	routes, routeCount := s.orderedRoutes(capabilities)
 	if routeCount == 0 || routes[0].family != r.f.family {
 		return nil, false
 	}
-	sample := streamSample{matrix: matrix, base: base}
 	var observed streamObservation
 	observedOK := false
 	for _, route := range routes[:routeCount] {
@@ -642,8 +773,23 @@ func (s *Stream) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPr
 	// The binarized channels are only needed once a docked secondary has to
 	// be detected; the direct sample reads the balanced bitmap.
 	return s.finishStreamObservation(
-		bm, func() [3]*core.Bitmap { return frame.detectorChannels() }, &observed, r.f, r.src, capabilities,
+		bm, frame.detectorChannels, &observed, r.f, r.src, capabilities,
 	)
+}
+
+// sampleQuad samples the symbol a located finder quad frames, with the quad
+// in the canvas's own coordinates, and no finder search.
+func sampleQuad(bm *core.Bitmap, f finding) (streamSample, bool) {
+	pt := core.PerspectiveTransform(f.quad[0], f.quad[1], f.quad[2], f.quad[3], f.side)
+	matrix := detect.SampleSymbol(bm, pt, f.side)
+	if matrix == nil {
+		return streamSample{}, false
+	}
+	return streamSample{matrix: matrix, base: core.DecodedSymbol{
+		SideSize:         f.side,
+		ModuleSize:       (f.sizes[0] + f.sizes[1] + f.sizes[2] + f.sizes[3]) / 4,
+		PatternPositions: f.quad,
+	}}, true
 }
 
 func (s *Stream) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, observed *streamObservation,
@@ -678,43 +824,8 @@ func (s *Stream) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
 	if snap == nil {
 		return nil, false
 	}
-	grouped, changed := false, false
-	if f.located && s.bankedGen != s.gen && len(snapshotFrameEvidence(snap)) > 0 {
-		s.bankedGen = s.gen
-		grouped, changed = s.group.admit(snap, f, src)
-	}
-	if grouped {
-		frame := snapshotFrameEvidence(snap)
-		if s.group.confirmedMatch(frame) {
-			return cloneMessage(s.group.confirmedMessage), true
-		}
-		a := s.group.accumulatedEvidence()
-		if changed && s.group.correctionDue(&a) {
-			s.work.correctionChains++
-			s.group.recordAttempt(&a)
-			symbol, ret := snap.CorrectEvidence(a.signed)
-			if ret != core.Success || symbol == nil {
-				return nil, false
-			}
-			if symbol.Meta.DockedPosition != 0 {
-				s.group.aggregateDisabled = true
-				return nil, false
-			}
-			message, ok := decode.DecodeMessageVariant(symbol.Data, symbol.WireVariant)
-			if !ok {
-				return nil, false
-			}
-			message.Symbols = symbolInfos([]core.DecodedSymbol{*symbol})
-			data := &message
-			s.group.confirm(data, &a)
-			return data, true
-		}
-		if !changed && !s.group.aggregateDisabled {
-			return nil, false
-		}
-		if a.frames > 1 && !s.group.aggregateDisabled {
-			return nil, false
-		}
+	if data, ok, answered := s.groupEvidence(snap, f, src); answered {
+		return data, ok
 	}
 
 	s.work.correctionChains++
@@ -736,6 +847,51 @@ func (s *Stream) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
 		s.group = evidenceGroup{}
 	}
 	return data, true
+}
+
+// groupEvidence admits one frame's observation to the evidence group, once per
+// frame. answered reports that the group settled the frame: a confirmed
+// payload, an aggregate correction whichever way it went, or evidence the
+// group holds back from a single-frame correction because it already carries
+// it or now outweighs it.
+func (s *Stream) groupEvidence(snap *decode.ObservationSnapshot, f finding,
+	src image.Point) (data *Message, ok, answered bool) {
+	grouped, changed := false, false
+	if f.located && s.bankedGen != s.gen && len(snapshotFrameEvidence(snap)) > 0 {
+		s.bankedGen = s.gen
+		grouped, changed = s.group.admit(snap, f, src)
+	}
+	if !grouped {
+		return nil, false, false
+	}
+	if s.group.confirmedMatch(snapshotFrameEvidence(snap)) {
+		return cloneMessage(s.group.confirmedMessage), true, true
+	}
+	a := s.group.accumulatedEvidence()
+	if changed && s.group.correctionDue(&a) {
+		s.work.correctionChains++
+		s.group.recordAttempt(&a)
+		symbol, ret := snap.CorrectEvidence(a.signed)
+		if ret != core.Success || symbol == nil {
+			return nil, false, true
+		}
+		if symbol.Meta.DockedPosition != 0 {
+			s.group.aggregateDisabled = true
+			return nil, false, true
+		}
+		message, ok := decode.DecodeMessageVariant(symbol.Data, symbol.WireVariant)
+		if !ok {
+			return nil, false, true
+		}
+		message.Symbols = symbolInfos([]core.DecodedSymbol{*symbol})
+		data := &message
+		s.group.confirm(data, &a)
+		return data, true, true
+	}
+	if s.group.aggregateDisabled {
+		return nil, false, false
+	}
+	return nil, false, !changed || a.frames > 1
 }
 
 // remember moves a hypothesis to the ring's front, deduplicated by scale and
@@ -802,26 +958,40 @@ func nearestLevelImage(img image.Image, p *pyramid, side int) image.Image {
 	if p == nil {
 		return img
 	}
-	best := 0
-	for i := 1; i < p.count(); i++ {
-		if absInt(p.side(i)-side) < absInt(p.side(best)-side) {
-			best = i
-		}
-	}
-	return p.level(best)
+	return p.level(nearestLevel(p, side))
 }
 
-func streamGPULevel(p *pyramid, side int) (int, bool) {
-	if p == nil {
-		return 0, true
-	}
+func nearestLevel(p *pyramid, side int) int {
 	best := 0
 	for i := 1; i < p.count(); i++ {
 		if absInt(p.side(i)-side) < absInt(p.side(best)-side) {
 			best = i
 		}
 	}
-	return p.count() - 1 - best, true
+	return best
+}
+
+// streamGPULevel is the retained device level of the hypothesis' canvas. The
+// device ladder counts from the full frame, the host pyramid from the
+// coarsest level.
+func streamGPULevel(p *pyramid, side int) int {
+	if p == nil {
+		return 0
+	}
+	return p.count() - 1 - nearestLevel(p, side)
+}
+
+// hypothesisBounds is the size of the canvas a hypothesis reads, from the
+// pyramid's dimensions alone, so nothing is built to learn it.
+func hypothesisBounds(img image.Image, p *pyramid, hyp streamHyp) image.Rectangle {
+	b := img.Bounds()
+	switch {
+	case hyp.enlarged:
+		return image.Rect(0, 0, enlargeFactor*b.Dx(), enlargeFactor*b.Dy())
+	case p == nil:
+		return image.Rect(0, 0, b.Dx(), b.Dy())
+	}
+	return image.Rectangle{Max: p.dim(nearestLevel(p, hyp.side))}
 }
 
 // coarsestSide is the shorter side of the coarsest pyramid level, or of the

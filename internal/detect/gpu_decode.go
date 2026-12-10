@@ -76,6 +76,8 @@ type GPUDecodeSession struct {
 	// guarded by primaryMu.
 	historical *gpuHistoricalPass
 	hypotheses *gpuHypotheses
+	// replays are a stream's recorded level batches, guarded by primaryMu.
+	replays map[gpuReplayKey]*gpuLevelReplay
 }
 
 // gpuPreparedPrimaryLevel is one level of a prepared pyramid.
@@ -746,6 +748,7 @@ type gpuRouteContextPool struct {
 	planned     uint64 // deviceBytes of live contexts plus in-flight creations
 	hostPlanned uint64 // hostBytes of live contexts plus in-flight creations
 	outstanding int
+	pinned      int // leases the drain does not wait for; see pin
 	creating    bool
 	exhausted   bool
 	draining    bool
@@ -1168,6 +1171,25 @@ func (pool *gpuRouteContextPool) release(ctx *gpuRouteContext) {
 	pool.mu.Unlock()
 }
 
+// pin turns a lease into one the drain does not wait for, for a holder that
+// keeps its context across ReplaceBase and never runs on it while the ladder
+// is rebuilt. unpin turns it back and releases it.
+func (pool *gpuRouteContextPool) pin() {
+	pool.mu.Lock()
+	pool.outstanding--
+	pool.pinned++
+	pool.cond.Broadcast()
+	pool.mu.Unlock()
+}
+
+func (pool *gpuRouteContextPool) unpin(ctx *gpuRouteContext) {
+	pool.mu.Lock()
+	pool.pinned--
+	pool.outstanding++
+	pool.mu.Unlock()
+	pool.release(ctx)
+}
+
 // beginDrain fails new and waiting acquisitions without waiting for leases.
 // The session close path signals it before waiting for its registered
 // operations, so an operation blocked inside acquire wakes into the closed
@@ -1213,7 +1235,7 @@ func (pool *gpuRouteContextPool) Close() error {
 	pool.mu.Lock()
 	pool.closed = true
 	pool.cond.Broadcast()
-	for pool.outstanding > 0 || pool.creating {
+	for pool.outstanding > 0 || pool.pinned > 0 || pool.creating {
 		pool.cond.Wait()
 	}
 	var closeErrors []error
@@ -2161,35 +2183,12 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 	if err != nil {
 		return nil, batch, nil, nil, err
 	}
-	// The zero state has weighed nothing, which is what a batch that did no
-	// current work must report for that family.
-	var attempts []PrimaryBatchAttempt
-	var state gpuPrimaryBatchState
-	if families.Has(FinderFamilyCurrent) {
-		attempts, state, err = gpuPrimaryBatchResults(out, variants)
-		if err != nil {
-			return nil, batch, nil, nil, err
-		}
-		if state.Decline != 0 {
-			return nil, batch, nil, nil, fmt.Errorf(
-				"jabcode: resident GPU primary batch declined level %d (%#x)",
-				level, state.Decline,
-			)
-		}
-	}
-	var secondResult PrimaryBatchSecondFamily
-	switch {
-	case !bsiFamilyFinderEnabled || !families.Has(FinderFamilyBSI):
-	case families.Has(FinderFamilyCurrent):
-		secondResult, err = gpuPrimaryBatchSecondFamily(out, secondVariants)
-	default:
-		secondResult, _, err = ctx.resident.historicalFamily(out, secondVariants)
-	}
+	batch, state, err := ctx.parseLevelBatch(level, out, variants, secondVariants, families)
 	if err != nil {
 		return nil, batch, nil, nil, err
 	}
 	if capture != nil {
-		weighed := state.Admitted | secondResult.Admitted
+		weighed := state.Admitted | batch.Second.Admitted
 		for pass := range maxFinderPreparedPasses {
 			if weighed&(1<<pass) == 0 {
 				continue
@@ -2202,11 +2201,6 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 				Label: finderPreparedPassLabel(pass), Input: input, Channels: channels,
 			})
 		}
-	}
-	batch = PrimaryBatch{
-		Attempts: attempts,
-		Weighed:  state.weighedEveryPass(),
-		Second:   secondResult,
 	}
 	held = true
 	var once sync.Once
@@ -2312,6 +2306,45 @@ func (ctx *gpuRouteContext) bufferDetector(
 	)
 }
 
+// parseLevelBatch reads one level's result batch, as the fold left it, into
+// each family's verdict. The zero state has weighed nothing, which is what a
+// batch that did no current work reports for that family.
+func (ctx *gpuRouteContext) parseLevelBatch(
+	level int,
+	out []byte,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+) (PrimaryBatch, gpuPrimaryBatchState, error) {
+	var batch PrimaryBatch
+	var state gpuPrimaryBatchState
+	var err error
+	if families.Has(FinderFamilyCurrent) {
+		batch.Attempts, state, err = gpuPrimaryBatchResults(out, variants)
+		if err != nil {
+			return PrimaryBatch{}, state, err
+		}
+		if state.Decline != 0 {
+			return PrimaryBatch{}, state, fmt.Errorf(
+				"jabcode: resident GPU primary batch declined level %d (%#x)",
+				level, state.Decline,
+			)
+		}
+		batch.Weighed = state.weighedEveryPass()
+	}
+	switch {
+	case !bsiFamilyFinderEnabled || !families.Has(FinderFamilyBSI):
+	case families.Has(FinderFamilyCurrent):
+		batch.Second, err = gpuPrimaryBatchSecondFamily(out, secondVariants)
+	default:
+		batch.Second, _, err = ctx.resident.historicalFamily(out, secondVariants)
+	}
+	if err != nil {
+		return PrimaryBatch{}, state, err
+	}
+	return batch, state, nil
+}
+
 // bufferPrimaryBatchDetector binarizes for the resident primary batch. A
 // non-nil into takes the commands for the caller to submit, as
 // BinarizePrimaryBatch describes.
@@ -2373,6 +2406,21 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 		return nil, err
 	}
 	ctx.preparer.setInput(width, height, trace != nil, scanChannels)
+	return ctx.newResidentDetector(width, height, mode, quit, trace, channels, hits, materialize), nil
+}
+
+// newResidentDetector builds the host's view of a level the context holds
+// resident: shape-only pixels and masks that materialize on a host stage's
+// first read, and the device stages, all valid while the caller keeps the
+// context leased.
+func (ctx *gpuRouteContext) newResidentDetector(
+	width, height, mode int,
+	quit func() bool,
+	trace *DetectorTrace,
+	channels [3]*core.Bitmap,
+	hits *finderPassRowHits,
+	materialize func() error,
+) *PrimaryDetector {
 	balanced := &core.Bitmap{
 		Width: width, Height: height, Channels: 4,
 	}
@@ -2485,7 +2533,7 @@ func (ctx *gpuRouteContext) bufferDetectorWithControl(
 		detector.materializeChannels = materialize
 		return nil
 	}
-	return detector, nil
+	return detector
 }
 
 func finishGPUDetector(
@@ -2596,11 +2644,13 @@ func (session *GPUDecodeSession) startClose() (<-chan struct{}, bool) {
 func (session *GPUDecodeSession) finishClose() {
 	session.ops.Wait()
 	session.releaseUnusedPrimaryLevels()
+	replayErr := session.closeReplays()
 	if session.workspace != nil {
 		session.workspace.contexts.drain()
 	}
 	if session.release != nil {
 		session.closeErr = session.release()
 	}
+	session.closeErr = errors.Join(replayErr, session.closeErr)
 	close(session.closeDone)
 }
