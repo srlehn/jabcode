@@ -4,6 +4,7 @@ package read
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
@@ -176,7 +177,6 @@ func TestVideoStreamHarness(t *testing.T) {
 			continue
 		}
 		r := row{seq: seq, frames: len(frames)}
-		stream := &Stream{}
 		verdict := func(data []byte, err error) string {
 			switch {
 			case err != nil:
@@ -209,63 +209,52 @@ func TestVideoStreamHarness(t *testing.T) {
 				return nil, nil, true
 			}
 		}
-		// $JABSTREAM_ONLY=fresh|stream runs a single column: the default
-		// two-column order runs the stream second on warmed process and
-		// matrix caches, so its ms column is order-biased and only
+		// Each column is its own pass over the sequence: a live stream holds
+		// the process's device workspace, which a fresh decode between two of
+		// its frames would wait for. $JABSTREAM_ONLY=fresh|stream runs a single
+		// column: in the default order the stream runs second on warmed process
+		// and matrix caches, so its ms column is order-biased and only
 		// single-column runs give gate-grade latency.
 		only := os.Getenv("JABSTREAM_ONLY")
-		for i, path := range frames {
-			img, err := loadCaptureImage(path)
-			if err != nil {
-				t.Fatalf("load %s: %v", path, err)
-			}
-			fresh, strm := "-", "-"
-			var freshMS, streamMS float64
-			if only != "stream" {
+		column := func(name string, decode func(image.Image) ([]byte, error),
+			ok, bad, lock *int, ms *float64) {
+			for i, path := range frames {
+				img, err := loadCaptureImage(path)
+				if err != nil {
+					t.Fatalf("load %s: %v", path, err)
+				}
 				start := time.Now()
-				data, err, tripped := budgeted(func() ([]byte, error) { return Decode(img) })
+				data, err, tripped := budgeted(func() ([]byte, error) { return decode(img) })
 				if tripped {
-					t.Errorf("%s %s: fresh decode exceeded %v; abandoning sequence", seq, filepath.Base(path), frameBudget)
-					break
+					t.Errorf("%s %s: %s decode exceeded %v; abandoning sequence",
+						seq, filepath.Base(path), name, frameBudget)
+					return
 				}
-				freshMS = float64(time.Since(start).Microseconds()) / 1000
-				r.freshMS += freshMS
-				fresh = verdict(data, err)
-				if err == nil {
-					if fresh == "ok" {
-						r.freshOK++
-						if r.freshLock == 0 {
-							r.freshLock = i + 1
-						}
-					} else {
-						r.freshBad++
+				frameMS := float64(time.Since(start).Microseconds()) / 1000
+				*ms += frameMS
+				got := verdict(data, err)
+				switch {
+				case got == "ok":
+					*ok++
+					if *lock == 0 {
+						*lock = i + 1
 					}
+				case err == nil:
+					*bad++
 				}
+				// Per-frame progress so a run cut off mid-sequence keeps its evidence.
+				t.Logf("  %s %-24s %-6s %-4s %8.1f ms", seq, filepath.Base(path), name, got, frameMS)
 			}
-			if only != "fresh" {
-				start := time.Now()
-				data, err, tripped := budgeted(func() ([]byte, error) { return stream.Decode(img) })
-				if tripped {
-					t.Errorf("%s %s: stream decode exceeded %v; abandoning sequence", seq, filepath.Base(path), frameBudget)
-					break
-				}
-				streamMS = float64(time.Since(start).Microseconds()) / 1000
-				r.streamMS += streamMS
-				strm = verdict(data, err)
-				if err == nil {
-					if strm == "ok" {
-						r.streamOK++
-						if r.streamLok == 0 {
-							r.streamLok = i + 1
-						}
-					} else {
-						r.streamBad++
-					}
-				}
+		}
+		if only != "stream" {
+			column("fresh", Decode, &r.freshOK, &r.freshBad, &r.freshLock, &r.freshMS)
+		}
+		if only != "fresh" {
+			stream := &Stream{}
+			column("stream", stream.Decode, &r.streamOK, &r.streamBad, &r.streamLok, &r.streamMS)
+			if err := stream.Close(); err != nil {
+				t.Fatalf("%s: close stream: %v", seq, err)
 			}
-			// Per-frame progress so a run cut off mid-sequence keeps its evidence.
-			t.Logf("  %s %-24s fresh %-4s %8.1f ms  stream %-4s %8.1f ms",
-				seq, filepath.Base(path), fresh, freshMS, strm, streamMS)
 		}
 		rows = append(rows, r)
 		t.Logf("%-42s frames %3d  fresh %3d ok (%d bad, lock %d, %6.1f ms/f)  stream %3d ok (%d bad, lock %d, %6.1f ms/f)",

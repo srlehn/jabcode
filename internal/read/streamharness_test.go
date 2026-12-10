@@ -79,6 +79,11 @@ func TestStreamHarness(t *testing.T) {
 		freshTimes, _, freshOK := decodeAll(Decode)
 		var s Stream
 		streamTimes, streamOKs, streamOK := decodeAll(s.Decode)
+		// A live stream holds the process's device workspace, which the next
+		// sequence's fresh decodes wait for.
+		if err := s.Close(); err != nil {
+			t.Fatalf("%s: close stream: %v", seq.name, err)
+		}
 
 		stats := func(times []time.Duration) (mean, worst time.Duration) {
 			var sum time.Duration
