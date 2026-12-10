@@ -965,7 +965,7 @@ func decodeGPUDiagnosedLevel(
 	if families == 0 {
 		return nil, readNoFinders, false, false, capabilities
 	}
-	d, batch, passes, release, err := session.DecodeLevelBatchDiagnosed(
+	d, batch, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
 		level, variants[:variantCount], historical[:historicalCount], families,
 		detect.IntensiveDetect, quit,
 	)
@@ -1000,22 +1000,25 @@ func decodeGPUDiagnosedLevel(
 		*detail = DiagnosticAttempt{Route: detail.Route}
 		return nil, stage, evidence, false, remaining
 	}
-	recordBatchDiagnostics(d, detail, batch, passes, families, f)
+	recordBatchDiagnostics(d, detail, batch, diagnostics, families, f, capabilities)
 	return data, stage, evidence, true, 0
 }
 
 // recordBatchDiagnostics fills detail from a diagnosed batch: the passes it
-// weighed with their images, the quad it sampled, and the finder and grid
-// overlays, drawn on the device over the frame it holds.
+// weighed with their images, the quad it sampled with the module grid the
+// device sampled there, and the finder and grid overlays, drawn on the device
+// over the frame it holds.
 func recordBatchDiagnostics(
 	d *detect.PrimaryDetector,
 	detail *DiagnosticAttempt,
 	batch detect.PrimaryBatch,
-	passes []detect.BatchPass,
+	diagnostics detect.BatchDiagnostics,
 	families detect.FinderFamilySet,
 	f *finding,
+	capabilities wire.Capabilities,
 ) {
 	detail.Batched = true
+	passes := diagnostics.Passes
 	for _, pass := range passes {
 		detail.Detector.Passes = append(detail.Detector.Passes, detect.FinderPassStats{Label: pass.Label})
 		detail.DetectorTrace.PassInputs = append(detail.DetectorTrace.PassInputs, pass.Input)
@@ -1080,6 +1083,60 @@ func recordBatchDiagnostics(
 		drawOverlay("grid", func(s *overlay.Segments) {
 			overlay.DrawGrid(s, detail.Transform, f.side)
 		})
+		recordBatchSample(detail, batch.Attempts, diagnostics.Grids, f, capabilities)
+	}
+}
+
+// recordBatchSample reports the current-family attempt the read published, as
+// a host attempt reports its sample: its side and weakest corner, the module
+// grid the device sampled there, and the host's traced interpretation of that
+// grid under each current variant, the walk the staged route made of the same
+// device sample. The interpretation only fills the report.
+func recordBatchSample(
+	detail *DiagnosticAttempt,
+	attempts []detect.PrimaryBatchAttempt,
+	grids map[int]*core.Bitmap,
+	f *finding,
+	capabilities wire.Capabilities,
+) {
+	if f.family != detect.FinderFamilyCurrent {
+		return
+	}
+	index := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
+		for i, pattern := range attempt.Patterns {
+			if pattern.Center != f.quad[i] {
+				return false
+			}
+		}
+		return true
+	})
+	if index < 0 {
+		return
+	}
+	attempt := attempts[index]
+	detail.Side = attempt.Side
+	detail.FinderCorner = attempt.Corner
+	grid := grids[attempt.Geometry]
+	if grid == nil {
+		return
+	}
+	detail.Sampled = grid
+	base := core.DecodedSymbol{SideSize: attempt.Side}
+	for i, pattern := range attempt.Patterns {
+		base.PatternPositions[i] = pattern.Center
+		base.ModuleSize += pattern.ModuleSize / 4
+	}
+	host := &detect.PrimaryDetector{}
+	variants, count := currentObservationVariants(capabilities)
+	for _, variant := range variants[:count] {
+		traceStart := primaryTraceCount(detail)
+		symbol := base
+		symbol.WireVariant = variant
+		decoded := decodePrimaryAttempt(host, grid, &symbol, detail, nil) == core.Success
+		normalizeCurrentVariant(&symbol, detail, capabilities, traceStart)
+		if decoded {
+			return
+		}
 	}
 }
 

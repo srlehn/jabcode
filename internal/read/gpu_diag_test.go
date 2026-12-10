@@ -59,7 +59,7 @@ func TestGPUDiagnosticOverlayMatchesHostDrawing(t *testing.T) {
 		t.Fatalf("encode overlay symbol: %v", err)
 	}
 	session := openDiagnosticSession(t, img, 1)
-	d, _, passes, release, err := session.DecodeLevelBatchDiagnosed(
+	d, _, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
 		0, []wire.Variant{wire.ISO23634}, nil, detect.FinderFamilyCurrent.Mask(),
 		detect.IntensiveDetect, nil,
 	)
@@ -67,7 +67,7 @@ func TestGPUDiagnosticOverlayMatchesHostDrawing(t *testing.T) {
 		t.Fatalf("diagnosed batch: %v", err)
 	}
 	defer release()
-	if len(passes) == 0 || passes[0].Input == nil {
+	if len(diagnostics.Passes) == 0 || diagnostics.Passes[0].Input == nil {
 		t.Fatal("the diagnosed batch returned no pass image to draw over")
 	}
 	red := color.NRGBA{255, 0, 0, 255}
@@ -82,7 +82,7 @@ func TestGPUDiagnosticOverlayMatchesHostDrawing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("device overlay: %v", err)
 	}
-	want := diagBitmapNRGBA(passes[0].Input)
+	want := diagBitmapNRGBA(diagnostics.Passes[0].Input)
 	host := overlay.Image{NRGBA: want}
 	for _, segment := range segments.List {
 		host.Line(segment.A, segment.B, segment.Thickness, segment.Color)
@@ -168,11 +168,20 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 			t.Errorf("the device drew no %s overlay", name)
 		}
 	}
+	// The device's own sample of the decoding quad, walked as the staged route
+	// walked it, down to an admitted primary.
+	if decoded.Sampled == nil || !decoded.Sampled.HasPixels() || decoded.Sampled.Width != decoded.Side.X {
+		t.Fatalf("sampled grid %v for side %v", decoded.Sampled, decoded.Side)
+	}
+	if len(decoded.Primary) == 0 || !decoded.Primary[len(decoded.Primary)-1].Admitted {
+		t.Fatalf("primary traces %d, none admitted", len(decoded.Primary))
+	}
 	allowed := map[string]bool{
 		"upload.frame_base":             true,
 		"download.primary_result_batch": true,
 		"download.diag_pass_input":      true,
 		"download.diag_pass_masks":      true,
+		"download.diag_sampled_grid":    true,
 		"upload.diag_overlay_segments":  true,
 		"download.diag_overlay":         true,
 	}

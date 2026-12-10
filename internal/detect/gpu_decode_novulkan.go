@@ -127,8 +127,8 @@ func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
 	families FinderFamilySet,
 	mode int,
 	quit func() bool,
-) (*PrimaryDetector, PrimaryBatch, []BatchPass, func(), error) {
-	return nil, PrimaryBatch{}, nil, nil, errGPUDecodeUnavailable
+) (*PrimaryDetector, PrimaryBatch, BatchDiagnostics, func(), error) {
+	return nil, PrimaryBatch{}, BatchDiagnostics{}, nil, errGPUDecodeUnavailable
 }
 
 func (session *GPUDecodeSession) PrepareCurrentPyramidBatch(

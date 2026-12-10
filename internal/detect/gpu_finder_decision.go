@@ -951,6 +951,11 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		if err := resident.recordFinderGeometrySample(recorder, geometrySources[0]); err != nil {
 			return nil, err
 		}
+		if capture != nil {
+			if err := capture.recordGrid(recorder, geometry, resident.sampleResult); err != nil {
+				return nil, err
+			}
+		}
 		for variantSlot, variant := range variants {
 			if quit != nil && quit() {
 				return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled while recording payloads")

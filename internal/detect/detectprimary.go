@@ -98,6 +98,15 @@ type BatchPass struct {
 	Channels [3]*core.Bitmap
 }
 
+// BatchDiagnostics is what a diagnosed level batch keeps for the report
+// beside its result: every pass it weighed, and the module grid the device
+// sampled at each current-family geometry an attempt came from, keyed by the
+// attempt's Geometry.
+type BatchDiagnostics struct {
+	Passes []BatchPass
+	Grids  map[int]*core.Bitmap
+}
+
 // PrimaryBatchSecondFamily is the BSI-era family's resident result: its
 // coverage verdict, selected quad and every enabled wire interpretation that
 // reached compact corrected candidate bits.
