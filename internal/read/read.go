@@ -819,7 +819,7 @@ func decodeBitmapFindingGPUCapabilities(
 				return nil, readNoFinders, false, false, capabilities
 			}
 			data, stage, evidence, decisive := decodeGPUPrimaryBatch(
-				d, batch.Attempts, f, capabilities, detect.FinderFamilyCurrent,
+				d, batch.Attempts, batch.Weighed, f, capabilities, detect.FinderFamilyCurrent,
 			)
 			levelCorrected := slices.ContainsFunc(batch.Attempts,
 				func(attempt detect.PrimaryBatchAttempt) bool { return attempt.Result.PayloadOK })
@@ -976,7 +976,7 @@ func decodeGPUDiagnosedLevel(
 	stage = readNoFinders
 	if families.Has(detect.FinderFamilyCurrent) {
 		data, stage, evidence, _ = decodeGPUPrimaryBatch(
-			d, batch.Attempts, f, capabilities, detect.FinderFamilyCurrent,
+			d, batch.Attempts, batch.Weighed, f, capabilities, detect.FinderFamilyCurrent,
 		)
 		if data == nil && !batch.Weighed {
 			remaining |= capabilities & currentFamilyCapabilities
@@ -1146,9 +1146,15 @@ type gpuPrimaryMessageCandidate struct {
 	evidence core.PrimaryEvidence
 }
 
+// decodeGPUPrimaryBatch reads one family's attempts out of a resident batch.
+// weighed is that family's verdict flag: an empty batch says "no finders" only
+// where the batch weighed the whole retry graph, since one that skipped a pass
+// or a colour mode it cannot interpret has not looked, and the level must
+// still read the family elsewhere.
 func decodeGPUPrimaryBatch(
 	d *detect.PrimaryDetector,
 	attempts []detect.PrimaryBatchAttempt,
+	weighed bool,
 	f *finding,
 	capabilities wire.Capabilities,
 	family detect.FinderFamily,
@@ -1158,7 +1164,7 @@ func decodeGPUPrimaryBatch(
 	}
 	stage = readNoFinders
 	if len(attempts) == 0 {
-		return nil, stage, false, true
+		return nil, stage, false, weighed
 	}
 	stage = readSampled
 	evidence = true
@@ -1584,6 +1590,7 @@ func decodeGPUSecondFamilyBatch(
 	data, stage, evidence, _ = decodeGPUPrimaryBatch(
 		d,
 		batch.Second.Attempts,
+		batch.Second.Weighed,
 		f,
 		remaining,
 		detect.FinderFamilyBSI,

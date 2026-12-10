@@ -529,7 +529,7 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 		}
 		read.unjudged &^= detect.FinderFamilyCurrent.Mask()
 		if data, _, _, _ := decodeGPUPrimaryBatch(
-			d, batch.Attempts, &read.f, capabilities, detect.FinderFamilyCurrent,
+			d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent,
 		); data != nil {
 			read.data, read.unjudged = data, 0
 			return read

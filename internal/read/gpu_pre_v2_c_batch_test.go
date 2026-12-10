@@ -66,7 +66,7 @@ func TestResidentBatchReadsPreV2CReferenceAlone(t *testing.T) {
 				t.Fatal("the detector refused a quad the batch published")
 			}
 			message, stage, _, _ := decodeGPUPrimaryBatch(
-				d, batch.Second.Attempts, nil, wire.PreV2C.Mask(), detect.FinderFamilyBSI,
+				d, batch.Second.Attempts, batch.Second.Weighed, nil, wire.PreV2C.Mask(), detect.FinderFamilyBSI,
 			)
 			if stage != readDecoded || string(messageTransmission(message)) != tc.want {
 				t.Fatalf("pre-v2.0 batch = %q stage=%d, want %q",

@@ -136,6 +136,7 @@ func TestResidentBatchWeighsBothFamiliesIndependently(t *testing.T) {
 					message, stage, _, _ := decodeGPUPrimaryBatch(
 						d,
 						batch.Second.Attempts,
+						batch.Second.Weighed,
 						nil,
 						wire.BSI.Mask(),
 						detect.FinderFamilyBSI,
@@ -256,7 +257,7 @@ func TestResidentBatchWeighsTheHistoricalFamilyAlone(t *testing.T) {
 				t.Fatal("the detector refused a quad the batch published")
 			}
 			message, stage, _, _ := decodeGPUPrimaryBatch(
-				d, batch.Second.Attempts, nil, wire.BSI.Mask(), detect.FinderFamilyBSI,
+				d, batch.Second.Attempts, batch.Second.Weighed, nil, wire.BSI.Mask(), detect.FinderFamilyBSI,
 			)
 			if stage != readDecoded || string(messageTransmission(message)) != payload {
 				t.Fatalf("historical attempts = %q stage=%d, want %q",

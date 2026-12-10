@@ -40,16 +40,33 @@ func TestSelectGPUPrimaryMessageAcceptsAgreementWithoutRanking(t *testing.T) {
 	}
 }
 
-func TestEmptyGPUPrimaryBatchIsDecisiveNoFinders(t *testing.T) {
-	d := &detect.PrimaryDetector{}
-	message, stage, evidence, decisive := decodeGPUPrimaryBatch(
-		d, nil, nil, wire.ISO23634.Mask(), detect.FinderFamilyCurrent,
-	)
-	if message != nil || stage != readNoFinders || evidence || !decisive {
-		t.Fatalf(
-			"empty batch = (%v, %v, %t, %t), want decisive no-finders",
-			message, stage, evidence, decisive,
+// TestEmptyGPUPrimaryBatchIsDecisiveOnlyWhereWeighed follows a current-only
+// level the way the level read does: the batch's verdict, then the level's
+// next step. A batch that skipped a pass or an unsupported colour mode returns
+// no attempts without having looked, and must hand the current family to the
+// CPU route instead of ending the level as "no finders".
+func TestEmptyGPUPrimaryBatchIsDecisiveOnlyWhereWeighed(t *testing.T) {
+	capabilities := wire.ISO23634.Mask()
+	for _, weighed := range []bool{true, false} {
+		message, stage, evidence, decisive := decodeGPUPrimaryBatch(
+			&detect.PrimaryDetector{}, nil, weighed, nil, capabilities, detect.FinderFamilyCurrent,
 		)
+		if message != nil || stage != readNoFinders || evidence || decisive != weighed {
+			t.Fatalf(
+				"empty batch weighed=%t = (%v, %v, %t, %t), want decisive=%t no-finders",
+				weighed, message, stage, evidence, decisive, weighed,
+			)
+		}
+		if decisive {
+			continue
+		}
+		_, remaining, host := levelLocateAfterBatch(
+			finderFamiliesForCapabilities(capabilities), capabilities,
+			detect.PrimaryBatch{Weighed: weighed},
+		)
+		if !host || !remaining.Has(wire.ISO23634) {
+			t.Fatalf("unweighed empty batch: host=%t remaining=%#x, want the CPU route with ISO", host, remaining)
+		}
 	}
 }
 
@@ -188,7 +205,7 @@ func TestDefaultGPUPrimaryFailureRetainsAlignmentFallback(t *testing.T) {
 		},
 	}
 	message, stage, evidence, decisive := decodeGPUPrimaryBatch(
-		&detect.PrimaryDetector{}, []detect.PrimaryBatchAttempt{attempt}, nil,
+		&detect.PrimaryDetector{}, []detect.PrimaryBatchAttempt{attempt}, true, nil,
 		wire.ISO23634.Mask(), detect.FinderFamilyCurrent,
 	)
 	if message != nil || stage != readSampled || !evidence || decisive {
