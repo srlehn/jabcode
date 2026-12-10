@@ -4,11 +4,13 @@ package read
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/encode"
@@ -130,6 +132,101 @@ func TestStreamReplaysTheLevelBatchOnTheNextFrame(t *testing.T) {
 	if counts["upload.frame_base"] != len(frames) || len(counts) != 2 ||
 		counts["download.primary_result_batch"] < len(frames) {
 		t.Fatalf("the frames crossed %v", counts)
+	}
+}
+
+// leaseFrame places one symbol on a plain frame of the given size.
+func leaseFrame(t *testing.T, payload []byte, width, height int) image.Image {
+	t.Helper()
+	symbol, err := encode.Run(encode.Config{Colors: 8, ModuleSize: 12, SymbolNumber: 1}, payload)
+	if err != nil {
+		t.Fatalf("encode %q: %v", payload, err)
+	}
+	b := symbol.Bounds()
+	frame := image.NewNRGBA(image.Rect(0, 0, width, height))
+	draw.Draw(frame, frame.Bounds(), image.NewUniform(color.NRGBA{R: 255, G: 255, B: 255, A: 255}),
+		image.Point{}, draw.Src)
+	draw.Draw(frame, b.Sub(b.Min).Add(image.Pt(32, 32)), symbol, b.Min, draw.Src)
+	if err := detect.AutomaticGPURouteAvailable(width, height); err != nil {
+		t.Skipf("automatic device route unavailable: %v", err)
+	}
+	return frame
+}
+
+// decodeWithin fails the test unless the read returns inside a bound, since a
+// read waiting on a lease nothing will release never returns at all.
+func decodeWithin(t *testing.T, name string, read func() ([]byte, error), want []byte) {
+	t.Helper()
+	type result struct {
+		got []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		got, err := read()
+		done <- result{got, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil || !bytes.Equal(r.got, isoPayload(want)) {
+			t.Fatalf("%s = %q, %v", name, r.got, r.err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatalf("%s did not return", name)
+	}
+}
+
+// TestStreamResizesWithoutWaitingOnItself feeds one stream two frame sizes in
+// turn: the session the first size leased must not hold up the second.
+func TestStreamResizesWithoutWaitingOnItself(t *testing.T) {
+	sizes := []image.Point{{1280, 1024}, {1024, 1280}, {1280, 1024}}
+	var s Stream
+	t.Cleanup(func() { _ = s.Close() })
+	for i, size := range sizes {
+		payload := []byte(fmt.Sprintf("stream frame %d at %dx%d", i, size.X, size.Y))
+		frame := leaseFrame(t, payload, size.X, size.Y)
+		warmStreamDevice(t, frame)
+		decodeWithin(t, fmt.Sprintf("frame %d", i), func() ([]byte, error) { return s.Decode(frame) }, payload)
+		if s.gpuSession == nil {
+			t.Fatalf("frame %d took no device session", i)
+		}
+	}
+}
+
+// TestStreamsAndOneShotReadsInterleave reads two live streams and one-shot
+// reads on one goroutine. Each read takes the workspace from the stream parked
+// before it, and a stream whose session was taken opens another on its next
+// frame; one that kept its session replays its recorded batch.
+func TestStreamsAndOneShotReadsInterleave(t *testing.T) {
+	frames := [2]image.Image{
+		leaseFrame(t, []byte("the first live stream"), 1280, 1024),
+		leaseFrame(t, []byte("the second live stream"), 1280, 1024),
+	}
+	payloads := [2][]byte{[]byte("the first live stream"), []byte("the second live stream")}
+	oneShotPayload := []byte("a one-shot read between the streams")
+	oneShot := leaseFrame(t, oneShotPayload, 1280, 1024)
+	warmStreamDevice(t, frames[0])
+	var streams [2]Stream
+	t.Cleanup(func() {
+		for i := range streams {
+			_ = streams[i].Close()
+		}
+	})
+	for round := range 2 {
+		for i := range streams {
+			decodeWithin(t, fmt.Sprintf("round %d stream %d", round, i),
+				func() ([]byte, error) { return streams[i].Decode(frames[i]) }, payloads[i])
+		}
+		decodeWithin(t, fmt.Sprintf("round %d one-shot", round),
+			func() ([]byte, error) { return Decode(oneShot) }, oneShotPayload)
+	}
+	// Uncontended, a stream keeps its session, and with it the batch it
+	// recorded, from one frame to the next.
+	decodeWithin(t, "uncontended frame", func() ([]byte, error) { return streams[0].Decode(frames[0]) }, payloads[0])
+	kept := streams[0].gpuSession
+	decodeWithin(t, "replayed frame", func() ([]byte, error) { return streams[0].Decode(frames[0]) }, payloads[0])
+	if kept == nil || streams[0].gpuSession != kept {
+		t.Fatal("an uncontended stream did not keep its device session")
 	}
 }
 

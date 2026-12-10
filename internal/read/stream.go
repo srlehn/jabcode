@@ -168,6 +168,12 @@ func (s *Stream) closeGPU() error {
 	return err
 }
 
+func (s *Stream) parkGPU() {
+	if s.gpuSession != nil {
+		s.gpuSession.Park()
+	}
+}
+
 func (s *Stream) refreshGPU(img image.Image, p *pyramid) *detect.GPUDecodeSession {
 	levels := 1
 	if p != nil {
@@ -182,10 +188,15 @@ func (s *Stream) refreshGPU(img image.Image, p *pyramid) *detect.GPUDecodeSessio
 		return nil
 	}
 	base := core.BitmapFromImage(nrgbaBase(img))
-	if s.gpuSession != nil && s.gpuWidth == base.Width && s.gpuHeight == base.Height && s.gpuLevelCount == levels {
-		if err := s.gpuSession.ReplaceBase(base); err == nil {
-			return s.gpuSession
+	if s.gpuSession != nil {
+		if s.gpuWidth == base.Width && s.gpuHeight == base.Height && s.gpuLevelCount == levels {
+			if err := s.gpuSession.ReplaceBase(base); err == nil {
+				return s.gpuSession
+			}
 		}
+		// The old session holds the workspace lease and, in the browser, its
+		// own pyramid; acquiring the new one before releasing them would wait
+		// on this stream.
 		_ = s.closeGPU()
 	}
 	session, err := detect.NewAutomaticGPUDecodeSession(base, levels)
@@ -324,6 +335,9 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 
 	p := newPyramid(img)
 	gpuSession := s.refreshGPU(img, p)
+	// Between frames the stream keeps the session but lets another read take
+	// the workspace; the next frame's ReplaceBase finds out which happened.
+	defer s.parkGPU()
 	s.work.levelsBuilt = 1
 	if p != nil {
 		s.work.levelsBuilt = p.count()

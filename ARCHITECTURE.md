@@ -223,12 +223,15 @@ For a native frame of at least 1024 by 1024 pixels, automatic selection lazily
 opens Vulkan once and uses it only when the selected adapter reports a
 discrete-GPU device type; smaller work, unavailable Vulkan and CPU
 implementations such as llvmpipe use the CPU path. One retained
-GPU workspace is leased to a decode and cached for another same-sized call. It
-uploads the finest pyramid image once, derives every half-resolution level on
-the device, and runs each upright level's complete raw, average-RGB, descreen
-and print finder ladder against one detector state. The finder row scan runs on
-the device against the resident packed masks; routes without a device session
-keep the CPU scan.
+GPU workspace is leased to a decode and cached for another same-sized call. A
+`Stream` keeps its lease and recorded level batches between frames but parks
+them: another automatic decode closes a parked stream session instead of
+waiting for it, and the stream opens a new one on its next frame, as it does
+when the frame size changes. It uploads the finest pyramid image once, derives
+every half-resolution level on the device, and runs each upright level's
+complete raw, average-RGB, descreen and print finder ladder against one
+detector state. The finder row scan runs on the device against the resident
+packed masks; routes without a device session keep the CPU scan.
 The finder-window RGB reduction writes its three averages straight into the
 next binarizer pass's parameter block, so the adaptive retry is one submission
 and those thresholds do not make a download-upload round trip. Diagnostics may

@@ -243,6 +243,10 @@ func (session *GPUDecodeSession) Close() error {
 	return nil
 }
 
+// Park does nothing in the browser: a WebGPU session holds no shared lease
+// another read could wait on.
+func (session *GPUDecodeSession) Park() {}
+
 // Retire is synchronous in the browser because WebGPU sessions do not lease a
 // reusable Vulkan workspace whose teardown can continue behind the result.
 func (session *GPUDecodeSession) Retire() error {

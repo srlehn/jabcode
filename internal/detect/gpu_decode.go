@@ -22,11 +22,13 @@ var automaticGPUDecode = newGPUDecodeRuntime(automaticGPUDevices)
 type gpuDecodeRuntime struct {
 	devices *gpuDeviceCache
 
-	workspaceMu sync.Mutex
-	workspace   *gpuDecodeWorkspace
+	lease     gpuWorkspaceLease
+	workspace *gpuDecodeWorkspace
 	// kernels live as long as the process-wide device: workspaces of any size
 	// share the compiled pipelines instead of recompiling WGSL per resize.
-	kernels *gpuDecodeKernels
+	// They are set once under the lease and read without it, so a caller
+	// waiting for their compilation never waits on a parked stream.
+	kernels atomic.Pointer[gpuDecodeKernels]
 
 	// warmMu guards warming, which is non-nil exactly while a warm-up is in
 	// flight. begin waits on it so a decode joins the preparation it started
@@ -47,6 +49,9 @@ func newGPUDecodeRuntime(devices *gpuDeviceCache) *gpuDecodeRuntime {
 type GPUDecodeSession struct {
 	workspace *gpuDecodeWorkspace
 	release   func() error
+	// lease is the process-wide workspace lease an automatic session holds,
+	// nil for a borrowed-device session.
+	lease *gpuWorkspaceLease
 	// Automatic sessions keep a process-wide reusable workspace leased. Their
 	// successful caller can hand that lease to a reaper; borrowed sessions must
 	// close synchronously because their caller owns the device lifetime.
@@ -102,6 +107,7 @@ func NewAutomaticGPUDecodeSession(base *core.Bitmap, levelCount int) (*GPUDecode
 // geometry; the upload and every halving pass overwrite all frame-owned
 // pixels before another route can acquire the workspace.
 func (session *GPUDecodeSession) ReplaceBase(base *core.Bitmap) error {
+	session.unpark()
 	workspace, err := session.enter()
 	if err != nil {
 		return err
@@ -173,10 +179,7 @@ func (runtime *gpuDecodeRuntime) awaitPrepared() {
 	if runtime == nil {
 		return
 	}
-	runtime.workspaceMu.Lock()
-	kernels := runtime.kernels
-	runtime.workspaceMu.Unlock()
-	kernels.awaitFinderChains()
+	runtime.kernels.Load().awaitFinderChains()
 }
 
 // prepare is begin without the pixels: the device, the shared kernel set, the
@@ -191,18 +194,17 @@ func (runtime *gpuDecodeRuntime) prepare(width, height, levelCount int) {
 	if err != nil || device == nil {
 		return
 	}
-	// A busy workspace means a decode is already holding the lease, so its
-	// workspace exists and there is nothing to prepare. Waiting for it would
-	// hold up the read that started this warm-up for the whole of that decode.
-	if !runtime.workspaceMu.TryLock() {
+	// A busy workspace means a decode or a parked stream is holding the lease,
+	// so its workspace exists and there is nothing to prepare. Waiting for it
+	// would hold up the read that started this warm-up for the whole of that
+	// decode.
+	if !runtime.lease.mu.TryLock() {
 		return
 	}
-	defer runtime.workspaceMu.Unlock()
-	if runtime.kernels == nil {
-		runtime.kernels = newGPUDecodeKernels(device)
-	}
+	defer runtime.lease.mu.Unlock()
+	kernels := runtime.sharedKernels(device)
 	phaseprobe.Mark("prepare.kernels.start")
-	runtime.kernels.warmFinderChains()
+	kernels.warmFinderChains()
 	phaseprobe.Mark("prepare.kernels.end")
 	if runtime.workspace != nil && runtime.workspace.matches(width, height, levelCount) {
 		return
@@ -214,7 +216,7 @@ func (runtime *gpuDecodeRuntime) prepare(width, height, levelCount int) {
 		}
 	}
 	phaseprobe.Mark("prepare.workspace.start")
-	workspace, err := newGPUDecodeWorkspace(device, runtime.kernels, width, height, levelCount)
+	workspace, err := newGPUDecodeWorkspace(device, kernels, width, height, levelCount)
 	phaseprobe.Markf("prepare.workspace.end", "error=%t", err != nil)
 	if err != nil {
 		return
@@ -284,19 +286,17 @@ func (runtime *gpuDecodeRuntime) begin(
 	// returned while its cancelled routes are still retiring; wait for that
 	// lease instead of silently switching this decode to the CPU.
 	phaseprobe.Mark("session.workspace.wait.start")
-	runtime.workspaceMu.Lock()
+	runtime.lease.acquire()
 	phaseprobe.Mark("session.workspace.wait.end")
 	phaseprobe.Mark("session.workspace.acquired")
 	keepLease := false
 	defer func() {
 		if !keepLease {
-			runtime.workspaceMu.Unlock()
+			runtime.lease.mu.Unlock()
 		}
 	}()
-	if runtime.kernels == nil {
-		runtime.kernels = newGPUDecodeKernels(device)
-	}
-	runtime.kernels.warmFinderChains()
+	kernels := runtime.sharedKernels(device)
+	kernels.warmFinderChains()
 	if runtime.workspace == nil || !runtime.workspace.matches(base.Width, base.Height, levelCount) {
 		// Retire the cached pointer before closing: a workspace whose Close
 		// failed has already released device state and must never be matched
@@ -307,7 +307,7 @@ func (runtime *gpuDecodeRuntime) begin(
 				return nil, err
 			}
 		}
-		runtime.workspace, err = newGPUDecodeWorkspace(device, runtime.kernels, base.Width, base.Height, levelCount)
+		runtime.workspace, err = newGPUDecodeWorkspace(device, kernels, base.Width, base.Height, levelCount)
 		if err != nil {
 			runtime.workspace = nil
 			return nil, err
@@ -321,14 +321,18 @@ func (runtime *gpuDecodeRuntime) begin(
 	phaseprobe.Markf("session.upload.end", "error=false")
 	runtime.workspace.contexts.reopen()
 	keepLease = true
-	return &GPUDecodeSession{
-		workspace:   runtime.workspace,
-		retireAsync: true,
-		release: func() error {
-			runtime.workspaceMu.Unlock()
-			return nil
-		},
-	}, nil
+	return runtime.lease.newSession(runtime.workspace), nil
+}
+
+// sharedKernels returns the process-wide kernel set, creating it on first use.
+// The caller holds the lease, which makes it the only writer.
+func (runtime *gpuDecodeRuntime) sharedKernels(device *vulki.Device) *gpuDecodeKernels {
+	kernels := runtime.kernels.Load()
+	if kernels == nil {
+		kernels = newGPUDecodeKernels(device)
+		runtime.kernels.Store(kernels)
+	}
+	return kernels
 }
 
 // NewGPUDecodeSessionWithDevice starts a resident session on a borrowed
