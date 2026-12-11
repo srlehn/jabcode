@@ -87,6 +87,42 @@ func TestGPUDiagnosticCountsDirectionalFinderRejections(t *testing.T) {
 	}
 }
 
+func TestGPUDiagnosticReportsTheCurrentDockedSecondary(t *testing.T) {
+	payload := []byte("docked secondary on the diagnosed batch")
+	version := image.Pt(4, 4)
+	frame, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 12, SymbolNumber: 2,
+		SymbolPositions: []int{0, 2}, SymbolVersions: []image.Point{version, version}, SymbolECCLevels: []int{0, 0},
+	}, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := openDiagnosticSession(t, frame, 1)
+	var f finding
+	detail := DiagnosticAttempt{
+		wantImage: func(stage string) bool { return stage == "finders" || stage == "grid" },
+	}
+	data, _, _, handled, _ := decodeGPUDiagnosedLevel(
+		nil, &f, &detail, wire.ISO23634.Mask(), session, 0,
+	)
+	if !handled || !detail.Batched || !bytes.Equal(messageTransmission(data), isoPayload(payload)) {
+		t.Fatalf("diagnosed docked read handled=%v batched=%v payload=%q", handled, detail.Batched, messageTransmission(data))
+	}
+	if len(detail.Secondaries) != 1 {
+		t.Fatalf("diagnosed read reported %d secondary symbols, want one", len(detail.Secondaries))
+	}
+	secondary := detail.Secondaries[0]
+	if secondary.HostIndex != 0 || secondary.Result != core.Success || !secondary.Matrix.HasPixels() ||
+		!secondary.HasTransform || len(secondary.Classification.Colors) == 0 {
+		t.Fatalf("diagnosed secondary is missing its decode evidence: %+v", secondary)
+	}
+	for _, stage := range []string{"finders", "grid"} {
+		if detail.Overlays[SecondaryOverlayName(0, stage)] == nil {
+			t.Errorf("no device-drawn secondary %s image", stage)
+		}
+	}
+}
+
 // TestGPUDiagnosticOverlayMatchesHostDrawing holds the device's overlay
 // painter to the host's: the same segments over the same frame give the same
 // pixels, later segments covering earlier ones and the rest of the frame

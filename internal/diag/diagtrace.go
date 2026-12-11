@@ -257,10 +257,15 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 			s.saveMatrix(diagImageSuffixSecondaryMetadata, secondary.MetadataMatrix)
 		}
 		if secondary.HasTransform {
-			s.saveFinders(attempt.Balanced, overlay.Finders{
-				Cands: secondary.Patterns, Quad: secondary.Patterns,
-			})
-			s.saveGrid(attempt.Balanced, secondary.Transform, secondary.Side)
+			if attempt.Batched {
+				s.saveOverlay("finders", attempt.Overlays, read.SecondaryOverlayName(i, "finders"))
+				s.saveOverlay("grid", attempt.Overlays, read.SecondaryOverlayName(i, "grid"))
+			} else {
+				s.saveFinders(attempt.Balanced, overlay.Finders{
+					Cands: secondary.Patterns, Quad: secondary.Patterns,
+				})
+				s.saveGrid(attempt.Balanced, secondary.Transform, secondary.Side)
+			}
 		}
 		s.saveMatrix("sampled", secondary.Matrix)
 		s.savePalette("palette", &secondary.Symbol)

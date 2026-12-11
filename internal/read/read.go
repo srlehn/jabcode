@@ -996,8 +996,8 @@ func decodeGPUDiagnosedLevel(
 	defer release()
 	stage = readNoFinders
 	if families.Has(detect.FinderFamilyCurrent) {
-		data, stage, evidence, _ = decodeGPUPrimaryBatch(
-			d, batch.Attempts, batch.Weighed, f, capabilities, detect.FinderFamilyCurrent,
+		data, stage, evidence, _ = decodeGPUPrimaryBatchTraced(
+			d, batch.Attempts, batch.Weighed, f, capabilities, detect.FinderFamilyCurrent, detail,
 		)
 		if data == nil && !batch.Weighed {
 			remaining |= capabilities & currentFamilyCapabilities
@@ -1124,6 +1124,17 @@ func recordBatchDiagnostics(
 		}
 		drawFinders("bsi_finders", detect.FinderFamilyBSI, quad)
 	}
+	for i, secondary := range detail.Secondaries {
+		if !secondary.HasTransform {
+			continue
+		}
+		drawOverlay(SecondaryOverlayName(i, "finders"), "finders", func(s *overlay.Segments) {
+			overlay.DrawFinders(s, overlay.Finders{Cands: secondary.Patterns, Quad: secondary.Patterns})
+		})
+		drawOverlay(SecondaryOverlayName(i, "grid"), "grid", func(s *overlay.Segments) {
+			overlay.DrawGrid(s, secondary.Transform, secondary.Side)
+		})
+	}
 	if f != nil && f.located {
 		detail.Transform = core.PerspectiveTransform(f.quad[0], f.quad[1], f.quad[2], f.quad[3], f.side)
 		detail.HasTransform = true
@@ -1147,6 +1158,11 @@ func recordBatchDiagnostics(
 			}
 		}
 	}
+}
+
+// SecondaryOverlayName identifies a docked symbol's finished image.
+func SecondaryOverlayName(index int, stage string) string {
+	return fmt.Sprintf("secondary%02d_%s", index+1, stage)
 }
 
 // AlignmentImageName names an attempt's index-th alignment image, the stage
@@ -1295,9 +1311,10 @@ func walkBatchAlignment(
 }
 
 type gpuPrimaryMessageCandidate struct {
-	message  *Message
-	attempt  detect.PrimaryBatchAttempt
-	evidence core.PrimaryEvidence
+	message     *Message
+	attempt     detect.PrimaryBatchAttempt
+	evidence    core.PrimaryEvidence
+	secondaries []DiagnosticSecondary
 }
 
 // decodeGPUPrimaryBatch reads one family's attempts out of a resident batch.
@@ -1312,6 +1329,18 @@ func decodeGPUPrimaryBatch(
 	f *finding,
 	capabilities wire.Capabilities,
 	family detect.FinderFamily,
+) (*Message, readStage, bool, bool) {
+	return decodeGPUPrimaryBatchTraced(d, attempts, weighed, f, capabilities, family, nil)
+}
+
+func decodeGPUPrimaryBatchTraced(
+	d *detect.PrimaryDetector,
+	attempts []detect.PrimaryBatchAttempt,
+	weighed bool,
+	f *finding,
+	capabilities wire.Capabilities,
+	family detect.FinderFamily,
+	detail *DiagnosticAttempt,
 ) (data *Message, stage readStage, evidence bool, decisive bool) {
 	if d == nil || d.Quitting() {
 		return nil, readAborted, false, true
@@ -1326,14 +1355,20 @@ func decodeGPUPrimaryBatch(
 	// be an alignment retry without its failed direct partner; LDPC success is
 	// the admission contract, so parse that result directly.
 	if len(attempts) == 1 && attempts[0].Result.PayloadOK {
-		candidate, ok := decodeGPUPrimaryMessageAttempt(d, attempts[0], capabilities)
+		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempts[0], capabilities, detail != nil)
 		if ok {
 			d.PublishPrimaryBatchAttempt(candidate.attempt, family)
 			if f != nil {
 				f.locateFromBatch(candidate.attempt, family)
 				f.payload = cloneMessage(candidate.message)
 			}
+			if detail != nil {
+				detail.Secondaries = candidate.secondaries
+			}
 			return candidate.message, readDecoded, evidence, true
+		}
+		if detail != nil && attempts[0].AlignmentRetry {
+			detail.Secondaries = candidate.secondaries
 		}
 	}
 	candidates := make([]gpuPrimaryMessageCandidate, 0, len(attempts))
@@ -1350,14 +1385,20 @@ func decodeGPUPrimaryBatch(
 		if d.Quitting() {
 			return nil, readAborted, evidence, true
 		}
-		candidate, ok := decodeGPUPrimaryMessageAttempt(d, attempt, capabilities)
+		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempt, capabilities, detail != nil)
+		if detail != nil {
+			detail.Secondaries = append(detail.Secondaries, candidate.secondaries...)
+		}
 		if ok {
 			candidates = append(candidates, candidate)
 			continue
 		}
 		if retry, have := alignment[attempt.Slot]; have {
-			if candidate, ok = decodeGPUPrimaryMessageAttempt(d, retry, capabilities); ok {
+			if candidate, ok = decodeGPUPrimaryMessageAttemptTraced(d, retry, capabilities, detail != nil); ok {
 				candidates = append(candidates, candidate)
+			}
+			if detail != nil {
+				detail.Secondaries = append(detail.Secondaries, candidate.secondaries...)
 			}
 		}
 	}
@@ -1384,6 +1425,9 @@ func decodeGPUPrimaryBatch(
 	if f != nil {
 		f.locateFromBatch(selected.attempt, family)
 		f.payload = cloneMessage(selected.message)
+	}
+	if detail != nil {
+		detail.Secondaries = selected.secondaries
 	}
 	return selected.message, readDecoded, evidence, true
 }
@@ -1417,6 +1461,15 @@ func decodeGPUPrimaryMessageAttempt(
 	d *detect.PrimaryDetector,
 	attempt detect.PrimaryBatchAttempt,
 	capabilities wire.Capabilities,
+) (gpuPrimaryMessageCandidate, bool) {
+	return decodeGPUPrimaryMessageAttemptTraced(d, attempt, capabilities, false)
+}
+
+func decodeGPUPrimaryMessageAttemptTraced(
+	d *detect.PrimaryDetector,
+	attempt detect.PrimaryBatchAttempt,
+	capabilities wire.Capabilities,
+	traceSecondaries bool,
 ) (gpuPrimaryMessageCandidate, bool) {
 	matrix := &core.Bitmap{Width: attempt.Side.X, Height: attempt.Side.Y, Channels: 1}
 	symbol := core.DecodedSymbol{
@@ -1455,14 +1508,23 @@ func decodeGPUPrimaryMessageAttempt(
 	if symbol.Meta.DockedPosition != 0 && (!d.EnsureBalanced() || !d.EnsureChannels()) {
 		return gpuPrimaryMessageCandidate{}, false
 	}
-	message, ok := decodeSymbolsTraced(d.Balanced, d.Ch, symbols, 1, nil)
+	var detail *DiagnosticAttempt
+	if traceSecondaries && symbol.Meta.DockedPosition != 0 {
+		detail = &DiagnosticAttempt{}
+	}
+	message, ok := decodeSymbolsTraced(d.Balanced, d.Ch, symbols, 1, detail)
+	var secondaries []DiagnosticSecondary
+	if detail != nil {
+		secondaries = detail.Secondaries
+	}
 	if !ok {
-		return gpuPrimaryMessageCandidate{}, false
+		return gpuPrimaryMessageCandidate{secondaries: secondaries}, false
 	}
 	return gpuPrimaryMessageCandidate{
-		message:  cloneMessage(message),
-		attempt:  attempt,
-		evidence: attempt.Result.Evidence,
+		message:     cloneMessage(message),
+		attempt:     attempt,
+		evidence:    attempt.Result.Evidence,
+		secondaries: secondaries,
 	}, true
 }
 
