@@ -3,7 +3,47 @@ package detect
 import (
 	"image"
 	"image/color"
+	"sync"
 )
+
+// DiagPictures holds the pictures one diagnosed read has downloaded, by their
+// size and the digest the device took of them. A picture the device prepares
+// whose digest is already held is not downloaded again; the held picture
+// stands in for it. The zero value is empty and ready to use.
+type DiagPictures struct {
+	mu   sync.Mutex
+	held map[diagPictureKey]*image.NRGBA
+}
+
+type diagPictureKey struct {
+	size   image.Point
+	digest [4]uint32
+}
+
+// get returns the picture held under key, or the one fetch downloads, which it
+// then holds.
+func (pictures *DiagPictures) get(key diagPictureKey, fetch func() (*image.NRGBA, error)) (*image.NRGBA, error) {
+	pictures.mu.Lock()
+	held := pictures.held[key]
+	pictures.mu.Unlock()
+	if held != nil {
+		return held, nil
+	}
+	picture, err := fetch()
+	if err != nil {
+		return nil, err
+	}
+	pictures.mu.Lock()
+	defer pictures.mu.Unlock()
+	if held := pictures.held[key]; held != nil {
+		return held, nil
+	}
+	if pictures.held == nil {
+		pictures.held = make(map[diagPictureKey]*image.NRGBA)
+	}
+	pictures.held[key] = picture
+	return picture, nil
+}
 
 // DiagPictureMaxSide caps a written diagnostic picture's long side. A single
 // read emits hundreds of stages, and a full-resolution phone capture at every

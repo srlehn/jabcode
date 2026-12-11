@@ -1,6 +1,10 @@
 package read
 
-import "image"
+import (
+	"image"
+
+	"github.com/srlehn/jabcode/internal/detect"
+)
 
 // readStage identifies how far one read attempt got before it stopped, in
 // pipeline order: finder location, side-size estimation, symbol sampling,
@@ -79,7 +83,10 @@ type routeTrace struct {
 	// wantImage reports whether the diagnostic writes an image stage, nil for
 	// every stage. Only the batched device route consults it: its pictures
 	// cross from the device, a host attempt's are already in host memory.
-	wantImage     func(stage string) bool
+	wantImage func(stage string) bool
+	// pictures holds the device pictures the read has downloaded, shared by
+	// every level, so a repeat of one is not downloaded again.
+	pictures      *detect.DiagPictures
 	pyramid       []image.Point
 	pyramidImages []image.Image
 	rois          []DiagnosticROIs
@@ -120,7 +127,7 @@ func (tr *routeTrace) slot(level int) *routeTrace {
 	if tr == nil {
 		return &routeTrace{level: level}
 	}
-	return &routeTrace{level: level, detailed: tr.detailed, wantImage: tr.wantImage}
+	return &routeTrace{level: level, detailed: tr.detailed, wantImage: tr.wantImage, pictures: tr.pictures}
 }
 
 // beginAttempt opens a detailed attempt record; the route's kind is named once,
@@ -129,7 +136,11 @@ func (tr *routeTrace) beginAttempt(roi int) *DiagnosticAttempt {
 	if tr == nil || !tr.detailed {
 		return nil
 	}
-	return &DiagnosticAttempt{Route: DiagnosticRoute{Level: tr.level, ROI: roi}, wantImage: tr.wantImage}
+	return &DiagnosticAttempt{
+		Route:     DiagnosticRoute{Level: tr.level, ROI: roi},
+		wantImage: tr.wantImage,
+		pictures:  tr.pictures,
+	}
 }
 
 func (tr *routeTrace) finishAttempt(a routeAttempt, detail *DiagnosticAttempt, payload []byte) {

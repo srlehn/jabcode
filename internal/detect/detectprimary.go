@@ -96,6 +96,9 @@ type BatchImages struct {
 	Inputs      bool // each weighed pass's input image
 	Thresholds  bool // each weighed pass's masks, composed on the device into one picture
 	Secondaries bool // each docked secondary's metadata strip and module grid
+	// Pictures, where set, holds the read's downloaded pictures, so a repeat of
+	// one is not downloaded again, by this batch or its overlays.
+	Pictures *DiagPictures
 }
 
 // BatchPass is one finder pass a diagnosed level batch weighed: its label, as
@@ -675,7 +678,10 @@ type PrimaryDetector struct {
 
 	// drawOverlay paints diagnostic segments over the prepared frame where it
 	// already is. Device-backed detectors set it; a host detector draws on BM.
-	drawOverlay func([]OverlaySegment) (*image.NRGBA, error)
+	// A diagnosed batch's detector draws against diagPictures, the read's
+	// downloaded pictures.
+	drawOverlay  func([]OverlaySegment) (*image.NRGBA, error)
+	diagPictures *DiagPictures
 
 	// correctPayload runs classification through error correction where the
 	// module grid already is, so a decode that sampled on the device never

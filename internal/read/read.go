@@ -989,6 +989,7 @@ func decodeGPUDiagnosedLevel(
 		Secondaries: slices.ContainsFunc([]string{
 			"metadata_sampled", "sampled", "palette", "classified", "sampled_vs_classified",
 		}, detail.wants),
+		Pictures: detail.pictures,
 	}
 	d, batch, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
 		level, variants[:variantCount], historical[:historicalCount], families,
@@ -1028,7 +1029,7 @@ func decodeGPUDiagnosedLevel(
 		}
 	}
 	if data == nil && remaining != 0 {
-		*detail = DiagnosticAttempt{Route: detail.Route, wantImage: detail.wantImage}
+		*detail = DiagnosticAttempt{Route: detail.Route, wantImage: detail.wantImage, pictures: detail.pictures}
 		return nil, stage, evidence, false, remaining
 	}
 	recordBatchDiagnostics(d, detail, batch, diagnostics, families, f, capabilities)

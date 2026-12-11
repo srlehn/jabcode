@@ -351,7 +351,7 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			session := openDiagnosticSession(t, img, p.count())
 			phaseprobe.Enable()
-			tr := &routeTrace{level: -1, detailed: true, wantImage: tc.wantImage}
+			tr := &routeTrace{level: -1, detailed: true, wantImage: tc.wantImage, pictures: new(detect.DiagPictures)}
 			data, _, ok := decodePyramidCapabilitiesWithGPU(
 				p, tr, compiledCapabilities(),
 				func(got *core.Bitmap, _ int) (*detect.GPUDecodeSession, error) {
@@ -457,6 +457,10 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||
 					count.Ops == 0 || allowed[label] {
+					continue
+				}
+				// Every picture the device prepares sends its digest first.
+				if label == "download.diag_picture_digest" && len(tc.crossed) > 0 {
 					continue
 				}
 				if kind, picture := pictures[label]; !picture || !tc.crossed[kind] {

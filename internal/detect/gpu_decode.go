@@ -2185,6 +2185,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			width: retained.width, height: retained.height,
 		}
 		defer capture.close()
+		detector.diagPictures = diagnose.Pictures
 	}
 	out, err := ctx.resident.foldLocateBatchResident(
 		variants, secondVariants, families, quit, ctx.preparer, nil, 0, nil, capture,
@@ -2496,7 +2497,7 @@ func (ctx *gpuRouteContext) newResidentDetector(
 		if ctx.epoch.Load() != leaseEpoch {
 			return nil, fmt.Errorf("jabcode: GPU route context was released before the overlay")
 		}
-		return ctx.resident.DrawOverlay(width, height, segments)
+		return ctx.resident.DrawOverlay(width, height, segments, detector.diagPictures)
 	}
 	detector.correctPayload = gpuPayloadCorrector{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}
 	detector.walkMetadata = gpuMetadataWalker{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}

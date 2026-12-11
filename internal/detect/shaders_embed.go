@@ -17,6 +17,9 @@ var diagThresholdCompositeWGSL string
 //go:embed shaders/diag_picture.wgsl
 var diagPictureWGSL string
 
+//go:embed shaders/diag_picture_digest.wgsl
+var diagPictureDigestWGSL string
+
 //go:embed shaders/histogram_rgb.wgsl
 var histogramRGBWGSL string
 

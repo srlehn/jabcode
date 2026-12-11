@@ -287,6 +287,22 @@ func (set *gpuDecodeKernels) diagPicture() (*vulki.Kernel, error) {
 	return set.kernel("diagnostic picture", diagPictureWGSL, gpuKernelLayoutInOutParams)
 }
 
+// gpuDiagDigestWorkgroup is diag_picture_digest.wgsl's workgroup width, and
+// gpuDiagDigestGroups the most workgroups one digest dispatches; each
+// invocation strides over the words past that.
+const (
+	gpuDiagDigestWorkgroup = 256
+	gpuDiagDigestGroups    = 1024
+)
+
+func gpuDiagPictureDigestSource() string {
+	return fmt.Sprintf("const WORKGROUP: u32 = %du;\n", gpuDiagDigestWorkgroup) + diagPictureDigestWGSL
+}
+
+func (set *gpuDecodeKernels) diagPictureDigest() (*vulki.Kernel, error) {
+	return set.kernel("diagnostic picture digest", gpuDiagPictureDigestSource(), gpuKernelLayoutInOutParams)
+}
+
 func (set *gpuDecodeKernels) histogramRGB() (*vulki.Kernel, error) {
 	return set.kernel("RGB histogram", histogramRGBWGSL, gpuKernelLayoutInOutParams)
 }

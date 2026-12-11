@@ -92,6 +92,7 @@ type DiagnosticAttempt struct {
 	Overlays map[string]image.Image
 
 	wantImage func(stage string) bool
+	pictures  *detect.DiagPictures
 }
 
 // wants reports whether the diagnostic writes stage, so the device route
@@ -142,7 +143,7 @@ func DecodeWithTraceImages(
 	capabilities wire.Capabilities,
 	wantImage func(stage string) bool,
 ) ([]byte, *DiagnosticTrace, error) {
-	tr := &routeTrace{level: -1, detailed: true, wantImage: wantImage}
+	tr := &routeTrace{level: -1, detailed: true, wantImage: wantImage, pictures: new(detect.DiagPictures)}
 	if err := validateCapabilities(capabilities); err != nil {
 		return nil, &DiagnosticTrace{Input: img}, err
 	}

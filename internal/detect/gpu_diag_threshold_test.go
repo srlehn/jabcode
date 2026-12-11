@@ -11,6 +11,7 @@ import (
 	"github.com/srlehn/vulki"
 
 	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 )
 
 // TestGPUThresholdCompositeMatchesHostRendering holds the device's threshold
@@ -46,7 +47,7 @@ func TestGPUThresholdCompositeMatchesHostRendering(t *testing.T) {
 		if err := masks.Upload(packed); err != nil {
 			t.Fatalf("upload masks: %v", err)
 		}
-		got, err := composeThresholdMasks(device, kernels, masks, size.w, size.h)
+		got, err := composeThresholdMasks(device, kernels, masks, size.w, size.h, nil)
 		_ = masks.Close()
 		if err != nil {
 			t.Fatalf("%dx%d compose: %v", size.w, size.h, err)
@@ -95,27 +96,7 @@ func TestGPUDiagPictureMatchesHostReduction(t *testing.T) {
 			for i := range source.Pix {
 				source.Pix[i] = byte(rng.Uint32())
 			}
-			buffer, err := device.NewBuffer(uint64(len(source.Pix)))
-			if err != nil {
-				t.Fatalf("allocate picture: %v", err)
-			}
-			if err := buffer.Upload(source.Pix); err != nil {
-				t.Fatalf("upload picture: %v", err)
-			}
-			recorder, err := device.NewRecorder()
-			if err != nil {
-				t.Fatalf("create recorder: %v", err)
-			}
-			got, release, err := recordDiagPicture(device, kernels, recorder, buffer, size.w, size.h, opaque)
-			if err != nil {
-				t.Fatalf("%dx%d record: %v", size.w, size.h, err)
-			}
-			if err := submitAndWait(recorder); err != nil {
-				t.Fatalf("%dx%d prepare: %v", size.w, size.h, err)
-			}
-			release()
-			_ = recorder.Close()
-			_ = buffer.Close()
+			got := prepareDiagPicture(t, device, kernels, source, opaque, nil)
 			if opaque {
 				for i := 3; i < len(source.Pix); i += 4 {
 					source.Pix[i] = 255
@@ -128,4 +109,96 @@ func TestGPUDiagPictureMatchesHostReduction(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestGPUDiagPictureDownloadsEachPictureOnce prepares, against one read's
+// pictures, a picture, an equal one from another buffer and one that differs
+// in a single pixel. The equal one is the held picture and is not downloaded;
+// the differing one is downloaded and kept apart.
+func TestGPUDiagPictureDownloadsEachPictureOnce(t *testing.T) {
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	kernels := newGPUDecodeKernels(device)
+	t.Cleanup(func() {
+		phaseprobe.Disable()
+		if err := kernels.Close(); err != nil {
+			t.Errorf("close GPU kernel set: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU device: %v", err)
+		}
+	})
+	rng := rand.New(rand.NewPCG(7, 8))
+	first := image.NewNRGBA(image.Rect(0, 0, 301, 77))
+	for i := range first.Pix {
+		first.Pix[i] = byte(rng.Uint32())
+	}
+	equal := image.NewNRGBA(first.Rect)
+	copy(equal.Pix, first.Pix)
+	differs := image.NewNRGBA(first.Rect)
+	copy(differs.Pix, first.Pix)
+	differs.Pix[4*150]++
+
+	var pictures DiagPictures
+	phaseprobe.Enable()
+	got := []*image.NRGBA{
+		prepareDiagPicture(t, device, kernels, first, false, &pictures),
+		prepareDiagPicture(t, device, kernels, equal, false, &pictures),
+		prepareDiagPicture(t, device, kernels, differs, false, &pictures),
+	}
+	downloads := phaseprobe.SnapshotCounts()["download.diag_picture_test"].Ops
+	phaseprobe.Disable()
+	if downloads != 2 {
+		t.Fatalf("%d pictures came down, want 2", downloads)
+	}
+	if got[1] != got[0] || got[2] == got[0] {
+		t.Fatal("the equal picture was not the held one, or the differing one was")
+	}
+	if !bytes.Equal(got[0].Pix, first.Pix) || !bytes.Equal(got[2].Pix, differs.Pix) {
+		t.Fatal("a downloaded picture differs from its source")
+	}
+}
+
+// prepareDiagPicture uploads source and returns the device's preparation of
+// it, recorded against pictures.
+func prepareDiagPicture(
+	t *testing.T,
+	device *vulki.Device,
+	kernels *gpuDecodeKernels,
+	source *image.NRGBA,
+	opaque bool,
+	pictures *DiagPictures,
+) *image.NRGBA {
+	t.Helper()
+	size := source.Rect.Size()
+	buffer, err := device.NewBuffer(uint64(len(source.Pix)))
+	if err != nil {
+		t.Fatalf("allocate picture: %v", err)
+	}
+	defer buffer.Close()
+	if err := buffer.Upload(source.Pix); err != nil {
+		t.Fatalf("upload picture: %v", err)
+	}
+	recorder, err := device.NewRecorder()
+	if err != nil {
+		t.Fatalf("create recorder: %v", err)
+	}
+	defer recorder.Close()
+	recording, err := recordDiagPicture(
+		device, kernels, recorder, buffer, size.X, size.Y, opaque, pictures, "download.diag_picture_test",
+	)
+	if err != nil {
+		t.Fatalf("%v record: %v", size, err)
+	}
+	defer recording.release()
+	if err := submitAndWait(recorder); err != nil {
+		t.Fatalf("%v prepare: %v", size, err)
+	}
+	got, err := recording.finish()
+	if err != nil {
+		t.Fatalf("%v finish: %v", size, err)
+	}
+	return got
 }

@@ -27,10 +27,12 @@ const gpuOverlayMarkWorkgroup = 64
 // DrawOverlay paints segments over the prepared image of the pass the route
 // last balanced and returns the finished image, for `--diag` to write. The
 // frame never leaves the device to be drawn on; only the painted image comes
-// back, reduced there to DiagPictureMaxSide.
+// back, reduced there to DiagPictureMaxSide, and not at all where pictures
+// already holds it.
 func (resident *gpuResidentBinarizer) DrawOverlay(
 	width, height int,
 	segments []OverlaySegment,
+	pictures *DiagPictures,
 ) (*image.NRGBA, error) {
 	if resident == nil {
 		return nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
@@ -158,16 +160,17 @@ func (resident *gpuResidentBinarizer) DrawOverlay(
 	if err := recorder.Barrier(painted); err != nil {
 		return nil, fmt.Errorf("jabcode: synchronize GPU overlay image: %w", err)
 	}
-	out, release, err := recordDiagPicture(resident.device, resident.kernels, recorder, painted, width, height, false)
+	out, err := recordDiagPicture(
+		resident.device, resident.kernels, recorder, painted, width, height, false, pictures, "download.diag_overlay",
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	phaseprobe.Count("download.diag_overlay", len(out.Pix))
+	defer out.release()
 	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: draw GPU overlay: %w", err)
 	}
-	return out, nil
+	return out.finish()
 }
 
 // gpuPassCapture keeps the finder passes' input images and packed masks that
@@ -905,18 +908,18 @@ func (capture *gpuPassCapture) input(pass int) (*image.NRGBA, error) {
 		return nil, fmt.Errorf("jabcode: create GPU pass input recorder: %w", err)
 	}
 	defer recorder.Close()
-	input, release, err := recordDiagPicture(
+	input, err := recordDiagPicture(
 		capture.device, capture.kernels, recorder, capture.inputs[pass], capture.width, capture.height, true,
+		capture.images.Pictures, "download.diag_pass_input",
 	)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	phaseprobe.Count("download.diag_pass_input", len(input.Pix))
+	defer input.release()
 	if err := submitAndWait(recorder); err != nil {
-		return nil, fmt.Errorf("jabcode: download GPU pass input: %w", err)
+		return nil, fmt.Errorf("jabcode: prepare GPU pass input: %w", err)
 	}
-	return input, nil
+	return input.finish()
 }
 
 // thresholds composes one captured pass's masks into its threshold picture on
@@ -925,13 +928,55 @@ func (capture *gpuPassCapture) thresholds(pass int) (*image.NRGBA, error) {
 	if pass < 0 || pass >= maxFinderPreparedPasses || capture.masks[pass] == nil {
 		return nil, fmt.Errorf("jabcode: GPU pass %d masks were not captured", pass)
 	}
-	return composeThresholdMasks(capture.device, capture.kernels, capture.masks[pass], capture.width, capture.height)
+	return composeThresholdMasks(
+		capture.device, capture.kernels, capture.masks[pass], capture.width, capture.height, capture.images.Pictures,
+	)
+}
+
+// diagPictureRecording is one `--diag` picture recorded on the device: the
+// picture in the form the sink writes, and, where the read holds its
+// downloaded pictures, the digest that tells a repeat. finish runs once the
+// recording is submitted and waited on, and release frees what it used.
+type diagPictureRecording struct {
+	out      *image.NRGBA
+	picture  *vulki.Buffer
+	digest   []byte
+	pictures *DiagPictures
+	label    string
+	closers  []func() error
+}
+
+func (r *diagPictureRecording) release() {
+	for _, c := range r.closers {
+		_ = c()
+	}
+}
+
+// finish returns the picture: the one the recording downloaded, the one the
+// read already holds under the same digest, or else the one it downloads now.
+func (r *diagPictureRecording) finish() (*image.NRGBA, error) {
+	if r.pictures == nil {
+		phaseprobe.Count(r.label, len(r.out.Pix))
+		return r.out, nil
+	}
+	key := diagPictureKey{size: r.out.Rect.Size()}
+	for lane := range key.digest {
+		key.digest[lane] = binary.LittleEndian.Uint32(r.digest[lane*4:])
+	}
+	return r.pictures.get(key, func() (*image.NRGBA, error) {
+		phaseprobe.Count(r.label, len(r.out.Pix))
+		if err := r.picture.Download(r.out.Pix); err != nil {
+			return nil, fmt.Errorf("jabcode: download GPU diagnostic picture: %w", err)
+		}
+		return r.out, nil
+	})
 }
 
 // recordDiagPicture records source's width by height RGBA picture turned into
 // the image.NRGBA `--diag` writes, reduced to DiagPictureMaxSide, with alpha
-// 255 where opaque. The image is filled once the recording is submitted and
-// waited on; release then frees what the recording used.
+// 255 where opaque. Where pictures is set, only the picture's digest is
+// downloaded with the recording, and the picture itself only if pictures does
+// not already hold it; label counts that download.
 func recordDiagPicture(
 	device *vulki.Device,
 	kernels *gpuDecodeKernels,
@@ -939,78 +984,130 @@ func recordDiagPicture(
 	source *vulki.Buffer,
 	width, height int,
 	opaque bool,
-) (out *image.NRGBA, release func(), err error) {
-	var closers []func() error
-	release = func() {
-		for _, c := range closers {
-			_ = c()
-		}
-	}
+	pictures *DiagPictures,
+	label string,
+) (r *diagPictureRecording, err error) {
+	r = &diagPictureRecording{pictures: pictures, label: label}
 	defer func() {
 		if err != nil {
-			release()
+			r.release()
 		}
 	}()
-	kernel, err := kernels.diagPicture()
+	newBuffer := func(size int, what string) (*vulki.Buffer, error) {
+		buffer, err := device.NewBuffer(uint64(size))
+		if err != nil {
+			return nil, fmt.Errorf("jabcode: allocate GPU diagnostic picture %s: %w", what, err)
+		}
+		r.closers = append(r.closers, buffer.Close)
+		return buffer, nil
+	}
+	// The parameters are written by the device's own fill commands, so a
+	// picture crosses the bus only as itself or its digest.
+	writeParams := func(buffer *vulki.Buffer, params ...uint32) error {
+		fills := make([]vulki.FillRegion, len(params))
+		for i, value := range params {
+			fills[i] = vulki.FillRegion{Buffer: buffer, Offset: uint64(i * 4), Size: 4, Value: value}
+		}
+		return recorder.FillRegions(fills...)
+	}
+	dispatch := func(kernel *vulki.Kernel, groups vulki.Workgroups, buffers ...*vulki.Buffer) error {
+		bindings, err := kernel.NewBindings(
+			vulki.BindBuffer(0, buffers[0]),
+			vulki.BindBuffer(1, buffers[1]),
+			vulki.BindBuffer(2, buffers[2]),
+		)
+		if err != nil {
+			return fmt.Errorf("jabcode: bind GPU diagnostic picture: %w", err)
+		}
+		r.closers = append(r.closers, bindings.Close)
+		if err := recorder.Barrier(buffers[0], buffers[2]); err != nil {
+			return fmt.Errorf("jabcode: synchronize GPU diagnostic picture inputs: %w", err)
+		}
+		if err := recorder.Dispatch(kernel, bindings, groups); err != nil {
+			return fmt.Errorf("jabcode: dispatch GPU diagnostic picture: %w", err)
+		}
+		if err := recorder.Barrier(buffers[1]); err != nil {
+			return fmt.Errorf("jabcode: synchronize GPU diagnostic picture: %w", err)
+		}
+		return nil
+	}
+
+	prepare, err := kernels.diagPicture()
 	if err != nil {
-		return nil, release, err
+		return nil, err
 	}
 	factor := DiagPictureFactor(width, height)
-	out = image.NewNRGBA(image.Rect(0, 0, (width+factor-1)/factor, (height+factor-1)/factor))
-	picture, err := device.NewBuffer(uint64(len(out.Pix)))
-	if err != nil {
-		return nil, release, fmt.Errorf("jabcode: allocate GPU diagnostic picture: %w", err)
+	r.out = image.NewNRGBA(image.Rect(0, 0, (width+factor-1)/factor, (height+factor-1)/factor))
+	if r.picture, err = newBuffer(len(r.out.Pix), "pixels"); err != nil {
+		return nil, err
 	}
-	closers = append(closers, picture.Close)
-	params := []uint32{uint32(width), uint32(height), uint32(factor), 0}
+	params, err := newBuffer(4*4, "parameters")
+	if err != nil {
+		return nil, err
+	}
+	opaqueWord := uint32(0)
 	if opaque {
-		params[3] = 1
+		opaqueWord = 1
 	}
-	paramBuffer, err := device.NewBuffer(uint64(len(params) * 4))
+	if err := writeParams(params, uint32(width), uint32(height), uint32(factor), opaqueWord); err != nil {
+		return nil, fmt.Errorf("jabcode: write GPU diagnostic picture parameters: %w", err)
+	}
+	if err := dispatch(prepare, gpuCanvasWorkgroups(r.out.Rect.Dx(), r.out.Rect.Dy()), source, r.picture, params); err != nil {
+		return nil, err
+	}
+	if pictures == nil {
+		if err := recorder.Download(r.picture, 0, r.out.Pix); err != nil {
+			return nil, fmt.Errorf("jabcode: record GPU diagnostic picture download: %w", err)
+		}
+		return r, nil
+	}
+
+	digestKernel, err := kernels.diagPictureDigest()
 	if err != nil {
-		return nil, release, fmt.Errorf("jabcode: allocate GPU diagnostic picture parameters: %w", err)
+		return nil, err
 	}
-	closers = append(closers, paramBuffer.Close)
-	bindings, err := kernel.NewBindings(
-		vulki.BindBuffer(0, source),
-		vulki.BindBuffer(1, picture),
-		vulki.BindBuffer(2, paramBuffer),
-	)
+	words := r.out.Rect.Dx() * r.out.Rect.Dy()
+	digest, err := newBuffer(gpuDiagDigestBytes, "digest")
 	if err != nil {
-		return nil, release, fmt.Errorf("jabcode: bind GPU diagnostic picture: %w", err)
+		return nil, err
 	}
-	closers = append(closers, bindings.Close)
-	// The parameters are written by the device's own fill commands, so
-	// preparing a picture crosses the bus only with the picture.
-	fills := make([]vulki.FillRegion, len(params))
-	for i, value := range params {
-		fills[i] = vulki.FillRegion{Buffer: paramBuffer, Offset: uint64(i * 4), Size: 4, Value: value}
+	digestParams, err := newBuffer(4, "digest parameters")
+	if err != nil {
+		return nil, err
 	}
-	if err := recorder.FillRegions(fills...); err != nil {
-		return nil, release, fmt.Errorf("jabcode: write GPU diagnostic picture parameters: %w", err)
+	if err := recorder.Fill(digest, 0, uint64(gpuDiagDigestBytes), 0); err != nil {
+		return nil, fmt.Errorf("jabcode: clear GPU diagnostic picture digest: %w", err)
 	}
-	if err := recorder.Barrier(paramBuffer, source); err != nil {
-		return nil, release, fmt.Errorf("jabcode: synchronize GPU diagnostic picture inputs: %w", err)
+	if err := writeParams(digestParams, uint32(words)); err != nil {
+		return nil, fmt.Errorf("jabcode: write GPU diagnostic picture digest parameters: %w", err)
 	}
-	if err := recorder.Dispatch(kernel, bindings, gpuCanvasWorkgroups(out.Rect.Dx(), out.Rect.Dy())); err != nil {
-		return nil, release, fmt.Errorf("jabcode: dispatch GPU diagnostic picture: %w", err)
+	groups := min((words+gpuDiagDigestWorkgroup-1)/gpuDiagDigestWorkgroup, gpuDiagDigestGroups)
+	if err := recorder.Barrier(digest); err != nil {
+		return nil, fmt.Errorf("jabcode: synchronize GPU diagnostic picture digest: %w", err)
 	}
-	if err := recorder.Barrier(picture); err != nil {
-		return nil, release, fmt.Errorf("jabcode: synchronize GPU diagnostic picture: %w", err)
+	if err := dispatch(digestKernel, vulki.Workgroups{X: uint32(groups), Y: 1, Z: 1}, r.picture, digest, digestParams); err != nil {
+		return nil, err
 	}
-	if err := recorder.Download(picture, 0, out.Pix); err != nil {
-		return nil, release, fmt.Errorf("jabcode: record GPU diagnostic picture download: %w", err)
+	r.digest = make([]byte, gpuDiagDigestBytes)
+	phaseprobe.Count("download.diag_picture_digest", len(r.digest))
+	if err := recorder.Download(digest, 0, r.digest); err != nil {
+		return nil, fmt.Errorf("jabcode: record GPU diagnostic picture digest download: %w", err)
 	}
-	return out, release, nil
+	return r, nil
 }
+
+// gpuDiagDigestBytes is a picture digest's size: one 32-bit word per lane.
+const gpuDiagDigestBytes = 4 * len(diagPictureKey{}.digest)
 
 // composeThresholdMasks draws packed binarizer masks as the RGB picture
 // `--diag` writes, each channel's mask in its own colour, on the device.
+// pictures, where set, holds the read's downloaded pictures.
 func composeThresholdMasks(
 	device *vulki.Device,
 	kernels *gpuDecodeKernels,
 	masks *vulki.Buffer,
 	width, height int,
+	pictures *DiagPictures,
 ) (*image.NRGBA, error) {
 	kernel, err := kernels.diagThresholdComposite()
 	if err != nil {
@@ -1057,16 +1154,17 @@ func composeThresholdMasks(
 	if err := recorder.Barrier(picture); err != nil {
 		return nil, fmt.Errorf("jabcode: synchronize GPU threshold picture: %w", err)
 	}
-	out, release, err := recordDiagPicture(device, kernels, recorder, picture, width, height, false)
+	out, err := recordDiagPicture(
+		device, kernels, recorder, picture, width, height, false, pictures, "download.diag_pass_thresholds",
+	)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	phaseprobe.Count("download.diag_pass_thresholds", len(out.Pix))
+	defer out.release()
 	if err := submitAndWait(recorder); err != nil {
 		return nil, fmt.Errorf("jabcode: compose GPU threshold masks: %w", err)
 	}
-	return out, nil
+	return out.finish()
 }
 
 func (capture *gpuPassCapture) close() {
