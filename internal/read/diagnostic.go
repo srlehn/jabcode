@@ -101,6 +101,24 @@ func (a *DiagnosticAttempt) wants(stage string) bool {
 	return a.wantImage == nil || a.wantImage(stage)
 }
 
+// FinderOverlayPass returns the pass a batched attempt draws family's finder
+// overlay from, and names it after: the last pass the device prepared that
+// searched family, or -1 if none did. A pass the retry schedule skipped
+// searched the masks an earlier pass left, so it holds no evidence of its own.
+func (a *DiagnosticAttempt) FinderOverlayPass(family detect.FinderFamily) int {
+	for i := min(len(a.Detector.Passes), len(a.DetectorTrace.FinderPasses)) - 1; i >= 0; i-- {
+		trace := a.DetectorTrace.FinderPasses[i]
+		ran := trace.Families.Has(family)
+		if family == detect.FinderFamilyBSI {
+			_, ran = a.Detector.Passes[i].BSIFamilyStats()
+		}
+		if ran && !trace.Skipped {
+			return i
+		}
+	}
+	return -1
+}
+
 // DiagnosticSecondary records one docked-secondary sample and decode result.
 type DiagnosticSecondary struct {
 	HostIndex      int

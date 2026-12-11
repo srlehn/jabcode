@@ -1101,21 +1101,18 @@ func recordBatchDiagnostics(
 	drawFinders := func(name string, family detect.FinderFamily, quad []detect.FinderPattern) {
 		drawOverlay(name, "finders", func(s *overlay.Segments) {
 			find := overlay.Finders{Quad: quad, Final: finalOf(family)}
-			for i := len(passes) - 1; i >= 0; i-- {
+			if i := detail.FinderOverlayPass(family); i >= 0 {
 				pass := passes[i]
-				stats, ran := pass.Stats.FinderFamilyPassStats, pass.Trace.Families.Has(family)
+				stats := pass.Stats.FinderFamilyPassStats
 				if family == detect.FinderFamilyBSI {
-					stats, ran = pass.Stats.BSIFamilyStats()
+					stats, _ = pass.Stats.BSIFamilyStats()
 				}
-				if ran {
-					find.Quad = pass.Trace.Finders[family]
-					find.Stats, find.Cands = stats.Scans, stats.Candidates
-					for _, scan := range pass.Trace.Scans {
-						if scan.Family == family {
-							find.Scans = append(find.Scans, scan)
-						}
+				find.Quad = pass.Trace.Finders[family]
+				find.Stats, find.Cands = stats.Scans, stats.Candidates
+				for _, scan := range pass.Trace.Scans {
+					if scan.Family == family {
+						find.Scans = append(find.Scans, scan)
 					}
-					break
 				}
 			}
 			overlay.DrawFinders(s, find)

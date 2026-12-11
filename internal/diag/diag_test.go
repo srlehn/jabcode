@@ -77,6 +77,27 @@ func TestTraceRenderingSuffixesRepeatedPassLabels(t *testing.T) {
 	}
 }
 
+func TestBatchedFinderOverlayNamesTheLastPreparedPass(t *testing.T) {
+	families := detect.FinderFamilyCurrent.Mask()
+	trace := &read.DiagnosticTrace{Attempts: []read.DiagnosticAttempt{{
+		Batched: true,
+		Detector: detect.DetectorStats{Passes: []detect.FinderPassStats{
+			{Label: "raw"}, {Label: "print sharp"},
+		}},
+		DetectorTrace: detect.DetectorTrace{FinderPasses: []detect.FinderPassTrace{
+			{Families: families}, {Families: families, Skipped: true},
+		}},
+		Overlays: map[string]image.Image{"finders": image.NewNRGBA(image.Rect(0, 0, 8, 8))},
+	}}}
+	if got := trace.Attempts[0].FinderOverlayPass(detect.FinderFamilyCurrent); got != 0 {
+		t.Fatalf("overlay drawn from pass %d, want the prepared pass 0", got)
+	}
+	names := renderedImageNames(t, trace)
+	if !containsImageStage(names, "_raw_finders.png") || containsImageStage(names, "_print_sharp_finders.png") {
+		t.Errorf("finder overlay is not named after the last prepared pass; names=%v", names)
+	}
+}
+
 func TestBatchedFinderPassPrintsCapturedStatistics(t *testing.T) {
 	trace := &read.DiagnosticTrace{Attempts: []read.DiagnosticAttempt{{
 		Batched: true,

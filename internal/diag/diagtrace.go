@@ -147,19 +147,30 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 				s.save("threshold_masks", attempt.PassThresholds[i])
 			}
 		}
-		// One finder overlay per route, from the pass the attempt ended on. The
-		// retry passes differ only in preprocessing, and emitting the overlay for
-		// each turns a single read into hundreds of full-frame images. Suppressed
-		// passes are named in the report rather than dropped silently, because
-		// their candidate sets do differ and an investigation may want them.
-		if i != len(attempt.Detector.Passes)-1 {
-			diagLogf(w, "  %s finder overlay not written; only the stage an attempt ends on is drawn", pass.Label)
+		// One finder overlay per route and family, from the pass the attempt
+		// ended on. The retry passes differ only in preprocessing, and emitting
+		// the overlay for each turns a single read into hundreds of full-frame
+		// images. Suppressed passes are named in the report rather than dropped
+		// silently, because their candidate sets do differ and an investigation
+		// may want them.
+		if attempt.Batched {
+			// The device drew a batched attempt's overlays over its own frame,
+			// each from the last pass it prepared for that family.
+			current := i == attempt.FinderOverlayPass(detect.FinderFamilyCurrent)
+			bsi := i == attempt.FinderOverlayPass(detect.FinderFamilyBSI)
+			if current {
+				s.saveOverlay("finders", attempt.Overlays, "finders")
+			}
+			if bsi {
+				s.withPrefix("bsi_").saveOverlay("finders", attempt.Overlays, "bsi_finders")
+			}
+			if !current && !bsi {
+				diagLogf(w, "  %s finder overlay not written; only each family's last prepared pass is drawn", pass.Label)
+			}
 			continue
 		}
-		// The device drew a batched attempt's overlays over its own frame.
-		if attempt.Batched {
-			s.saveOverlay("finders", attempt.Overlays, "finders")
-			s.withPrefix("bsi_").saveOverlay("finders", attempt.Overlays, "bsi_finders")
+		if i != len(attempt.Detector.Passes)-1 {
+			diagLogf(w, "  %s finder overlay not written; only the stage an attempt ends on is drawn", pass.Label)
 			continue
 		}
 		// The sampled quad belongs to exactly one signature, so it is drawn on
