@@ -409,12 +409,31 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 			if degrees := decoded.Detector.PublishedScanDegrees(detect.FinderFamilyCurrent); degrees != 0 {
 				t.Fatalf("published scan angle = %g, want the row scan", degrees)
 			}
+			// A retry the device's schedule skipped reports neither images nor
+			// counters, since everything it holds is an earlier pass's.
+			var skipped []int
 			for i := range passes {
 				input, thresholds := decoded.PassInputs[i], decoded.PassThresholds[i]
+				if decoded.DetectorTrace.FinderPasses[i].Skipped {
+					skipped = append(skipped, i)
+					if pass := decoded.Detector.Passes[i]; input != nil || thresholds != nil ||
+						pass.RawHits != 0 || len(pass.Scans) != 0 {
+						t.Fatalf("skipped pass %d reports input %t, thresholds %t, %d hits and %d scans", i,
+							input != nil, thresholds != nil, pass.RawHits, len(pass.Scans))
+					}
+					continue
+				}
 				if (input != nil) != tc.crossed["input"] || (thresholds != nil) != tc.crossed["threshold_masks"] {
 					t.Fatalf("pass %d input %t thresholds %t, want %t and %t", i,
 						input != nil, thresholds != nil, tc.crossed["input"], tc.crossed["threshold_masks"])
 				}
+			}
+			// Which passes the read weighs depends on the compiled families. Where
+			// it weighs the scheduled retries, the device prepares the average
+			// retry on this symbol and skips the retries after it: the case where
+			// a skipped pass would otherwise report the masks a populated one left.
+			if len(skipped) != 0 && skipped[0] < 2 || passes > 2 && len(skipped) == 0 {
+				t.Fatalf("skipped passes %v of %d, want the scheduled retries only", skipped, passes)
 			}
 			for _, name := range tc.overlays {
 				if decoded.Overlays[name] == nil {
@@ -451,6 +470,7 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				"download.diag_finder_summaries":  true,
 				"download.diag_finder_candidates": true,
 				"download.diag_finder_rejections": true,
+				"download.diag_pass_prepared":     true,
 				"download.diag_secondary_records": true,
 				"download.diag_secondary_grid":    true,
 			}

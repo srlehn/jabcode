@@ -125,23 +125,27 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		if passTokens[token] > 1 {
 			token += fmt.Sprintf("%02d", passTokens[token])
 		}
-		logFinderPass(w, fmt.Sprintf("attempt %d %s", index, pass.Label), pass, passTrace.Families)
 		s := sink.withPrefix(token + "_")
-		if i < len(attempt.DetectorTrace.PassInputs) {
-			if !s.skipStage("input") {
-				s.save("input", diagBitmapImage(attempt.DetectorTrace.PassInputs[i]))
+		if passTrace.Skipped {
+			diagLogf(w, "pass attempt %d %s: not prepared; the device's retry schedule skipped it", index, pass.Label)
+		} else {
+			logFinderPass(w, fmt.Sprintf("attempt %d %s", index, pass.Label), pass, passTrace.Families)
+			if i < len(attempt.DetectorTrace.PassInputs) {
+				if !s.skipStage("input") {
+					s.save("input", diagBitmapImage(attempt.DetectorTrace.PassInputs[i]))
+				}
 			}
-		}
-		// The device prepared a batched pass's input as it is written.
-		if i < len(attempt.PassInputs) && !s.skipStage("input") {
-			s.save("input", attempt.PassInputs[i])
-		}
-		if i < len(attempt.DetectorTrace.PassChannels) {
-			s.saveThresholdMasks("threshold_masks", attempt.DetectorTrace.PassChannels[i])
-		}
-		// The device composed a batched pass's masks as saveThresholdMasks does.
-		if i < len(attempt.PassThresholds) && !s.skipStage("threshold_masks") {
-			s.save("threshold_masks", attempt.PassThresholds[i])
+			// The device prepared a batched pass's input as it is written.
+			if i < len(attempt.PassInputs) && !s.skipStage("input") {
+				s.save("input", attempt.PassInputs[i])
+			}
+			if i < len(attempt.DetectorTrace.PassChannels) {
+				s.saveThresholdMasks("threshold_masks", attempt.DetectorTrace.PassChannels[i])
+			}
+			// The device composed a batched pass's masks as saveThresholdMasks does.
+			if i < len(attempt.PassThresholds) && !s.skipStage("threshold_masks") {
+				s.save("threshold_masks", attempt.PassThresholds[i])
+			}
 		}
 		// One finder overlay per route, from the pass the attempt ended on. The
 		// retry passes differ only in preprocessing, and emitting the overlay for

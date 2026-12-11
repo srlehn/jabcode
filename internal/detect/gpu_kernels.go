@@ -688,6 +688,7 @@ func (set *gpuDecodeKernels) diagnosticFinderChainDirectional() (*vulki.Kernel, 
 		"const REJECT_COUNT: u32 = %du;\n"+
 			"const REJECT_PASS: u32 = %du;\n"+
 			"const REJECT_ANGLE: u32 = %du;\n"+
+			"const REJECT_PREPARED: u32 = %du;\n"+
 			"const REJECT_HEADER: u32 = %du;\n"+
 			"const REJECT_BUCKET_COUNT: u32 = %du;\n"+
 			"const REJECT_BUCKET_KEEP: u32 = %du;\n"+
@@ -695,7 +696,7 @@ func (set *gpuDecodeKernels) diagnosticFinderChainDirectional() (*vulki.Kernel, 
 			"const REJECT_SAMPLE_WORDS: u32 = %du;\n"+
 			"const REJECT_CAPACITY: u32 = %du;\n"+
 			"const REJECT_GRID: u32 = %du;\n",
-		gpuDiagRejectCount, gpuDiagRejectPass, gpuDiagRejectAngle, gpuDiagRejectHeader,
+		gpuDiagRejectCount, gpuDiagRejectPass, gpuDiagRejectAngle, gpuDiagRejectPrepared, gpuDiagRejectHeader,
 		gpuDiagRejectBucketCount, maxRejectionSamplesPerCell,
 		gpuDiagRejectSampleBase, gpuDiagRejectSampleWords, maxRejectionSamples, rejectGridSide,
 	)

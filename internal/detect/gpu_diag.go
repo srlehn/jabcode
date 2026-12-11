@@ -191,11 +191,16 @@ func (resident *gpuResidentBinarizer) DrawOverlay(
 // The historical family's docked-secondary queue samples every secondary into
 // the same working grid, so the capture keeps a record of each secondary the
 // queue starts, with the grids it sampled for it.
+//
+// A retry the device's schedule skips dispatches nothing and leaves in place
+// the filter output and masks the pass would have replaced, so the capture
+// keeps each pass's preparation word as the schedule wrote it.
 type gpuPassCapture struct {
 	device        *vulki.Device
 	kernels       *gpuDecodeKernels
 	images        BatchImages
 	width, height int
+	prepared      *vulki.Buffer
 	inputs        [maxFinderPreparedPasses]*vulki.Buffer
 	masks         [maxFinderPreparedPasses]*vulki.Buffer
 	finderStats   [maxFinderPreparedPasses]*vulki.Buffer
@@ -216,7 +221,8 @@ const (
 	gpuDiagRejectCount       = int(FinderStageCount)
 	gpuDiagRejectPass        = gpuDiagRejectCount + 1
 	gpuDiagRejectAngle       = gpuDiagRejectPass + 1
-	gpuDiagRejectHeader      = gpuDiagRejectAngle + 1
+	gpuDiagRejectPrepared    = gpuDiagRejectAngle + 1
+	gpuDiagRejectHeader      = gpuDiagRejectPrepared + 1
 	gpuDiagRejectBucketCount = gpuDiagRejectHeader + maxRejectionSamples
 	gpuDiagRejectSampleBase  = gpuDiagRejectBucketCount + maxRejectionSamples
 	gpuDiagRejectSampleWords = 16
@@ -251,6 +257,10 @@ func (capture *gpuPassCapture) prepareFinderRejections(
 	}
 	if err := recorder.Fill(capture.rejects, uint64(gpuDiagRejectAngle*4), 4, uint32(degrees)); err != nil {
 		return fmt.Errorf("jabcode: label GPU finder rejection direction: %w", err)
+	}
+	// record has kept whether the pass was prepared before any of its lanes run.
+	if err := recorder.Copy(capture.rejects, uint64(gpuDiagRejectPrepared*4), capture.prepared, uint64(pass*4), 4); err != nil {
+		return fmt.Errorf("jabcode: label GPU finder rejection preparation: %w", err)
 	}
 	return recorder.Barrier(capture.rejects)
 }
@@ -859,15 +869,31 @@ func (capture *gpuPassCapture) maskBytes() uint64 {
 	return uint64(((capture.width*capture.height + 7) / 8) * 4)
 }
 
-// record copies aside the pass's input and masks the capture writes, before
-// the next pass replaces them.
+// record copies aside whether the pass was prepared, from the binarizer
+// parameters its retry selection wrote, and the pass's input and masks the
+// capture writes, before the next pass replaces them. The first pass binarizes
+// the balanced frame unconditionally.
 func (capture *gpuPassCapture) record(
 	recorder *vulki.Recorder,
 	pass int,
-	input, masks *vulki.Buffer,
+	input, masks, params *vulki.Buffer,
 ) error {
 	if pass < 0 || pass >= maxFinderPreparedPasses {
 		return fmt.Errorf("jabcode: GPU pass capture has no pass %d", pass)
+	}
+	if capture.prepared == nil {
+		buffer, err := capture.device.NewBuffer(maxFinderPreparedPasses * 4)
+		if err != nil {
+			return fmt.Errorf("jabcode: allocate GPU pass preparation capture: %w", err)
+		}
+		capture.prepared = buffer
+	}
+	if pass == 0 {
+		if err := recorder.Fill(capture.prepared, 0, 4, 1); err != nil {
+			return fmt.Errorf("jabcode: capture GPU pass preparation: %w", err)
+		}
+	} else if err := recorder.Copy(capture.prepared, uint64(pass*4), params, gpuBinarizerRetryActiveOffset, 4); err != nil {
+		return fmt.Errorf("jabcode: capture GPU pass preparation: %w", err)
 	}
 	keep := func(kept **vulki.Buffer, source *vulki.Buffer, size uint64, what string) error {
 		if *kept == nil {
@@ -896,6 +922,26 @@ func (capture *gpuPassCapture) record(
 		}
 	}
 	return nil
+}
+
+// preparedPasses returns the set of passes the device prepared, bit n for
+// pass n.
+func (capture *gpuPassCapture) preparedPasses() (uint32, error) {
+	if capture.prepared == nil {
+		return 0, nil
+	}
+	var words [maxFinderPreparedPasses * 4]byte
+	phaseprobe.Count("download.diag_pass_prepared", len(words))
+	if err := capture.prepared.Download(words[:]); err != nil {
+		return 0, fmt.Errorf("jabcode: download GPU pass preparation: %w", err)
+	}
+	var prepared uint32
+	for pass := range maxFinderPreparedPasses {
+		if binary.LittleEndian.Uint32(words[pass*4:]) != 0 {
+			prepared |= 1 << pass
+		}
+	}
+	return prepared, nil
 }
 
 // input downloads one captured pass's input as the picture `--diag` writes.
@@ -1173,6 +1219,9 @@ func composeThresholdMasks(
 }
 
 func (capture *gpuPassCapture) close() {
+	if capture.prepared != nil {
+		_ = capture.prepared.Close()
+	}
 	if capture.rejectBinding != nil {
 		_ = capture.rejectBinding.Close()
 	}

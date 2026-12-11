@@ -865,7 +865,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				input = preparer.descreenFiltered
 			}
 			if err := capture.record(
-				recorder, int(pass), input, resident.binarizer.packedMasks,
+				recorder, int(pass), input, resident.binarizer.packedMasks, resident.binarizer.params,
 			); err != nil {
 				return err
 			}

@@ -5,6 +5,8 @@ fn rejection_mix(seed: u32, value: u32) -> u32 {
 }
 
 fn note_finder_rejection(rejection: FinderReject) {
+    // A pass the retry schedule skipped walks masks an earlier pass left.
+    if atomicLoad(&finder_rejections[REJECT_PREPARED]) == 0u { return; }
     atomicAdd(&finder_rejections[rejection.stage], 1u);
     let pass = atomicLoad(&finder_rejections[REJECT_PASS]);
     let base = atomicLoad(&finder_rejections[REJECT_ANGLE]);

@@ -2199,6 +2199,10 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 	}
 	if capture != nil {
 		weighed := state.Admitted | batch.Second.Admitted
+		prepared, err := capture.preparedPasses()
+		if err != nil {
+			return nil, batch, diag, nil, err
+		}
 		for pass := range maxFinderPreparedPasses {
 			if weighed&(1<<pass) == 0 {
 				continue
@@ -2210,6 +2214,15 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			}
 			if batch.Second.Admitted&(1<<pass) != 0 {
 				admitted |= FinderFamilyBSI.Mask()
+			}
+			// An admitted family still traverses a skipped pass, over the masks
+			// an earlier pass left, so its counters and images are not this
+			// pass's.
+			if prepared&(1<<pass) == 0 {
+				record.Stats.Label = finderPreparedPassLabel(pass)
+				record.Trace = FinderPassTrace{Families: admitted, Skipped: true}
+				diag.Passes = append(diag.Passes, record)
+				continue
 			}
 			if record, err = capture.readFinderPass(pass, admitted); err != nil {
 				return nil, batch, diag, nil, err

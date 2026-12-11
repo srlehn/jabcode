@@ -560,6 +560,9 @@ type FinderPassTrace struct {
 	Families FinderFamilySet
 	Finders  [finderFamilyCount][]FinderPattern
 	Scans    []FinderScanTrace
+	// Skipped marks a batched retry pass the device's schedule did not
+	// prepare. It has no input, masks or counters of its own.
+	Skipped bool
 }
 
 // FinderScanTrace is one scan direction's selected quad. The sweep reuses its
