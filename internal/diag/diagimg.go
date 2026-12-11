@@ -50,7 +50,9 @@ type diagImageSink struct {
 // diagImageFiles encodes a run's pictures off the report's goroutine, at most
 // one per processor at a time, and encodes a picture equal to an earlier one
 // only once. Each picture is encoded alone and deterministically, so the
-// files are the bytes a serial run writes, whatever the schedule.
+// files are the bytes a serial run writes, whatever the schedule. A file is
+// opened only once its bytes are ready, under the same bound, so the pictures
+// waiting to be encoded hold no descriptors.
 type diagImageFiles struct {
 	slots chan struct{}
 	group sync.WaitGroup
@@ -77,8 +79,8 @@ func newDiagImageFiles() *diagImageFiles {
 	}
 }
 
-// write encodes img into f in the background and closes f.
-func (files *diagImageFiles) write(f *os.File, img image.Image) {
+// write encodes img into the file at path in the background.
+func (files *diagImageFiles) write(path string, img image.Image) {
 	files.group.Go(func() {
 		files.slots <- struct{}{}
 		picture := detect.DiagDownscale(img)
@@ -95,14 +97,13 @@ func (files *diagImageFiles) write(f *os.File, img image.Image) {
 		<-encoding.done
 		err := encoding.err
 		if err == nil {
-			_, err = f.Write(encoding.data)
-		}
-		if closeErr := f.Close(); err == nil {
-			err = closeErr
+			files.slots <- struct{}{}
+			err = os.WriteFile(path, encoding.data, 0o666)
+			<-files.slots
 		}
 		if err != nil {
 			files.mu.Lock()
-			files.failures = append(files.failures, fmt.Sprintf("diag images: encode %s: %v", f.Name(), err))
+			files.failures = append(files.failures, fmt.Sprintf("diag images: write %s: %v", path, err))
 			files.mu.Unlock()
 		}
 	})
@@ -344,14 +345,9 @@ func (s *diagImageSink) save(name string, img image.Image) {
 		return
 	}
 	path := filepath.Join(s.dir, filename)
-	f, err := os.Create(path)
-	if err != nil {
-		diagLogf(s.w, "diag images: %v", err)
-		return
-	}
 	// The line keeps its place in the report; a picture that then fails to
 	// encode or write is reported once the run's pictures are written.
-	s.files.write(f, img)
+	s.files.write(path, img)
 	diagLogf(s.w, "diag image written: %s", path)
 }
 
