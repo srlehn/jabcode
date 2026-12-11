@@ -70,6 +70,54 @@ func TestEmptyGPUPrimaryBatchIsDecisiveOnlyWhereWeighed(t *testing.T) {
 	}
 }
 
+func TestStreamReadsCompleteMessageFromUnweighedCurrentBatch(t *testing.T) {
+	const payload = "a"
+	data := appendMessageBits(nil, 28, 5) // latch lowercase
+	data = appendMessageBits(data, 1, 5)
+	data = append(data, 0, 0, 0, 0, 1) // no docked symbols, then the metadata flag
+	direct := detect.PrimaryBatchAttempt{
+		Variant: wire.ISO23634,
+		Side:    image.Pt(21, 21),
+		Result: core.PrimaryDeviceResult{
+			Metadata: core.PrimaryMetadata{
+				NC: 2, Colors: 8, SideVersion: image.Pt(1, 1),
+				Palette: make([]byte, 8*3*spec.PaletteCopies(8)),
+			},
+			Payload:   data,
+			PayloadOK: true,
+			Evidence:  admittedBatchEvidence(0),
+		},
+	}
+	failed := direct
+	failed.Slot = 1
+	failed.Result.PayloadOK = false
+	wanted := detect.FinderFamilyCurrent.Mask() | detect.FinderFamilyBSI.Mask()
+	for _, tc := range []struct {
+		name     string
+		attempts []detect.PrimaryBatchAttempt
+		decoded  bool
+	}{
+		{"complete message", []detect.PrimaryBatchAttempt{failed, direct}, true},
+		{"no complete message", []detect.PrimaryBatchAttempt{failed}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read := streamDeviceRead{unjudged: wanted}
+			batch := detect.PrimaryBatch{Attempts: tc.attempts}
+			if !read.readCurrentBatch(&detect.PrimaryDetector{}, batch, wire.ISO23634.Mask()) {
+				t.Fatal("an unweighed current batch fell through to the historical batch")
+			}
+			if tc.decoded {
+				if read.data == nil || string(read.data.Data) != payload ||
+					read.unjudged != 0 || !read.f.located || read.f.attempt != direct.GridKey() {
+					t.Fatalf("complete message did not finish the level: %+v", read)
+				}
+			} else if read.data != nil || read.unjudged != wanted || read.sampled {
+				t.Fatalf("incomplete result must leave the level to the host locate: %+v", read)
+			}
+		})
+	}
+}
+
 // TestLevelLocateAfterBatchNeverKeepsTheCurrentFamily pins the seam that keeps
 // the finder fold retired. The device locate must never be handed the current
 // family again: its directional sweeps materialize now that the fold which

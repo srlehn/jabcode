@@ -533,18 +533,7 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 		d, batch, _, err := session.ReplayLevelBatch(
 			level, current[:count], nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect,
 		)
-		if err != nil || d == nil || !batch.Weighed {
-			return read
-		}
-		read.unjudged &^= detect.FinderFamilyCurrent.Mask()
-		if data, _, _, _ := decodeGPUPrimaryBatch(
-			d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent,
-		); data != nil {
-			read.data, read.unjudged = data, 0
-			return read
-		}
-		read.keepSampled(batch.Attempts, detect.FinderFamilyCurrent)
-		if read.sampled {
+		if err != nil || d == nil || read.readCurrentBatch(d, batch, capabilities) {
 			return read
 		}
 	}
@@ -567,6 +556,26 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 		read.keepSampled(batch.Second.Attempts, detect.FinderFamilyBSI)
 	}
 	return read
+}
+
+// readCurrentBatch reports whether the level can stop before the historical
+// batch. A complete message can finish the level even with incomplete scan
+// coverage. Without a message, incomplete coverage goes to the host locate.
+func (read *streamDeviceRead) readCurrentBatch(
+	d *detect.PrimaryDetector, batch detect.PrimaryBatch, capabilities wire.Capabilities,
+) (stop bool) {
+	if data, _, _, _ := decodeGPUPrimaryBatch(
+		d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent,
+	); data != nil {
+		read.data, read.unjudged = data, 0
+		return true
+	}
+	if !batch.Weighed {
+		return true
+	}
+	read.unjudged &^= detect.FinderFamilyCurrent.Mask()
+	read.keepSampled(batch.Attempts, detect.FinderFamilyCurrent)
+	return read.sampled
 }
 
 // keepSampled retains the first symbol a family's batch sampled, the one the
