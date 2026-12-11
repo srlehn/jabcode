@@ -293,17 +293,35 @@ func (capture *gpuPassCapture) recordGrid(
 // collectBatchSamples downloads what the report needs of each listed attempt
 // of both families: the grid it was read from, the alignment search beside
 // each current-family direct attempt, and the channel offsets of each
-// print-detected direct attempt's geometry.
+// print-detected direct attempt's geometry. Direct attempts at the same
+// family and geometry share one captured grid.
 func collectBatchSamples(capture *gpuPassCapture, diag *BatchDiagnostics, attempts []PrimaryBatchAttempt) error {
 	type geometryKey struct {
 		family   FinderFamily
 		geometry int
 	}
+	type gridKey struct {
+		geometryKey
+		side image.Point
+	}
+	directGrids := make(map[gridKey]*core.Bitmap)
 	offsets := make(map[geometryKey][3]core.PointF)
 	for _, attempt := range attempts {
-		grid, err := capture.grid(attempt)
-		if err != nil {
-			return err
+		at := geometryKey{attempt.Family, attempt.Geometry}
+		key := gridKey{at, attempt.Side}
+		var grid *core.Bitmap
+		if !attempt.AlignmentRetry {
+			grid = directGrids[key]
+		}
+		if grid == nil {
+			var err error
+			grid, err = capture.grid(attempt)
+			if err != nil {
+				return err
+			}
+			if !attempt.AlignmentRetry {
+				directGrids[key] = grid
+			}
 		}
 		if diag.Grids == nil {
 			diag.Grids = make(map[BatchGridKey]*core.Bitmap)
@@ -330,9 +348,9 @@ func collectBatchSamples(capture *gpuPassCapture, diag *BatchDiagnostics, attemp
 		if !attempt.PrintDetected {
 			continue
 		}
-		at := geometryKey{attempt.Family, attempt.Geometry}
 		delta, have := offsets[at]
 		if !have {
+			var err error
 			if delta, err = capture.channelOffsets(attempt.Family, attempt.Geometry); err != nil {
 				return err
 			}

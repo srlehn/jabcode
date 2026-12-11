@@ -40,6 +40,7 @@ func TestBatchSampleReportsTheAlignmentRetryThatDecoded(t *testing.T) {
 	for _, published := range []detect.PrimaryBatchAttempt{aligned, direct} {
 		var f finding
 		f.locateFromBatch(published, detect.FinderFamilyCurrent)
+		f.payload = &Message{}
 		detail := &DiagnosticAttempt{}
 		recordBatchSample(detail, []detect.PrimaryBatchAttempt{direct, aligned}, diagnostics, &f, wire.ISO23634.Mask())
 		if detail.Sampled != diagnostics.Grids[direct.GridKey()] {
@@ -58,5 +59,36 @@ func TestBatchSampleReportsTheAlignmentRetryThatDecoded(t *testing.T) {
 	}
 	if diagnostics.Alignments[aligned.GridKey()].Matrix != nil {
 		t.Fatal("the report wrote its matrix into the batch's own trace")
+	}
+}
+
+func TestFailedBatchSampleReportsBothWireInterpretations(t *testing.T) {
+	capabilities := wire.ISO23634.Mask() | wire.CurrentC.Mask()
+	variants, count := currentObservationVariants(capabilities)
+	if count != 2 {
+		t.Skip("requires both current-family wire interpretations")
+	}
+	side := image.Pt(21, 21)
+	grid := core.NewBitmap(side.X, side.Y, 4)
+	diagnostics := detect.BatchDiagnostics{Grids: make(map[detect.BatchGridKey]*core.Bitmap)}
+	attempts := make([]detect.PrimaryBatchAttempt, count)
+	for slot, variant := range variants[:count] {
+		attempt := detect.PrimaryBatchAttempt{
+			Family: detect.FinderFamilyCurrent, Variant: variant, Side: side, Slot: slot,
+		}
+		attempts[slot] = attempt
+		diagnostics.Grids[attempt.GridKey()] = grid
+	}
+	var f finding
+	publishBatchGeometry(&f, attempts, detect.FinderFamilyCurrent)
+	detail := &DiagnosticAttempt{}
+	recordBatchSample(detail, attempts, diagnostics, &f, capabilities)
+	if len(detail.Primary) != count {
+		t.Fatalf("reported %d primary walks, want %d", len(detail.Primary), count)
+	}
+	for slot, variant := range variants[:count] {
+		if got := detail.Primary[slot].Symbol.WireVariant; got != variant {
+			t.Errorf("wire interpretation %d = %v, want %v", slot, got, variant)
+		}
 	}
 }

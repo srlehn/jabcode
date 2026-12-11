@@ -1150,8 +1150,8 @@ func AlignmentImageName(index int) string {
 // the staged route made of the same device sample. A variant whose direct
 // sample does not decode reports the alignment search the device ran for it
 // and walks its resample, as the staged route's fallback did. The walk ends at
-// the published attempt. The interpretation only fills the report. It reports
-// whether the channel offsets were measured.
+// the published message's slot, or covers every variant if the batch found
+// only geometry. It reports whether the channel offsets were measured.
 func recordBatchSample(
 	detail *DiagnosticAttempt,
 	attempts []detect.PrimaryBatchAttempt,
@@ -1213,13 +1213,14 @@ func recordBatchSample(
 		symbol := base
 		symbol.WireVariant = variant
 		decoded := decodePrimaryAttempt(host, grid, &symbol, detail, nil) == core.Success
-		if !decoded {
-			slot := attempts[direct].Slot
-			decoded = walkBatchAlignment(host, detail, &symbol, attempts, diagnostics, slot,
-				published.AlignmentRetry && slot == published.Slot)
+		slot := attempts[direct].Slot
+		winner := f.payload != nil && slot == published.Slot
+		publishedRetry := winner && published.AlignmentRetry
+		if !decoded || publishedRetry {
+			walkBatchAlignment(host, detail, &symbol, attempts, diagnostics, slot, publishedRetry)
 		}
 		normalizeCurrentVariant(&symbol, detail, capabilities, traceStart)
-		if decoded || attempts[direct].Slot == published.Slot {
+		if winner {
 			return offsets
 		}
 	}
@@ -1230,7 +1231,7 @@ func recordBatchSample(
 // direct attempt in slot, once the host's walk of that attempt's sample has
 // failed with its side version read, and walks the resample where the search
 // produced one. The resample the read published is reported whatever the
-// host read. It reports whether the resample decoded.
+// host read.
 func walkBatchAlignment(
 	host *detect.PrimaryDetector,
 	detail *DiagnosticAttempt,
@@ -1239,16 +1240,16 @@ func walkBatchAlignment(
 	diagnostics detect.BatchDiagnostics,
 	slot int,
 	published bool,
-) bool {
+) {
 	sv := symbol.Meta.SideVersion
 	read := sv.X >= 1 && sv.X <= spec.MaxSideVersion && sv.Y >= 1 && sv.Y <= spec.MaxSideVersion
 	if !read && !published {
-		return false
+		return
 	}
 	key := detect.BatchGridKey{Family: detect.FinderFamilyCurrent, Slot: slot, AlignmentRetry: true}
 	searched := diagnostics.Alignments[key]
 	if searched == nil {
-		return false
+		return
 	}
 	trace := *searched
 	retry := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
@@ -1269,12 +1270,12 @@ func walkBatchAlignment(
 	}
 	detail.Alignments = append(detail.Alignments, &trace)
 	if trace.Matrix == nil {
-		return false
+		return
 	}
 	side := attempts[retry].Side
 	symbol.SideSize = side
 	symbol.Meta.SideVersion = image.Pt(spec.SizeToVersion(side.X), spec.SizeToVersion(side.Y))
-	return decodePrimaryAttempt(host, trace.Matrix, symbol, detail, nil) == core.Success
+	decodePrimaryAttempt(host, trace.Matrix, symbol, detail, nil)
 }
 
 type gpuPrimaryMessageCandidate struct {
