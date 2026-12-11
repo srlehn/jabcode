@@ -334,6 +334,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 	rowBindings []*vulki.BindingSet,
 	directionalBindings []*vulki.BindingSet,
 	pass uint32,
+	capture *gpuPassCapture,
 	afterRow func(*vulki.Recorder) error,
 	afterPass func(*vulki.Recorder) error,
 ) error {
@@ -399,6 +400,11 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 	); err != nil {
 		return err
 	}
+	if capture != nil {
+		if err := capture.recordFinderSurvivors(recorder, int(pass), 0, lanes, indirect); err != nil {
+			return err
+		}
+	}
 	if err := resident.recordFinderDecisionLanes(recorder, lanes, indirect); err != nil {
 		return err
 	}
@@ -423,6 +429,11 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 		recorder, lanes, verticalSources, verticalIndirect,
 	); err != nil {
 		return err
+	}
+	if capture != nil {
+		if err := capture.recordFinderSurvivors(recorder, int(pass), 1, lanes, verticalIndirect); err != nil {
+			return err
+		}
 	}
 	if err := resident.recordFinderDecisionLanes(
 		recorder, lanes, verticalIndirect,
@@ -454,6 +465,11 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 			recorder, lanes, retrySources, retryIndirect,
 		); err != nil {
 			return err
+		}
+		if capture != nil {
+			if err := capture.recordFinderSurvivors(recorder, int(pass), slot+1, lanes, retryIndirect); err != nil {
+				return err
+			}
 		}
 		if err := resident.recordFinderDecisionLanes(
 			recorder, lanes, retryIndirect,
@@ -841,6 +857,9 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		// The first two passes binarize the balanced frame; every later one
 		// binarizes its retry filter's output.
 		if capture != nil {
+			if err := capture.startFinderStats(int(pass)); err != nil {
+				return err
+			}
 			input := resident.balanced
 			if pass >= 2 {
 				input = preparer.descreenFiltered
@@ -850,10 +869,20 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			); err != nil {
 				return err
 			}
+			next := afterPass
+			afterPass = func(recorder *vulki.Recorder) error {
+				if err := capture.recordFinderStats(recorder, int(pass), rowSummaries, lanes); err != nil {
+					return err
+				}
+				if next != nil {
+					return next(recorder)
+				}
+				return nil
+			}
 		}
 		return resident.recordFinderImageDecisionLanes(
 			recorder, scanStage, lanes, rowAssembly, directionalAssembly,
-			pass, afterRow, afterPass,
+			pass, capture, afterRow, afterPass,
 		)
 	}
 	if err := runPass(0, captureAverageRow, captureAverageDecision); err != nil {

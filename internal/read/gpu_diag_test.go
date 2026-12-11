@@ -319,6 +319,18 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				t.Fatalf("passes %d, inputs %d, thresholds %d", passes,
 					len(decoded.DetectorTrace.PassInputs), len(decoded.PassThresholds))
 			}
+			var rawHits, branches, survivors int
+			for _, pass := range decoded.Detector.Passes {
+				rawHits += pass.RawHits
+				branches += pass.BranchBlue + pass.BranchRed
+				for _, count := range pass.CrossSurvivors {
+					survivors += count
+				}
+			}
+			if rawHits == 0 || branches == 0 || survivors == 0 {
+				t.Fatalf("diagnosed finder passes reported %d hits, %d branches and %d survivors",
+					rawHits, branches, survivors)
+			}
 			for i := range passes {
 				input, thresholds := decoded.DetectorTrace.PassInputs[i], decoded.PassThresholds[i]
 				if input.HasPixels() != tc.crossed["input"] || (thresholds != nil) != tc.crossed["threshold_masks"] {
@@ -353,11 +365,12 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				t.Fatalf("primary traces %d, none admitted", len(decoded.Primary))
 			}
 			allowed := map[string]bool{
-				"upload.frame_base":             true,
-				"download.primary_result_batch": true,
-				"download.diag_sampled_grid":    true,
-				"download.diag_alignment":       true,
-				"download.diag_sample_params":   true,
+				"upload.frame_base":              true,
+				"download.primary_result_batch":  true,
+				"download.diag_sampled_grid":     true,
+				"download.diag_alignment":        true,
+				"download.diag_sample_params":    true,
+				"download.diag_finder_summaries": true,
 			}
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||

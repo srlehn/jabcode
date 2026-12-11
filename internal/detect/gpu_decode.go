@@ -2202,7 +2202,17 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			if weighed&(1<<pass) == 0 {
 				continue
 			}
-			record := BatchPass{Label: finderPreparedPassLabel(pass)}
+			var record BatchPass
+			var admitted FinderFamilySet
+			if state.Admitted&(1<<pass) != 0 {
+				admitted |= FinderFamilyCurrent.Mask()
+			}
+			if batch.Second.Admitted&(1<<pass) != 0 {
+				admitted |= FinderFamilyBSI.Mask()
+			}
+			if record.Stats, err = capture.readFinderStats(pass, admitted); err != nil {
+				return nil, batch, diag, nil, err
+			}
 			if capture.images.Inputs {
 				if record.Input, err = capture.input(pass); err != nil {
 					return nil, batch, diag, nil, err

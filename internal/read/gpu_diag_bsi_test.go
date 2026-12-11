@@ -36,6 +36,17 @@ func TestGPUDiagnosticReportsTheHistoricalSample(t *testing.T) {
 	if f.family != detect.FinderFamilyBSI || f.attempt.Family != detect.FinderFamilyBSI {
 		t.Fatalf("the read published family %v, attempt family %v", f.family, f.attempt.Family)
 	}
+	var historicalHits int
+	for _, pass := range detail.Detector.Passes {
+		historical, ok := pass.BSIFamilyStats()
+		if !ok || pass.RawHits != 0 {
+			t.Fatalf("historical pass %q has missing or mixed finder counters", pass.Label)
+		}
+		historicalHits += historical.RawHits
+	}
+	if historicalHits == 0 {
+		t.Fatal("the diagnostic report has no historical finder hits")
+	}
 	grid := detail.Sampled
 	if grid == nil || grid.Width != f.side.X || grid.Height != f.side.Y {
 		t.Fatalf("sampled grid %v for side %v", grid, f.side)

@@ -189,9 +189,131 @@ type gpuPassCapture struct {
 	width, height int
 	inputs        [maxFinderPreparedPasses]*vulki.Buffer
 	masks         [maxFinderPreparedPasses]*vulki.Buffer
+	finderStats   [maxFinderPreparedPasses]*vulki.Buffer
 	direct        [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
 	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
 	historical    [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
+}
+
+const (
+	gpuDiagFinderRowBytes  = gpuRowSummaryWords * 4
+	gpuDiagFinderDirBytes  = gpuFinderDirectionalBatchMax * gpuFinderDirectionalSummaryBytes
+	gpuDiagFinderFoldBytes = (1 + 4) * 4 // dispatch flag followed by the four finder types
+	gpuDiagFinderFoldBase  = gpuDiagFinderRowBytes + gpuDiagFinderDirBytes
+	gpuDiagFinderLaneBytes = gpuDiagFinderFoldBase + (1+gpuFinderDirectionalBatchMax)*gpuDiagFinderFoldBytes
+)
+
+func (capture *gpuPassCapture) startFinderStats(pass int) error {
+	record, err := capture.device.NewBuffer(uint64(finderFamilyCount) * gpuDiagFinderLaneBytes)
+	if err != nil {
+		return fmt.Errorf("jabcode: allocate GPU finder diagnostics: %w", err)
+	}
+	capture.finderStats[pass] = record
+	return nil
+}
+
+// recordFinderStats preserves the already reduced row and direction counters
+// before the next prepared pass overwrites the family summaries.
+func (capture *gpuPassCapture) recordFinderStats(
+	recorder *vulki.Recorder, pass int, rows *vulki.Buffer, lanes []*gpuFinderLane,
+) error {
+	record := capture.finderStats[pass]
+	sources := []*vulki.Buffer{record, rows}
+	for _, lane := range lanes {
+		offset := uint64(lane.slot * gpuDiagFinderLaneBytes)
+		rowOffset := uint64(lane.family.channel * gpuDiagFinderRowBytes)
+		if err := recorder.Copy(record, offset, rows, rowOffset, gpuDiagFinderRowBytes); err != nil {
+			return fmt.Errorf("jabcode: preserve GPU row finder counters: %w", err)
+		}
+		if err := recorder.Copy(
+			record, offset+gpuDiagFinderRowBytes, lane.batchSummary, 0, gpuDiagFinderDirBytes,
+		); err != nil {
+			return fmt.Errorf("jabcode: preserve GPU directional finder counters: %w", err)
+		}
+		sources = append(sources, lane.batchSummary)
+	}
+	return recorder.Barrier(sources...)
+}
+
+// recordFinderSurvivors copies the fold result and the dispatch gate before
+// the decision updates that gate. An idle fold still holds its prior result.
+func (capture *gpuPassCapture) recordFinderSurvivors(
+	recorder *vulki.Recorder, pass, fold int, lanes []*gpuFinderLane, gates []*vulki.Buffer,
+) error {
+	record := capture.finderStats[pass]
+	sources := []*vulki.Buffer{record}
+	for i, lane := range lanes {
+		offset := uint64(lane.slot*gpuDiagFinderLaneBytes + gpuDiagFinderFoldBase + fold*gpuDiagFinderFoldBytes)
+		if gate := gates[i]; gate == nil {
+			if err := recorder.Fill(record, offset, 4, 1); err != nil {
+				return fmt.Errorf("jabcode: preserve GPU finder dispatch flag: %w", err)
+			}
+		} else {
+			if err := recorder.Copy(record, offset, gate, 0, 4); err != nil {
+				return fmt.Errorf("jabcode: preserve GPU finder dispatch gate: %w", err)
+			}
+			sources = append(sources, gate)
+		}
+		if err := recorder.Copy(
+			record, offset+4, lane.foldRecord, gpuFinderFoldRecordCrossSurvivors*4, gpuDiagFinderFoldBytes-4,
+		); err != nil {
+			return fmt.Errorf("jabcode: preserve GPU cross-check survivor counts: %w", err)
+		}
+		sources = append(sources, lane.foldRecord)
+	}
+	return recorder.Barrier(sources...)
+}
+
+func (capture *gpuPassCapture) readFinderStats(
+	pass int, families FinderFamilySet,
+) (stats FinderPassStats, err error) {
+	record := capture.finderStats[pass]
+	if record == nil {
+		return stats, fmt.Errorf("jabcode: GPU finder diagnostics missing pass %d", pass)
+	}
+	stats.Label = finderPreparedPassLabel(pass)
+	for family := range finderFamilyCount {
+		if !families.Has(family) {
+			continue
+		}
+		var data [gpuDiagFinderLaneBytes]byte
+		phaseprobe.Count("download.diag_finder_summaries", len(data))
+		if err := record.DownloadAt(uint64(family)*gpuDiagFinderLaneBytes, data[:]); err != nil {
+			return stats, fmt.Errorf("jabcode: download GPU finder counters: %w", err)
+		}
+		if family == FinderFamilyBSI {
+			stats.startBSIFamily()
+		}
+		got := stats.familyStats(family)
+		add := func(block []byte) {
+			// Row and directional summary counters occupy the same words.
+			word := func(index int) int { return int(binary.LittleEndian.Uint32(block[index*4:])) }
+			got.RawHits += word(gpuRowSummaryRawHits)
+			got.BranchBlue += word(gpuRowSummaryBranchBlue)
+			got.BranchRed += word(gpuRowSummaryBranchRed)
+			got.RedColor += word(gpuRowSummaryRedColor)
+			got.RedClassified += word(gpuRowSummaryRedClassified)
+		}
+		add(data[:gpuDiagFinderRowBytes])
+		for slot := range gpuFinderDirectionalBatchMax {
+			add(data[gpuDiagFinderRowBytes+slot*gpuFinderDirectionalSummaryBytes:])
+		}
+		first := 0
+		// If the column fold ran, its survivors include the row survivors.
+		if binary.LittleEndian.Uint32(data[gpuDiagFinderFoldBase+gpuDiagFinderFoldBytes:]) != 0 {
+			first = 1
+		}
+		for fold := first; fold <= gpuFinderDirectionalBatchMax; fold++ {
+			block := data[gpuDiagFinderFoldBase+fold*gpuDiagFinderFoldBytes:]
+			if binary.LittleEndian.Uint32(block) == 0 {
+				continue
+			}
+			for typ := range got.CrossSurvivors {
+				got.CrossSurvivors[typ] += int(binary.LittleEndian.Uint32(block[(1+typ)*4:]))
+			}
+		}
+	}
+	return stats, nil
 }
 
 // A capture's layout after its grid's words. A direct capture adds the sampler
@@ -659,6 +781,9 @@ func composeThresholdMasks(
 
 func (capture *gpuPassCapture) close() {
 	for pass := range capture.inputs {
+		if capture.finderStats[pass] != nil {
+			_ = capture.finderStats[pass].Close()
+		}
 		if capture.inputs[pass] != nil {
 			_ = capture.inputs[pass].Close()
 		}

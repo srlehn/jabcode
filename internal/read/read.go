@@ -1041,7 +1041,7 @@ func recordBatchDiagnostics(
 	detail.Batched = true
 	passes := diagnostics.Passes
 	for _, pass := range passes {
-		detail.Detector.Passes = append(detail.Detector.Passes, detect.FinderPassStats{Label: pass.Label})
+		detail.Detector.Passes = append(detail.Detector.Passes, pass.Stats)
 		detail.DetectorTrace.PassInputs = append(detail.DetectorTrace.PassInputs, pass.Input)
 		var thresholds image.Image
 		if pass.Thresholds != nil {

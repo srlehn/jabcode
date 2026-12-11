@@ -79,8 +79,7 @@ type DiagnosticAttempt struct {
 	Payload        []byte
 
 	// Batched marks an attempt the batched device route ran. Its pass list
-	// names the passes the batch weighed, with their images, and carries none
-	// of the per-pass counters a host detector records.
+	// includes the passes the batch weighed, with their scan counters and images.
 	Batched bool
 	// PassThresholds are a batched attempt's per-pass threshold masks as the
 	// device composed them, in pass order, nil where the stage is not written.

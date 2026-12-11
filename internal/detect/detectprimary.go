@@ -98,11 +98,10 @@ type BatchImages struct {
 }
 
 // BatchPass is one finder pass a diagnosed level batch weighed: its label, as
-// the staged route names the same pass, and the pictures BatchImages asked
-// for, nil otherwise: the image it binarized and its threshold masks composed
-// as the host route writes them.
+// the staged route names the same pass, its finder counters, and any pictures
+// requested by BatchImages.
 type BatchPass struct {
-	Label      string
+	Stats      FinderPassStats
 	Input      *core.Bitmap
 	Thresholds *image.NRGBA
 }
