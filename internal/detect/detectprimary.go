@@ -93,8 +93,9 @@ type PrimaryBatch struct {
 // BatchImages selects the pass pictures a diagnosed level batch brings back.
 // Each exists only to be written, so one nobody writes stays on the device.
 type BatchImages struct {
-	Inputs     bool // each weighed pass's input image
-	Thresholds bool // each weighed pass's masks, composed on the device into one picture
+	Inputs      bool // each weighed pass's input image
+	Thresholds  bool // each weighed pass's masks, composed on the device into one picture
+	Secondaries bool // each docked secondary's metadata strip and module grid
 }
 
 // BatchPass is one finder pass a diagnosed level batch weighed: its label, as
@@ -145,12 +146,19 @@ type BatchSecondary struct {
 	DockedPosition int
 	HostPosition   int
 	Committed      bool
+	// Meta is the metadata the queue held for the secondary when it sampled
+	// the full grid, read from its strip or, on the pre-v2.0 C wire, taken from
+	// its host's stream; nil where the queue sampled no full grid.
+	Meta *core.Metadata
 	// Metadata is the edge strip a BSI secondary's metadata was read from, and
-	// Grid the full module grid, each nil where the queue sampled none. Both
-	// are packed in the balanced image's channel order.
+	// Grid the full module grid, each nil where the queue sampled none, the
+	// sampler rejected it or BatchImages did not ask for it. Both are packed in
+	// the balanced image's channel order.
 	Metadata *core.Bitmap
 	Grid     *core.Bitmap
-	// Patterns is the finder quad Grid was sampled through.
+	// Side is the size of the full grid the sampler accepted, zero where there
+	// is none, and Patterns the finder quad it was sampled through.
+	Side     image.Point
 	Patterns [4]FinderPattern
 }
 

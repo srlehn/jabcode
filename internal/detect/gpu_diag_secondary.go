@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"fmt"
+	"image"
 	"math"
 	"strings"
 
@@ -22,9 +23,11 @@ var diagSecondaryCaptureWGSL string
 // word each dispatch reads and the record open in the current queue
 // iteration, one past its number so zero means none. Each record's header
 // follows, then each record's two grid regions: the metadata strip, then the
-// full grid, each as large as the working grid. The queue starts at most one
-// secondary per iteration and runs one iteration per result slot and one per
-// root, so that many records hold every secondary a batch can start.
+// full grid, each as large as the working grid. A header's metadata is the
+// working record's colour mode through mask words, in record order, then its
+// docked position. The queue starts at most one secondary per iteration and
+// runs one iteration per result slot and one per root, so that many records
+// hold every secondary a batch can start.
 const (
 	gpuDiagSecondaryCount   = 0
 	gpuDiagSecondaryPhase   = 1
@@ -40,7 +43,10 @@ const (
 	gpuDiagSecondaryMetadataSide   = 6
 	gpuDiagSecondarySide           = gpuDiagSecondaryMetadataSide + 2
 	gpuDiagSecondaryPatterns       = gpuDiagSecondarySide + 2
-	gpuDiagSecondaryHeaderWords    = gpuDiagSecondaryPatterns + 4*gpuFinderFoldPatternWords
+	gpuDiagSecondaryMeta           = gpuDiagSecondaryPatterns + 4*gpuFinderFoldPatternWords
+	gpuDiagSecondaryMetaWords      = gpuMetadataRecordMask - gpuMetadataRecordNC + 1
+	gpuDiagSecondaryMetaDocked     = gpuDiagSecondaryMeta + gpuDiagSecondaryMetaWords
+	gpuDiagSecondaryHeaderWords    = gpuDiagSecondaryMetaDocked + 1
 
 	gpuDiagSecondaryCapacity = gpuSecondaryResultSlots + gpuPrimaryResultSecondSlots
 	gpuDiagSecondaryGrids    = gpuDiagSecondaryHeaders + gpuDiagSecondaryCapacity*gpuDiagSecondaryHeaderWords
@@ -50,6 +56,7 @@ const (
 	gpuDiagSecondaryMetadata  = 2
 	gpuDiagSecondarySampled   = 4
 	gpuDiagSecondaryCommitted = 8
+	gpuDiagSecondaryDescribed = 16
 
 	gpuDiagSecondaryPhaseStart    = 0
 	gpuDiagSecondaryPhaseMetadata = 1
@@ -86,10 +93,14 @@ func gpuDiagSecondaryShaderSource() string {
 		{"HEADER_METADATA_SIDE", gpuDiagSecondaryMetadataSide},
 		{"HEADER_SIDE", gpuDiagSecondarySide},
 		{"HEADER_PATTERNS", gpuDiagSecondaryPatterns},
+		{"HEADER_META", gpuDiagSecondaryMeta},
+		{"HEADER_META_DOCKED", gpuDiagSecondaryMetaDocked},
+		{"META_WORDS", gpuDiagSecondaryMetaWords},
 		{"STAGE_STARTED", gpuDiagSecondaryStarted},
 		{"STAGE_METADATA", gpuDiagSecondaryMetadata},
 		{"STAGE_SAMPLED", gpuDiagSecondarySampled},
 		{"STAGE_COMMITTED", gpuDiagSecondaryCommitted},
+		{"STAGE_DESCRIBED", gpuDiagSecondaryDescribed},
 		{"PHASE_START", gpuDiagSecondaryPhaseStart},
 		{"PHASE_METADATA", gpuDiagSecondaryPhaseMetadata},
 		{"PHASE_SAMPLE", gpuDiagSecondaryPhaseSample},
@@ -108,6 +119,7 @@ func (set *gpuDecodeKernels) diagSecondaryCapture() (*vulki.Kernel, error) {
 		{Binding: 2, Access: vulki.BufferReadOnly},
 		{Binding: 3, Access: vulki.BufferReadOnly},
 		{Binding: 4, Access: vulki.BufferReadWrite},
+		{Binding: 5, Access: vulki.BufferReadOnly},
 	})
 }
 
@@ -129,6 +141,7 @@ func (capture *gpuPassCapture) startSecondaries(recorder *vulki.Recorder, reside
 			vulki.BindBuffer(2, resident.sampleResult),
 			vulki.BindBuffer(3, resident.secondaryIndirect),
 			vulki.BindBuffer(4, buffer),
+			vulki.BindBuffer(5, resident.metadataRecord),
 		)
 		if err != nil {
 			_ = buffer.Close()
@@ -170,7 +183,8 @@ func (capture *gpuPassCapture) recordSecondaryPhase(recorder *vulki.Recorder, ph
 
 // collectSecondaries downloads the secondaries the queue started for each
 // listed historical attempt's tree, in the order the queue started them, and
-// of each only the grids the queue sampled for it.
+// of each only the grids the queue sampled for it, and those only where
+// BatchImages asks for them.
 func (capture *gpuPassCapture) collectSecondaries(diag *BatchDiagnostics, attempts []PrimaryBatchAttempt) error {
 	if capture.secondaries == nil {
 		return nil
@@ -208,8 +222,18 @@ func (capture *gpuPassCapture) collectSecondaries(diag *BatchDiagnostics, attemp
 			HostPosition:   word(at + gpuDiagSecondaryHostPosition),
 			Committed:      stage&gpuDiagSecondaryCommitted != 0,
 		}
+		if stage&gpuDiagSecondaryDescribed != 0 {
+			field := func(record int) int { return word(at + gpuDiagSecondaryMeta + record - gpuMetadataRecordNC) }
+			secondary.Meta = &core.Metadata{
+				NC:             field(gpuMetadataRecordNC),
+				MaskType:       field(gpuMetadataRecordMask),
+				DockedPosition: word(at + gpuDiagSecondaryMetaDocked),
+				SideVersion:    image.Pt(field(gpuMetadataRecordVersionX), field(gpuMetadataRecordVersionY)),
+				ECL:            image.Pt(field(gpuMetadataRecordECLX), field(gpuMetadataRecordECLY)),
+			}
+		}
 		var err error
-		if stage&gpuDiagSecondaryMetadata != 0 {
+		if stage&gpuDiagSecondaryMetadata != 0 && capture.images.Secondaries {
 			secondary.Metadata, err = capture.secondaryGrid(2*record,
 				word(at+gpuDiagSecondaryMetadataSide), word(at+gpuDiagSecondaryMetadataSide+1))
 			if err != nil {
@@ -217,10 +241,12 @@ func (capture *gpuPassCapture) collectSecondaries(diag *BatchDiagnostics, attemp
 			}
 		}
 		if stage&gpuDiagSecondarySampled != 0 {
-			secondary.Grid, err = capture.secondaryGrid(2*record+1,
-				word(at+gpuDiagSecondarySide), word(at+gpuDiagSecondarySide+1))
-			if err != nil {
-				return err
+			secondary.Side = image.Pt(word(at+gpuDiagSecondarySide), word(at+gpuDiagSecondarySide+1))
+			if capture.images.Secondaries {
+				secondary.Grid, err = capture.secondaryGrid(2*record+1, secondary.Side.X, secondary.Side.Y)
+				if err != nil {
+					return err
+				}
 			}
 			for pattern := range secondary.Patterns {
 				base := at + gpuDiagSecondaryPatterns + pattern*gpuFinderFoldPatternWords

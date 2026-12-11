@@ -1,17 +1,21 @@
 // Keeps, for a diagnosed batch, a record of every docked secondary the
 // historical queue starts: the root it belongs to, its index, its host and the
-// host side it docks to, the metadata strip and full module grid the queue
-// sampled for it, the finder quad the full grid was sampled through, and
-// whether the queue committed it. The queue samples every secondary into one
-// working grid and hands a failed tree's result slots to the next root, so
-// each started secondary takes the next record of its own, kept for the whole
-// batch.
+// host side it docks to, the metadata the queue read or inherited for it, the
+// metadata strip and full module grid the queue sampled for it, the finder quad
+// the full grid was sampled through, and whether the queue committed it. The
+// queue samples every secondary into one working grid, keeps its metadata in
+// one working record and hands a failed tree's result slots to the next root,
+// so each started secondary takes the next record of its own, kept for the
+// whole batch.
 //
 // One dispatch follows each queue stage the phase word names. START opens a
 // record when the queue's prepare left a secondary active. METADATA and SAMPLE
-// copy the working grid while that secondary is still active and the sampler
-// ran for it. END marks the record committed when the queue's commit advanced
-// past the secondary, and closes it.
+// copy the working grid while that secondary is still active, the sampler ran
+// for it and its validity word says every module landed in the frame. SAMPLE
+// also keeps the working metadata, whatever the sampler made of the grid: the
+// queue samples a full grid only for a secondary whose metadata it holds. END
+// marks the record committed when the queue's commit advanced past the
+// secondary, and closes it.
 
 const CONTROL_ROOT_SLOT: u32 = 1u;
 const CONTROL_INDEX: u32 = 2u;
@@ -29,6 +33,7 @@ const INDIRECT_METADATA_ACTIVE: u32 = 12u;
 @group(0) @binding(2) var<storage, read> grid: array<u32>;
 @group(0) @binding(3) var<storage, read> indirect: array<u32>;
 @group(0) @binding(4) var<storage, read_write> capture: array<u32>;
+@group(0) @binding(5) var<storage, read> record: array<u32>;
 
 fn control_at(field: u32) -> u32 {
     return CONTROL_BASE + field;
@@ -89,17 +94,29 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if current == 0u || !active() || indirect[INDIRECT_SAMPLE] == 0u {
         return;
     }
-    let record = current - 1u;
+    let slot = current - 1u;
+    let at = header(slot);
     var stage = STAGE_SAMPLED;
     var side = HEADER_SIDE;
-    var region = 2u * record + 1u;
+    var region = 2u * slot + 1u;
     if phase == PHASE_METADATA {
         if indirect[INDIRECT_METADATA_ACTIVE] == 0u {
             return;
         }
         stage = STAGE_METADATA;
         side = HEADER_METADATA_SIDE;
-        region = 2u * record;
+        region = 2u * slot;
+    } else if id.x == 0u {
+        for (var word = 0u; word < META_WORDS; word += 1u) {
+            capture[at + HEADER_META + word] = record[METADATA_RECORD_NC + word];
+        }
+        capture[at + HEADER_META_DOCKED] = record[METADATA_RECORD_DOCKED_POSITION];
+        capture[at + HEADER_STAGE] |= STAGE_DESCRIBED;
+    }
+    // A module the sampler rejected clears the validity word and leaves its
+    // cell holding whatever an earlier use of the working grid put there.
+    if grid[0] == 0u {
+        return;
     }
     let side_x = params[SAMPLE_SIDE_X];
     let side_y = params[SAMPLE_SIDE_Y];
@@ -113,7 +130,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x != 0u {
         return;
     }
-    let at = header(record);
     capture[at + side] = side_x;
     capture[at + side + 1u] = side_y;
     capture[at + HEADER_STAGE] |= stage;

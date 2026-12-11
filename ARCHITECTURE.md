@@ -326,7 +326,8 @@ report walks comes down whatever images it writes, as compact records copied
 aside in the same submission: each sampled module grid with its sampler
 control and alignment search, the finder counters, scans and candidates, the
 rejection funnel, and the historical queue's record of each docked secondary
-it started, with the grids it sampled for it.
+it started, with the metadata it held for it. The grids the queue sampled for
+a secondary come down only when the run writes the images read from them.
 Routes run concurrently: each leases a route context sized for its
 canvas from the workspace pool, owning the parameter buffer, binding sets,
 resident binarizer and finder-pass preparer it mutates, while the device, the

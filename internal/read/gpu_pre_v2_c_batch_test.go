@@ -3,6 +3,9 @@
 package read
 
 import (
+	"image"
+	"image/color"
+	"image/draw"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -73,5 +76,35 @@ func TestResidentBatchReadsPreV2CReferenceAlone(t *testing.T) {
 					messageTransmission(message), stage, tc.want)
 			}
 		})
+	}
+}
+
+// TestGPUDiagnosticKeepsPreV2CSecondariesOfAFailedTree whitens part of the
+// pre-v2.0 C reference's second secondary, so the device queue commits the
+// first and gives up at the second. Both take their metadata from the
+// primary's stream, which only the device parsed; the report still reads each
+// one's grid into a palette and a classification, as the host walk does.
+func TestGPUDiagnosticKeepsPreV2CSecondariesOfAFailedTree(t *testing.T) {
+	fixture := loadLegacyCReferenceFixture(t, "legacy_c_reference_pre_v2_multi.png")
+	damaged := image.NewNRGBA(fixture.Bounds())
+	draw.Draw(damaged, damaged.Bounds(), fixture, fixture.Bounds().Min, draw.Src)
+	draw.Draw(damaged, image.Rect(52, 42, 145, 107), image.NewUniform(color.White), image.Point{}, draw.Src)
+	session := openDiagnosticSession(t, damaged, 1)
+	detail := DiagnosticAttempt{}
+	data, _, _, handled, _ := decodeGPUDiagnosedLevel(nil, &finding{}, &detail, wire.PreV2C.Mask(), session, 0)
+	if !handled || data != nil || !detail.Batched {
+		t.Fatalf("diagnosed read of the damaged tree handled=%v batched=%v payload=%q",
+			handled, detail.Batched, messageTransmission(data))
+	}
+	if len(detail.Secondaries) != 2 || detail.Secondaries[0].Result != core.Success ||
+		detail.Secondaries[1].Result == core.Success {
+		t.Fatalf("the damaged tree reported %d secondaries", len(detail.Secondaries))
+	}
+	for i, secondary := range detail.Secondaries {
+		if secondary.Matrix == nil || len(secondary.Symbol.Palette) == 0 ||
+			len(secondary.Classification.Colors) == 0 {
+			t.Errorf("secondary %d: grid %t palette %d classified %d", i, secondary.Matrix != nil,
+				len(secondary.Symbol.Palette), len(secondary.Classification.Colors))
+		}
 	}
 }

@@ -41,7 +41,8 @@ func traceHistoricalSecondaries(
 // tree into the report's secondaries. The result is the queue's: a secondary
 // it committed succeeded. The symbol and its classification come from reading
 // the grids the queue sampled on the host, as the host's own walk reads the
-// grids it samples, from the host symbol the queue docked each one to.
+// grids it samples, from the host symbol the queue docked each one to. A tree
+// the queue gave up on keeps what it read of each secondary before that.
 func batchSecondaryTraces(
 	attempt detect.PrimaryBatchAttempt,
 	started []detect.BatchSecondary,
@@ -54,7 +55,6 @@ func batchSecondaryTraces(
 	if !ok {
 		return nil
 	}
-	committed := attempt.Result.Secondaries
 	hosts := map[int]*core.DecodedSymbol{0: &primary}
 	traces := make([]DiagnosticSecondary, 0, len(started))
 	for _, s := range started {
@@ -64,11 +64,10 @@ func batchSecondaryTraces(
 			HostIndex:    s.Host,
 			HostPosition: s.HostPosition,
 		}
-		// The queue's own reading of a committed secondary seeds the metadata a
-		// pre-v2.0 C secondary takes from its host's stream, which the device
-		// parsed and the host never saw.
-		if s.Committed && s.Index >= 1 && s.Index <= len(committed) {
-			secondary.Meta = committed[s.Index-1].Meta
+		// The queue's metadata seeds what a pre-v2.0 C secondary takes from its
+		// host's stream, which the device parsed and the host never saw.
+		if s.Meta != nil {
+			secondary.Meta = *s.Meta
 		}
 		trace := DiagnosticSecondary{
 			HostIndex:      s.Host,
@@ -80,7 +79,7 @@ func batchSecondaryTraces(
 		if s.Committed {
 			trace.Result = core.Success
 		}
-		if s.Grid != nil {
+		if s.Side != (image.Point{}) {
 			patterns := make([]detect.FinderPattern, 4)
 			moduleSize := 0.0
 			for i, pattern := range s.Patterns {
@@ -93,7 +92,7 @@ func batchSecondaryTraces(
 				}
 			}
 			secondary.ModuleSize = moduleSize
-			trace.Side = image.Pt(s.Grid.Width, s.Grid.Height)
+			trace.Side = s.Side
 			trace.Transform = core.PerspectiveTransform(
 				patterns[0].Center, patterns[1].Center,
 				patterns[2].Center, patterns[3].Center, trace.Side,
@@ -101,16 +100,16 @@ func batchSecondaryTraces(
 			trace.HasTransform = true
 			trace.Patterns = patterns
 		}
-		if host := hosts[s.Host]; host != nil {
+		if host := hosts[s.Host]; host != nil && (s.Metadata != nil || s.Grid != nil) {
 			var classification decode.ModuleClassificationTrace
 			replayVariantDockedSecondary(host, &secondary, s.Metadata, s.Grid, &classification)
 			trace.Classification = classification
 		}
 		trace.Symbol = cloneDecodedSymbol(&secondary)
 		traces = append(traces, trace)
-		if s.Committed && s.Index >= 1 && s.Index <= len(committed) {
-			hosts[s.Index] = &committed[s.Index-1]
-		}
+		// The queue docks only to a secondary it committed, so this is the host
+		// of any later record naming it.
+		hosts[s.Index] = &secondary
 	}
 	return traces
 }

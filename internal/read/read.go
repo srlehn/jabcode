@@ -985,6 +985,10 @@ func decodeGPUDiagnosedLevel(
 	images := detect.BatchImages{
 		Inputs:     detail.wants("input") || detail.wants("balanced"),
 		Thresholds: detail.wants("threshold_masks"),
+		// The secondary's report line needs none of its grids; its images do.
+		Secondaries: slices.ContainsFunc([]string{
+			"metadata_sampled", "sampled", "palette", "classified", "sampled_vs_classified",
+		}, detail.wants),
 	}
 	d, batch, diagnostics, release, err := session.DecodeLevelBatchDiagnosed(
 		level, variants[:variantCount], historical[:historicalCount], families,
