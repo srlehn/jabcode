@@ -331,6 +331,19 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				t.Fatalf("diagnosed finder passes reported %d hits, %d branches and %d survivors",
 					rawHits, branches, survivors)
 			}
+			var reportsCurrentScan bool
+			for i, pass := range decoded.Detector.Passes {
+				reported := decoded.DetectorTrace.FinderPasses[i]
+				if len(pass.Candidates) >= 4 && len(pass.Scans) != 0 && len(reported.Scans) != 0 {
+					reportsCurrentScan = true
+				}
+			}
+			if !reportsCurrentScan {
+				t.Fatal("the current finder report omitted its candidates or scan quads")
+			}
+			if degrees := decoded.Detector.PublishedScanDegrees(detect.FinderFamilyCurrent); degrees != 0 {
+				t.Fatalf("published scan angle = %g, want the row scan", degrees)
+			}
 			for i := range passes {
 				input, thresholds := decoded.DetectorTrace.PassInputs[i], decoded.PassThresholds[i]
 				if input.HasPixels() != tc.crossed["input"] || (thresholds != nil) != tc.crossed["threshold_masks"] {
@@ -365,12 +378,13 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				t.Fatalf("primary traces %d, none admitted", len(decoded.Primary))
 			}
 			allowed := map[string]bool{
-				"upload.frame_base":              true,
-				"download.primary_result_batch":  true,
-				"download.diag_sampled_grid":     true,
-				"download.diag_alignment":        true,
-				"download.diag_sample_params":    true,
-				"download.diag_finder_summaries": true,
+				"upload.frame_base":               true,
+				"download.primary_result_batch":   true,
+				"download.diag_sampled_grid":      true,
+				"download.diag_alignment":         true,
+				"download.diag_sample_params":     true,
+				"download.diag_finder_summaries":  true,
+				"download.diag_finder_candidates": true,
 			}
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||

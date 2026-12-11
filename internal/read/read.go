@@ -1048,8 +1048,7 @@ func recordBatchDiagnostics(
 			thresholds = pass.Thresholds
 		}
 		detail.PassThresholds = append(detail.PassThresholds, thresholds)
-		detail.DetectorTrace.FinderPasses = append(detail.DetectorTrace.FinderPasses,
-			detect.FinderPassTrace{Families: families})
+		detail.DetectorTrace.FinderPasses = append(detail.DetectorTrace.FinderPasses, pass.Trace)
 	}
 	if len(passes) > 0 {
 		detail.Balanced = passes[0].Input
@@ -1086,27 +1085,42 @@ func recordBatchDiagnostics(
 		}
 		return detail.Finders
 	}
+	drawFinders := func(name string, family detect.FinderFamily, quad []detect.FinderPattern) {
+		drawOverlay(name, "finders", func(s *overlay.Segments) {
+			find := overlay.Finders{Quad: quad, Final: finalOf(family)}
+			for i := len(passes) - 1; i >= 0; i-- {
+				pass := passes[i]
+				stats, ran := pass.Stats.FinderFamilyPassStats, pass.Trace.Families.Has(family)
+				if family == detect.FinderFamilyBSI {
+					stats, ran = pass.Stats.BSIFamilyStats()
+				}
+				if ran {
+					find.Quad = pass.Trace.Finders[family]
+					find.Stats, find.Cands = stats.Scans, stats.Candidates
+					for _, scan := range pass.Trace.Scans {
+						if scan.Family == family {
+							find.Scans = append(find.Scans, scan)
+						}
+					}
+					break
+				}
+			}
+			overlay.DrawFinders(s, find)
+		})
+	}
 	if families.Has(detect.FinderFamilyCurrent) {
 		var quad []detect.FinderPattern
 		if len(batch.Attempts) > 0 {
 			quad = batch.Attempts[0].Patterns[:]
 		}
-		drawOverlay("finders", "finders", func(s *overlay.Segments) {
-			overlay.DrawFinders(s, overlay.Finders{
-				Quad: quad, Final: finalOf(detect.FinderFamilyCurrent),
-			})
-		})
+		drawFinders("finders", detect.FinderFamilyCurrent, quad)
 	}
 	if families.Has(detect.FinderFamilyBSI) {
 		var quad []detect.FinderPattern
 		if batch.Second.Have {
 			quad = batch.Second.Patterns[:]
 		}
-		drawOverlay("bsi_finders", "finders", func(s *overlay.Segments) {
-			overlay.DrawFinders(s, overlay.Finders{
-				Quad: quad, Final: finalOf(detect.FinderFamilyBSI),
-			})
-		})
+		drawFinders("bsi_finders", detect.FinderFamilyBSI, quad)
 	}
 	if f != nil && f.located {
 		detail.Transform = core.PerspectiveTransform(f.quad[0], f.quad[1], f.quad[2], f.quad[3], f.side)

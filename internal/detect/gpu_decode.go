@@ -2210,7 +2210,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 			if batch.Second.Admitted&(1<<pass) != 0 {
 				admitted |= FinderFamilyBSI.Mask()
 			}
-			if record.Stats, err = capture.readFinderStats(pass, admitted); err != nil {
+			if record, err = capture.readFinderPass(pass, admitted); err != nil {
 				return nil, batch, diag, nil, err
 			}
 			if capture.images.Inputs {

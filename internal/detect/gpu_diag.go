@@ -190,6 +190,7 @@ type gpuPassCapture struct {
 	inputs        [maxFinderPreparedPasses]*vulki.Buffer
 	masks         [maxFinderPreparedPasses]*vulki.Buffer
 	finderStats   [maxFinderPreparedPasses]*vulki.Buffer
+	finderLists   [maxFinderPreparedPasses]*vulki.Buffer
 	direct        [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
 	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
 	historical    [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
@@ -198,9 +199,14 @@ type gpuPassCapture struct {
 const (
 	gpuDiagFinderRowBytes  = gpuRowSummaryWords * 4
 	gpuDiagFinderDirBytes  = gpuFinderDirectionalBatchMax * gpuFinderDirectionalSummaryBytes
-	gpuDiagFinderFoldBytes = (1 + 4) * 4 // dispatch flag followed by the four finder types
 	gpuDiagFinderFoldBase  = gpuDiagFinderRowBytes + gpuDiagFinderDirBytes
-	gpuDiagFinderLaneBytes = gpuDiagFinderFoldBase + (1+gpuFinderDirectionalBatchMax)*gpuDiagFinderFoldBytes
+	gpuDiagFinderFolds     = 1 + gpuFinderDirectionalBatchMax
+	gpuDiagFinderSelection = 4 + gpuFinderFoldRecordWords*4
+	gpuDiagFinderCorner    = gpuDiagFinderSelection + gpuFinderSelectWords*4
+	gpuDiagFinderFoldBytes = gpuDiagFinderCorner + gpuFinderCornerWords*4
+	gpuDiagFinderDecision  = gpuDiagFinderFoldBase + gpuDiagFinderFolds*gpuDiagFinderFoldBytes
+	gpuDiagFinderLaneBytes = gpuDiagFinderDecision + gpuFinderDecisionWords*4
+	gpuDiagFinderListBytes = maxFinderPatterns * gpuFinderFoldPatternWords * 4
 )
 
 func (capture *gpuPassCapture) startFinderStats(pass int) error {
@@ -209,6 +215,11 @@ func (capture *gpuPassCapture) startFinderStats(pass int) error {
 		return fmt.Errorf("jabcode: allocate GPU finder diagnostics: %w", err)
 	}
 	capture.finderStats[pass] = record
+	lists, err := capture.device.NewBuffer(uint64(finderFamilyCount) * gpuDiagFinderFolds * gpuDiagFinderListBytes)
+	if err != nil {
+		return fmt.Errorf("jabcode: allocate GPU finder candidates: %w", err)
+	}
+	capture.finderLists[pass] = lists
 	return nil
 }
 
@@ -231,17 +242,22 @@ func (capture *gpuPassCapture) recordFinderStats(
 			return fmt.Errorf("jabcode: preserve GPU directional finder counters: %w", err)
 		}
 		sources = append(sources, lane.batchSummary)
+		if err := recorder.Copy(record, offset+gpuDiagFinderDecision, lane.decision, 0, gpuFinderDecisionWords*4); err != nil {
+			return fmt.Errorf("jabcode: preserve GPU finder decision: %w", err)
+		}
+		sources = append(sources, lane.decision)
 	}
 	return recorder.Barrier(sources...)
 }
 
-// recordFinderSurvivors copies the fold result and the dispatch gate before
+// recordFinderScan copies the fold result and the dispatch gate before
 // the decision updates that gate. An idle fold still holds its prior result.
-func (capture *gpuPassCapture) recordFinderSurvivors(
+func (capture *gpuPassCapture) recordFinderScan(
 	recorder *vulki.Recorder, pass, fold int, lanes []*gpuFinderLane, gates []*vulki.Buffer,
 ) error {
 	record := capture.finderStats[pass]
-	sources := []*vulki.Buffer{record}
+	lists := capture.finderLists[pass]
+	sources := []*vulki.Buffer{record, lists}
 	for i, lane := range lanes {
 		offset := uint64(lane.slot*gpuDiagFinderLaneBytes + gpuDiagFinderFoldBase + fold*gpuDiagFinderFoldBytes)
 		if gate := gates[i]; gate == nil {
@@ -254,24 +270,39 @@ func (capture *gpuPassCapture) recordFinderSurvivors(
 			}
 			sources = append(sources, gate)
 		}
-		if err := recorder.Copy(
-			record, offset+4, lane.foldRecord, gpuFinderFoldRecordCrossSurvivors*4, gpuDiagFinderFoldBytes-4,
-		); err != nil {
-			return fmt.Errorf("jabcode: preserve GPU cross-check survivor counts: %w", err)
+		for _, section := range []struct {
+			dst   uint64
+			src   *vulki.Buffer
+			bytes uint64
+		}{
+			{offset + 4, lane.foldRecord, gpuFinderFoldRecordWords * 4},
+			{offset + gpuDiagFinderSelection, lane.foldSelection, gpuFinderSelectWords * 4},
+			{offset + gpuDiagFinderCorner, lane.cornerRecord, gpuFinderCornerWords * 4},
+		} {
+			if err := recorder.Copy(record, section.dst, section.src, 0, section.bytes); err != nil {
+				return fmt.Errorf("jabcode: preserve GPU finder scan: %w", err)
+			}
+			sources = append(sources, section.src)
 		}
-		sources = append(sources, lane.foldRecord)
+		listOffset := uint64(lane.slot*gpuDiagFinderFolds+fold) * gpuDiagFinderListBytes
+		if err := recorder.Copy(lists, listOffset, lane.foldPatterns, 0, gpuDiagFinderListBytes); err != nil {
+			return fmt.Errorf("jabcode: preserve GPU finder candidates: %w", err)
+		}
+		sources = append(sources, lane.foldPatterns)
 	}
 	return recorder.Barrier(sources...)
 }
 
-func (capture *gpuPassCapture) readFinderStats(
+func (capture *gpuPassCapture) readFinderPass(
 	pass int, families FinderFamilySet,
-) (stats FinderPassStats, err error) {
+) (result BatchPass, err error) {
 	record := capture.finderStats[pass]
 	if record == nil {
-		return stats, fmt.Errorf("jabcode: GPU finder diagnostics missing pass %d", pass)
+		return result, fmt.Errorf("jabcode: GPU finder diagnostics missing pass %d", pass)
 	}
+	stats, trace := &result.Stats, &result.Trace
 	stats.Label = finderPreparedPassLabel(pass)
+	trace.Families = families
 	for family := range finderFamilyCount {
 		if !families.Has(family) {
 			continue
@@ -279,7 +310,7 @@ func (capture *gpuPassCapture) readFinderStats(
 		var data [gpuDiagFinderLaneBytes]byte
 		phaseprobe.Count("download.diag_finder_summaries", len(data))
 		if err := record.DownloadAt(uint64(family)*gpuDiagFinderLaneBytes, data[:]); err != nil {
-			return stats, fmt.Errorf("jabcode: download GPU finder counters: %w", err)
+			return result, fmt.Errorf("jabcode: download GPU finder counters: %w", err)
 		}
 		if family == FinderFamilyBSI {
 			stats.startBSIFamily()
@@ -298,22 +329,90 @@ func (capture *gpuPassCapture) readFinderStats(
 		for slot := range gpuFinderDirectionalBatchMax {
 			add(data[gpuDiagFinderRowBytes+slot*gpuFinderDirectionalSummaryBytes:])
 		}
-		first := 0
-		// If the column fold ran, its survivors include the row survivors.
-		if binary.LittleEndian.Uint32(data[gpuDiagFinderFoldBase+gpuDiagFinderFoldBytes:]) != 0 {
-			first = 1
-		}
-		for fold := first; fold <= gpuFinderDirectionalBatchMax; fold++ {
-			block := data[gpuDiagFinderFoldBase+fold*gpuDiagFinderFoldBytes:]
-			if binary.LittleEndian.Uint32(block) == 0 {
-				continue
-			}
-			for typ := range got.CrossSurvivors {
-				got.CrossSurvivors[typ] += int(binary.LittleEndian.Uint32(block[(1+typ)*4:]))
-			}
+		if err := capture.readFinderScans(pass, family, data[:], got, trace); err != nil {
+			return result, err
 		}
 	}
-	return stats, nil
+	return result, nil
+}
+
+func (capture *gpuPassCapture) readFinderScans(
+	pass int, family FinderFamily, data []byte, stats *FinderFamilyPassStats, trace *FinderPassTrace,
+) error {
+	word := func(block []byte, i int) uint32 { return binary.LittleEndian.Uint32(block[i*4:]) }
+	decision := data[gpuDiagFinderDecision:]
+	// A consistent scan always replaces the retained decision and stops that
+	// family, so no other scan in the pass can have passed the consistency gate.
+	consistent := word(decision, gpuFinderDecisionConsistent) != 0 &&
+		word(decision, gpuFinderDecisionDiagnostic)&gpuFinderDiagnosticPassMask == uint32(pass)
+	winningDegrees := word(decision, gpuFinderDecisionScan)
+	first := 0
+	// The combined row/column fold replaces the row preview.
+	if word(data[gpuDiagFinderFoldBase+gpuDiagFinderFoldBytes:], 0) != 0 {
+		first = 1
+	}
+	stats.Status = core.Failure
+	winner, published, last := -1, -1, -1
+	var winningRecord, lastRecord []byte
+	for fold := first; fold < gpuDiagFinderFolds; fold++ {
+		block := data[gpuDiagFinderFoldBase+fold*gpuDiagFinderFoldBytes:]
+		if word(block, 0) == 0 {
+			continue
+		}
+		foldRecord := block[4:gpuDiagFinderSelection]
+		for typ := range stats.CrossSurvivors {
+			stats.CrossSurvivors[typ] += int(word(foldRecord, gpuFinderFoldRecordCrossSurvivors+typ))
+		}
+		selection := parseGPUFinderSelection(block[gpuDiagFinderSelection:gpuDiagFinderCorner])
+		corner := parseGPUFinderCorner(block[gpuDiagFinderCorner:gpuDiagFinderFoldBytes])
+		degrees := scanDirections[max(0, fold-1)]
+		scan := FinderFamilyScanStats{
+			Degrees: degrees, Preprune: selection.Preprune, Preselect: selection.Preselect,
+			Selected: selection.Selected, Missing: selection.Missing, Status: core.Failure,
+		}
+		if selection.Missing == 0 || (selection.Missing == 1 && corner.OK) {
+			scan.Status = core.Success
+			scan.Consistent = consistent && (uint32(degrees) == winningDegrees || fold == 1 && winningDegrees == 90)
+			if selection.Missing == 1 && corner.Miss >= 0 && corner.Miss < len(selection.Patterns) {
+				scan.Corner = corner.Source
+				selection.Patterns[corner.Miss] = corner.Pattern
+			}
+			if winner < 0 || scan.Consistent {
+				winner, winningRecord = fold, foldRecord
+				published = len(stats.Scans)
+				trace.Finders[family] = selection.Patterns[:]
+			}
+		}
+		last, lastRecord = fold, foldRecord
+		trace.Scans = append(trace.Scans, FinderScanTrace{
+			Family: family, Scan: len(stats.Scans), Quad: selection.Patterns[:], Pre: selection.Pre[:],
+		})
+		stats.Scans = append(stats.Scans, scan)
+	}
+	fold, foldRecord := last, lastRecord
+	if winner >= 0 {
+		stats.publishScan(published)
+		fold, foldRecord = winner, winningRecord
+	}
+	if fold < 0 {
+		return nil
+	}
+	total := word(foldRecord, gpuFinderFoldRecordTotal)
+	if total > maxFinderPatterns {
+		return fmt.Errorf("jabcode: GPU finder scan reported %d candidates", total)
+	}
+	if total == 0 {
+		return nil
+	}
+	patterns := make([]byte, int(total)*gpuFinderFoldPatternWords*4)
+	offset := (uint64(family)*gpuDiagFinderFolds + uint64(fold)) * gpuDiagFinderListBytes
+	phaseprobe.Count("download.diag_finder_candidates", len(patterns))
+	if err := capture.finderLists[pass].DownloadAt(offset, patterns); err != nil {
+		return fmt.Errorf("jabcode: download GPU finder candidates: %w", err)
+	}
+	decoded, err := parseGPUFinderFold(foldRecord, patterns, nil)
+	stats.Candidates = decoded.Patterns
+	return err
 }
 
 // A capture's layout after its grid's words. A direct capture adds the sampler
@@ -783,6 +882,9 @@ func (capture *gpuPassCapture) close() {
 	for pass := range capture.inputs {
 		if capture.finderStats[pass] != nil {
 			_ = capture.finderStats[pass].Close()
+		}
+		if capture.finderLists[pass] != nil {
+			_ = capture.finderLists[pass].Close()
 		}
 		if capture.inputs[pass] != nil {
 			_ = capture.inputs[pass].Close()

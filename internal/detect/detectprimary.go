@@ -102,6 +102,7 @@ type BatchImages struct {
 // requested by BatchImages.
 type BatchPass struct {
 	Stats      FinderPassStats
+	Trace      FinderPassTrace
 	Input      *core.Bitmap
 	Thresholds *image.NRGBA
 }

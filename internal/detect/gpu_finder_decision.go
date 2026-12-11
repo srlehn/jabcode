@@ -401,7 +401,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 		return err
 	}
 	if capture != nil {
-		if err := capture.recordFinderSurvivors(recorder, int(pass), 0, lanes, indirect); err != nil {
+		if err := capture.recordFinderScan(recorder, int(pass), 0, lanes, indirect); err != nil {
 			return err
 		}
 	}
@@ -431,7 +431,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 		return err
 	}
 	if capture != nil {
-		if err := capture.recordFinderSurvivors(recorder, int(pass), 1, lanes, verticalIndirect); err != nil {
+		if err := capture.recordFinderScan(recorder, int(pass), 1, lanes, verticalIndirect); err != nil {
 			return err
 		}
 	}
@@ -467,7 +467,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 			return err
 		}
 		if capture != nil {
-			if err := capture.recordFinderSurvivors(recorder, int(pass), slot+1, lanes, retryIndirect); err != nil {
+			if err := capture.recordFinderScan(recorder, int(pass), slot+1, lanes, retryIndirect); err != nil {
 				return err
 			}
 		}

@@ -120,12 +120,7 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		if passTokens[token] > 1 {
 			token += fmt.Sprintf("%02d", passTokens[token])
 		}
-		if attempt.Batched {
-			diagLogf(w, "pass attempt %d %s: weighed by the batched device route, "+
-				"which records no per-pass counters", index, pass.Label)
-		} else {
-			logFinderPass(w, fmt.Sprintf("attempt %d %s", index, pass.Label), pass, passTrace.Families)
-		}
+		logFinderPass(w, fmt.Sprintf("attempt %d %s", index, pass.Label), pass, passTrace.Families)
 		s := sink.withPrefix(token + "_")
 		if i < len(attempt.DetectorTrace.PassInputs) {
 			if !s.skipStage("input") {

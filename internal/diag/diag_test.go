@@ -77,6 +77,28 @@ func TestTraceRenderingSuffixesRepeatedPassLabels(t *testing.T) {
 	}
 }
 
+func TestBatchedFinderPassPrintsCapturedStatistics(t *testing.T) {
+	trace := &read.DiagnosticTrace{Attempts: []read.DiagnosticAttempt{{
+		Batched: true,
+		Detector: detect.DetectorStats{Passes: []detect.FinderPassStats{{
+			Label: "raw",
+			FinderFamilyPassStats: detect.FinderFamilyPassStats{
+				RawHits: 42, Status: core.Success,
+				Scans: []detect.FinderFamilyScanStats{{
+					Degrees: 30, Status: core.Success, Published: true, Consistent: true,
+				}},
+			},
+		}}},
+	}}}
+	var report bytes.Buffer
+	renderTrace(&report, nil, trace)
+	for _, field := range []string{"horiz+conditional vert) = 42", "* dir=30"} {
+		if !strings.Contains(report.String(), field) {
+			t.Errorf("batched report omitted %q:\n%s", field, &report)
+		}
+	}
+}
+
 func TestTraceRenderingSeparatesFinderFamilies(t *testing.T) {
 	bm := core.NewBitmap(96, 96, 4)
 	finders := []detect.FinderPattern{
