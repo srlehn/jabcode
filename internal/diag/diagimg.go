@@ -345,10 +345,11 @@ func (s *diagImageSink) save(name string, img image.Image) {
 		return
 	}
 	path := filepath.Join(s.dir, filename)
-	// The line keeps its place in the report; a picture that then fails to
-	// encode or write is reported once the run's pictures are written.
+	// The line keeps its place in the report, so it can only say the picture
+	// is queued; one that then fails to encode or write is reported once the
+	// run's pictures are written.
 	s.files.write(path, img)
-	diagLogf(s.w, "diag image written: %s", path)
+	diagLogf(s.w, "diag image queued: %s", path)
 }
 
 func diagImageFilename(filePrefix string, seq int, stagePrefix, name string) string {

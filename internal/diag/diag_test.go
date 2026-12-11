@@ -540,7 +540,7 @@ func TestDiagImageSinkEncodesEachPictureOnce(t *testing.T) {
 	}
 	var order []string
 	for line := range strings.Lines(report.String()) {
-		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "diag image written: "); ok {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "diag image queued: "); ok {
 			order = append(order, name)
 		}
 	}
