@@ -30,6 +30,7 @@ func DiagnoseCapabilities(img image.Image, w io.Writer, imageDir, sourceName str
 	sink := newDiagImageSink(imageDir, w, sourceName, imageTypes)
 	data, trace, err := read.DecodeWithTraceImages(img, capabilities, sink.wants)
 	renderTrace(w, sink, trace)
+	sink.wait()
 	if err != nil {
 		diagLogf(w, "Decode: FAILED: %v", err)
 		return nil, err

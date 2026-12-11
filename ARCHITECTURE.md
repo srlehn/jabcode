@@ -665,7 +665,9 @@ remain open Stream work rather than a claim of this platform proof.
   distinct numbered overlays, and reused neutral classification is labeled in
   the trace. Docked traces name the established wire variant, and tagged
   pre-v2.0 secondaries retain their authoritative payload classification from
-  the same decode. The sink remains observation only.
+  the same decode. The sink remains observation only. It encodes pictures
+  concurrently, at most one per processor, and a picture equal to an earlier
+  one pixel for pixel only once. The files are the bytes a serial run writes.
 
 ### `internal/overlay`
 

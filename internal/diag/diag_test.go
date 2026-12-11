@@ -484,6 +484,76 @@ func TestDiagImageSelectionSkipsRendering(t *testing.T) {
 	}
 }
 
+// TestDiagImageSinkEncodesEachPictureOnce writes, through one sink, a picture,
+// an equal one in another allocation, one that differs in a single pixel and
+// one over the size cap. Each file is the bytes a serial encode of its
+// downscaled picture writes, the equal pair shares them, and the report names
+// the files in the order they were saved.
+func TestDiagImageSinkEncodesEachPictureOnce(t *testing.T) {
+	picture := func(w, h int) *image.NRGBA {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for i := range img.Pix {
+			img.Pix[i] = byte(i * 7 % 251)
+		}
+		return img
+	}
+	first := picture(64, 48)
+	equal := picture(64, 48)
+	differs := picture(64, 48)
+	differs.Pix[100]++
+	large := picture(diagMaxDim+2, 3)
+	saved := []*image.NRGBA{first, equal, differs, large}
+
+	dir := t.TempDir()
+	var report bytes.Buffer
+	sink := newDiagImageSink(dir, &report, "fixture.png", nil)
+	for _, img := range saved {
+		sink.save("input", img)
+	}
+	sink.wait()
+
+	var files [][]byte
+	for i, img := range saved {
+		path := fmt.Sprintf("%s/fixture_%03d_input.png", dir, i+1)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read picture %d: %v", i+1, err)
+		}
+		var want bytes.Buffer
+		if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&want, diagDownscale(img)); err != nil {
+			t.Fatalf("encode picture %d: %v", i+1, err)
+		}
+		if !bytes.Equal(data, want.Bytes()) {
+			t.Errorf("picture %d is not the serial encode's bytes", i+1)
+		}
+		files = append(files, data)
+	}
+	if !bytes.Equal(files[0], files[1]) || bytes.Equal(files[0], files[2]) {
+		t.Error("equal pictures differ on disk, or differing ones match")
+	}
+	encodes := 0
+	for _, encodings := range sink.files.encoded {
+		encodes += len(encodings)
+	}
+	if encodes != len(saved)-1 {
+		t.Errorf("%d pictures were encoded, want %d", encodes, len(saved)-1)
+	}
+	var order []string
+	for line := range strings.Lines(report.String()) {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "diag image written: "); ok {
+			order = append(order, name)
+		}
+	}
+	if len(order) != len(saved) {
+		t.Fatalf("report names %d pictures, want %d:\n%s", len(order), len(saved), report.String())
+	}
+	for i, name := range order {
+		if want := fmt.Sprintf("%s/fixture_%03d_input.png", dir, i+1); name != want {
+			t.Errorf("report line %d names %s, want %s", i+1, name, want)
+		}
+	}
+}
+
 func TestDiagnoseReturnsDecodeFailureAfterEarlyDiagnosticExit(t *testing.T) {
 	var report bytes.Buffer
 	_, err := DiagnoseCapabilities(image.NewNRGBA(image.Rect(0, 0, 64, 64)), &report, "", "fixture.png", read.CompiledCapabilities(), nil)

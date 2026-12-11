@@ -1,7 +1,9 @@
 package diag
 
 import (
+	"bytes"
 	"fmt"
+	"hash/maphash"
 	"image"
 	"image/color"
 	"image/draw"
@@ -9,9 +11,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
@@ -39,6 +43,123 @@ type diagImageSink struct {
 	// read of a phone capture emits hundreds of full-frame images across a
 	// dozen types, and an investigation almost always wants one of them.
 	types map[string]bool
+	// files encodes and writes the pictures, shared across stage contexts.
+	files *diagImageFiles
+}
+
+// diagImageFiles encodes a run's pictures off the report's goroutine, at most
+// one per processor at a time, and encodes a picture equal to an earlier one
+// only once. Each picture is encoded alone and deterministically, so the
+// files are the bytes a serial run writes, whatever the schedule.
+type diagImageFiles struct {
+	slots chan struct{}
+	group sync.WaitGroup
+	seed  maphash.Seed
+
+	mu       sync.Mutex
+	encoded  map[uint64][]*diagEncoding
+	failures []string
+}
+
+// diagEncoding is one distinct picture's PNG, ready once done is closed.
+type diagEncoding struct {
+	picture *image.NRGBA
+	done    chan struct{}
+	data    []byte
+	err     error
+}
+
+func newDiagImageFiles() *diagImageFiles {
+	return &diagImageFiles{
+		slots:   make(chan struct{}, runtime.GOMAXPROCS(0)),
+		seed:    maphash.MakeSeed(),
+		encoded: make(map[uint64][]*diagEncoding),
+	}
+}
+
+// write encodes img into f in the background and closes f.
+func (files *diagImageFiles) write(f *os.File, img image.Image) {
+	files.group.Go(func() {
+		files.slots <- struct{}{}
+		picture := diagDownscale(img)
+		encoding, owner := files.claim(picture)
+		if owner {
+			var buf bytes.Buffer
+			encoding.err = (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&buf, picture)
+			encoding.data = buf.Bytes()
+			close(encoding.done)
+		}
+		// A repeat waits for another picture's encode without holding a slot,
+		// so the encode it waits for can always get one.
+		<-files.slots
+		<-encoding.done
+		err := encoding.err
+		if err == nil {
+			_, err = f.Write(encoding.data)
+		}
+		if closeErr := f.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			files.mu.Lock()
+			files.failures = append(files.failures, fmt.Sprintf("diag images: encode %s: %v", f.Name(), err))
+			files.mu.Unlock()
+		}
+	})
+}
+
+// claim returns the encoding of a picture equal to picture, pixel for pixel,
+// or a new one picture's caller is to fill in.
+func (files *diagImageFiles) claim(picture image.Image) (encoding *diagEncoding, owner bool) {
+	nrgba, ok := picture.(*image.NRGBA)
+	if !ok {
+		return &diagEncoding{done: make(chan struct{})}, true
+	}
+	var h maphash.Hash
+	h.SetSeed(files.seed)
+	for y := nrgba.Rect.Min.Y; y < nrgba.Rect.Max.Y; y++ {
+		_, _ = h.Write(diagNRGBARow(nrgba, y))
+	}
+	key := h.Sum64()
+	files.mu.Lock()
+	defer files.mu.Unlock()
+	for _, earlier := range files.encoded[key] {
+		if diagSamePixels(earlier.picture, nrgba) {
+			return earlier, false
+		}
+	}
+	encoding = &diagEncoding{picture: nrgba, done: make(chan struct{})}
+	files.encoded[key] = append(files.encoded[key], encoding)
+	return encoding, true
+}
+
+func diagNRGBARow(img *image.NRGBA, y int) []byte {
+	start := img.PixOffset(img.Rect.Min.X, y)
+	return img.Pix[start : start+img.Rect.Dx()*4]
+}
+
+func diagSamePixels(a, b *image.NRGBA) bool {
+	if a.Rect.Size() != b.Rect.Size() {
+		return false
+	}
+	for y := range a.Rect.Dy() {
+		if !bytes.Equal(diagNRGBARow(a, a.Rect.Min.Y+y), diagNRGBARow(b, b.Rect.Min.Y+y)) {
+			return false
+		}
+	}
+	return true
+}
+
+// wait blocks until every picture is written, then reports each that failed.
+func (s *diagImageSink) wait() {
+	if s == nil || s.files == nil {
+		return
+	}
+	s.files.group.Wait()
+	for _, failure := range s.files.failures {
+		diagLogf(s.w, "%s", failure)
+	}
+	s.files.failures = nil
 }
 
 // DiagImageTypes are the stage names a caller can select. A name is the part of
@@ -85,7 +206,10 @@ func newDiagImageSink(dir string, w io.Writer, sourceName string, types []string
 			selected[t] = true
 		}
 	}
-	return &diagImageSink{dir: dir, w: w, seq: &seq, filePrefix: filePrefix, types: selected}
+	return &diagImageSink{
+		dir: dir, w: w, seq: &seq, filePrefix: filePrefix, types: selected,
+		files: newDiagImageFiles(),
+	}
 }
 
 // diagFilePrefix turns an input path into a stable, portable filename prefix.
@@ -155,6 +279,7 @@ func (s *diagImageSink) withPrefix(prefix string) *diagImageSink {
 		prefix:     s.prefix + prefix,
 		record:     s.record,
 		types:      s.types,
+		files:      s.files,
 	}
 }
 
@@ -224,12 +349,9 @@ func (s *diagImageSink) save(name string, img image.Image) {
 		diagLogf(s.w, "diag images: %v", err)
 		return
 	}
-	defer f.Close()
-	enc := png.Encoder{CompressionLevel: png.BestCompression}
-	if err := enc.Encode(f, diagDownscale(img)); err != nil {
-		diagLogf(s.w, "diag images: encode %s: %v", path, err)
-		return
-	}
+	// The line keeps its place in the report; a picture that then fails to
+	// encode or write is reported once the run's pictures are written.
+	s.files.write(f, img)
 	diagLogf(s.w, "diag image written: %s", path)
 }
 
