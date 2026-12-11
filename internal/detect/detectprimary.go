@@ -179,6 +179,10 @@ type PrimaryBatchAttempt struct {
 	PrintDetected  bool
 	// Family is the finder family whose quad the attempt sampled.
 	Family FinderFamily
+
+	// constructedCorner is the index plus one of a finder the batch
+	// interpolated. Zero means the attempt carries no such index.
+	constructedCorner int
 }
 
 // PublishPrimaryBatchAttempt makes the physical evidence behind a successful

@@ -166,6 +166,19 @@ func TestGPUPrimaryBatchParsesOneActiveFixedSlot(t *testing.T) {
 	if got := attempts[1]; !got.AlignmentRetry || got.Slot != 0 || got.Geometry != 0 {
 		t.Fatalf("parsed alignment attempt = %+v", got)
 	}
+
+	put(gpuPrimaryResultCorner, uint32(CornerConstructed))
+	put(alignmentBase+gpuPrimaryResultCorner, uint32(CornerConstructed))
+	put(gpuPrimaryResultBatchStatus+gpuFinderDecisionMissing, 1)
+	put(gpuPrimaryResultBatchStatus+gpuFinderDecisionCornerMiss, fp3)
+	attempts, _, err = gpuPrimaryBatchResults(out, []wire.Variant{wire.ISO23634})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attempts[0].constructedCorner != fp3+1 || attempts[1].constructedCorner != 0 {
+		t.Fatalf("unexpected constructed-corner indices: direct %d, aligned %d",
+			attempts[0].constructedCorner, attempts[1].constructedCorner)
+	}
 }
 
 func TestGPUPrimaryBatchPreservesDeviceDecline(t *testing.T) {

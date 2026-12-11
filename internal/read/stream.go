@@ -399,7 +399,13 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 			switch {
 			case read.sampled:
 				before := s.work.correctionChains
-				data, rf, ok := s.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
+				host := frame()
+				data, rf, ok := s.readSeeded(host, read.attempt, read.family, toFrame, src, capabilities)
+				if !ok && s.work.correctionChains == before {
+					if refined, found := read.attempt.SeekConstructedCorner(host.bitmap); found {
+						data, rf, ok = s.readSeeded(host, refined, read.family, toFrame, src, capabilities)
+					}
+				}
 				if ok {
 					rf.payload = nil
 					s.remember(streamPrior{side: key.side, f: rf, src: src})
@@ -407,8 +413,7 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 				}
 				// A seeded read that reached a correction has answered for the
 				// frame. One that could not sample or admit the batch's quad
-				// leaves the host's own locate, which finds a corner the batch
-				// had to construct.
+				// leaves the host's own locate.
 				if s.work.correctionChains > before {
 					return nil, false
 				}

@@ -91,6 +91,11 @@ func TestStreamReadsCompleteMessageFromUnweighedCurrentBatch(t *testing.T) {
 	failed := direct
 	failed.Slot = 1
 	failed.Result.PayloadOK = false
+	unparseable := direct
+	unparseable.Result.Payload = appendMessageBits(nil, 31, 5)
+	unparseable.Result.Payload = appendMessageBits(unparseable.Result.Payload, 3, 2)
+	unparseable.Result.Payload = appendMessageBits(unparseable.Result.Payload, 6, 3) // reserved ISO switch
+	unparseable.Result.Payload = append(unparseable.Result.Payload, 0, 0, 0, 0, 1)
 	wanted := detect.FinderFamilyCurrent.Mask() | detect.FinderFamilyBSI.Mask()
 	for _, tc := range []struct {
 		name     string
@@ -99,6 +104,7 @@ func TestStreamReadsCompleteMessageFromUnweighedCurrentBatch(t *testing.T) {
 	}{
 		{"complete message", []detect.PrimaryBatchAttempt{failed, direct}, true},
 		{"no complete message", []detect.PrimaryBatchAttempt{failed}, false},
+		{"corrected bits do not parse", []detect.PrimaryBatchAttempt{unparseable}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			read := streamDeviceRead{unjudged: wanted}
