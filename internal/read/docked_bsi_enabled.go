@@ -22,3 +22,13 @@ func decodeBSIDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, seconda
 	}
 	return matrix, metadata, decode.DecodeBSISecondary(matrix, secondary)
 }
+
+// replayBSIDockedSecondary reads a BSI secondary's metadata strip and full
+// grid, sampled elsewhere, as decodeBSIDockedSecondary reads its own.
+func replayBSIDockedSecondary(host, secondary *core.DecodedSymbol, metadata, matrix *core.Bitmap, trace *decode.ModuleClassificationTrace) int {
+	if metadata == nil || decode.DecodeBSISecondaryMetadata(metadata, host, secondary) != core.Success ||
+		matrix == nil {
+		return core.Failure
+	}
+	return decode.DecodeBSISecondaryTraced(matrix, secondary, trace)
+}

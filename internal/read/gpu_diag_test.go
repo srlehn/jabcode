@@ -460,6 +460,8 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				"download.diag_finder_summaries":  true,
 				"download.diag_finder_candidates": true,
 				"download.diag_finder_rejections": true,
+				"download.diag_secondary_records": true,
+				"download.diag_secondary_grid":    true,
 			}
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||

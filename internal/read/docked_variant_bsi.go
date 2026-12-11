@@ -15,3 +15,13 @@ func decodeVariantDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, sec
 	matrix, result := decodeCurrentDockedSecondary(bm, ch, host, secondary, dockedPosition, trace)
 	return matrix, nil, result
 }
+
+// replayVariantDockedSecondary reads a historical secondary from the grids
+// another route sampled for it, as decodeVariantDockedSecondary reads the
+// grids it samples itself.
+func replayVariantDockedSecondary(host, secondary *core.DecodedSymbol, metadata, matrix *core.Bitmap, trace *decode.ModuleClassificationTrace) int {
+	if secondary.WireVariant == wire.BSI {
+		return replayBSIDockedSecondary(host, secondary, metadata, matrix, trace)
+	}
+	return core.Failure
+}

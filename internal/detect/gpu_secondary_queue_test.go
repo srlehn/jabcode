@@ -109,7 +109,7 @@ func TestGPUSecondaryQueueEvaluatesEveryAdmittedRoot(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := ctx.resident.recordSecondaryQueue(
-			recorder, root(0), root(slots-1), (gpuFinderDecisionMaxAlts+1)*len(variants), true,
+			recorder, root(0), root(slots-1), (gpuFinderDecisionMaxAlts+1)*len(variants), true, nil,
 		); err != nil {
 			_ = recorder.Close()
 			t.Fatal(err)

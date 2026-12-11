@@ -21,8 +21,14 @@ var (
 
 func gpuSecondaryBSIShaderSource(string) string { return "" }
 
+func gpuDiagSecondaryShaderSource() string { return "" }
+
 func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error { return nil }
 
-func (resident *gpuResidentBinarizer) recordSecondaryQueue(*vulki.Recorder, int, int, int, bool) error {
+func (resident *gpuResidentBinarizer) recordSecondaryQueue(*vulki.Recorder, int, int, int, bool, *gpuPassCapture) error {
+	return nil
+}
+
+func (capture *gpuPassCapture) collectSecondaries(*BatchDiagnostics, []PrimaryBatchAttempt) error {
 	return nil
 }

@@ -125,6 +125,33 @@ type BatchDiagnostics struct {
 	// print-detected direct attempt's geometry was sampled with, by the
 	// attempt's GridKey.
 	ChannelOffsets map[BatchGridKey][3]core.PointF
+	// Secondaries are the docked secondaries the device's historical queue
+	// started for each historical attempt's tree, by the attempt's GridKey, in
+	// the order the queue started them.
+	Secondaries map[BatchGridKey][]BatchSecondary
+}
+
+// BatchSecondary is one docked secondary the device's historical queue
+// started: where it docks, the grids the queue sampled for it, and whether the
+// queue committed it. A tree the queue gave up on ends with the secondary it
+// gave up at.
+type BatchSecondary struct {
+	// Index is the secondary's place in its tree's breadth-first order, the
+	// root being 0, and Host is its host's.
+	Index int
+	Host  int
+	// DockedPosition is the host side it docks to, in the host's docking
+	// order, and HostPosition its own side that faces the host.
+	DockedPosition int
+	HostPosition   int
+	Committed      bool
+	// Metadata is the edge strip a BSI secondary's metadata was read from, and
+	// Grid the full module grid, each nil where the queue sampled none. Both
+	// are packed in the balanced image's channel order.
+	Metadata *core.Bitmap
+	Grid     *core.Bitmap
+	// Patterns is the finder quad Grid was sampled through.
+	Patterns [4]FinderPattern
 }
 
 // BatchGridKey names one batch attempt. An alignment retry shares its direct

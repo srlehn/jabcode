@@ -1011,8 +1011,14 @@ func decodeGPUDiagnosedLevel(
 		switch {
 		case bsiData != nil:
 			data, stage = bsiData, bsiStage
+			var published *detect.BatchGridKey
+			if f != nil {
+				published = &f.attempt
+			}
+			traceHistoricalSecondaries(detail, batch.Second.Attempts, diagnostics, published, capabilities)
 		case tried:
 			stage = max(stage, bsiStage)
+			traceHistoricalSecondaries(detail, batch.Second.Attempts, diagnostics, nil, capabilities)
 		default:
 			remaining |= capabilities & (wire.BSI.Mask() | wire.PreV2C.Mask())
 		}
@@ -1471,22 +1477,10 @@ func decodeGPUPrimaryMessageAttemptTraced(
 	capabilities wire.Capabilities,
 	traceSecondaries bool,
 ) (gpuPrimaryMessageCandidate, bool) {
-	matrix := &core.Bitmap{Width: attempt.Side.X, Height: attempt.Side.Y, Channels: 1}
-	symbol := core.DecodedSymbol{
-		WireVariant: attempt.Variant,
-		Index:       0,
-		HostIndex:   0,
-		SideSize:    attempt.Side,
-	}
-	for i, pattern := range attempt.Patterns {
-		symbol.PatternPositions[i] = pattern.Center
-		symbol.ModuleSize += pattern.ModuleSize / 4
-	}
-	if ret, handled := decode.DecodePrimaryResult(attempt.Result, matrix, &symbol); !handled ||
-		ret != core.Success {
+	symbol, ok := batchAttemptSymbol(attempt, capabilities)
+	if !ok {
 		return gpuPrimaryMessageCandidate{}, false
 	}
-	normalizeCurrentVariant(&symbol, nil, capabilities, 0)
 	if attempt.Result.SecondariesComplete {
 		message, ok := decodeResidentSymbols(symbol, attempt.Result.Secondaries)
 		if !ok {
@@ -1526,6 +1520,31 @@ func decodeGPUPrimaryMessageAttemptTraced(
 		evidence:    attempt.Result.Evidence,
 		secondaries: secondaries,
 	}, true
+}
+
+// batchAttemptSymbol is the primary symbol a batch attempt decoded, built from
+// the device's result alone, or false where the device decoded none.
+func batchAttemptSymbol(
+	attempt detect.PrimaryBatchAttempt,
+	capabilities wire.Capabilities,
+) (core.DecodedSymbol, bool) {
+	matrix := &core.Bitmap{Width: attempt.Side.X, Height: attempt.Side.Y, Channels: 1}
+	symbol := core.DecodedSymbol{
+		WireVariant: attempt.Variant,
+		Index:       0,
+		HostIndex:   0,
+		SideSize:    attempt.Side,
+	}
+	for i, pattern := range attempt.Patterns {
+		symbol.PatternPositions[i] = pattern.Center
+		symbol.ModuleSize += pattern.ModuleSize / 4
+	}
+	if ret, handled := decode.DecodePrimaryResult(attempt.Result, matrix, &symbol); !handled ||
+		ret != core.Success {
+		return symbol, false
+	}
+	normalizeCurrentVariant(&symbol, nil, capabilities, 0)
+	return symbol, true
 }
 
 // decodeResidentSymbols accepts only the breadth-first order the device queue

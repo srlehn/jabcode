@@ -1088,6 +1088,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				len(secondVariants)-1,
 			(gpuFinderDecisionMaxAlts+1)*len(secondVariants),
 			slices.Contains(secondVariants, wire.BSI),
+			capture,
 		); err != nil {
 			return nil, err
 		}

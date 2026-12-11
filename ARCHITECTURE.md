@@ -316,12 +316,17 @@ diagnostics reads mask pixels. Each of these exists because a host stage still
 consumes it, and each disappears when that stage moves onto the device. Treat
 them as the remaining work, not as design.
 `--diag` on a device level runs the same batched route, with both finder
-families in one batch. Its one exception, behind `--diag` only, is images
+families in one batch. Behind `--diag` only, it brings back images
 that come down to be written, and only those the run writes: each weighed
 pass's input and its masks, copied aside on the device inside the batch's
 submission, the masks composed there into the threshold picture, and the
 finder and grid overlays the device draws over its own frame from segments
-the host sends. A text-only `--diag` brings back none of them.
+the host sends. A text-only `--diag` brings back none of them. What the
+report walks comes down whatever images it writes, as compact records copied
+aside in the same submission: each sampled module grid with its sampler
+control and alignment search, the finder counters, scans and candidates, the
+rejection funnel, and the historical queue's record of each docked secondary
+it started, with the grids it sampled for it.
 Routes run concurrently: each leases a route context sized for its
 canvas from the workspace pool, owning the parameter buffer, binding sets,
 resident binarizer and finder-pass preparer it mutates, while the device, the

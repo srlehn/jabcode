@@ -286,11 +286,14 @@ func (resident *gpuResidentBinarizer) initializeSecondaryBSI() error {
 // family unjudged on the host, which then falls back to the level's own locate
 // rather than comparing an incomplete set of candidates. metadata says whether a BSI variant is queued at all;
 // without one the gate could never open, so the walk is not recorded.
+// A non-nil capture records, between the queue's stages, the diagnostic
+// record of every secondary the queue starts.
 func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 	recorder *vulki.Recorder,
 	firstSlot, lastSlot int,
 	roots int,
 	metadata bool,
+	capture *gpuPassCapture,
 ) error {
 	if roots < 1 || firstSlot < 0 || lastSlot < firstSlot ||
 		lastSlot >= gpuPrimaryResultBatchSlots {
@@ -327,6 +330,17 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		resident.primaryResultControl, resident.primaryResult, resident.sampleParams,
 	); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary root: %w", err)
+	}
+	if capture != nil {
+		if err := capture.startSecondaries(recorder, resident); err != nil {
+			return err
+		}
+	}
+	capturePhase := func(phase uint32) error {
+		if capture == nil {
+			return nil
+		}
+		return capture.recordSecondaryPhase(recorder, phase)
 	}
 
 	alignPass := func(mode uint32, offset uint64, name string) error {
@@ -385,6 +399,9 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		if err := recorder.Barrier(resident.sampleResult); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary metadata sample: %w", err)
 		}
+		if err := capturePhase(gpuDiagSecondaryPhaseMetadata); err != nil {
+			return err
+		}
 		for _, part := range []struct {
 			stage      uint32
 			name       string
@@ -420,6 +437,9 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 			resident.alignParams, resident.secondaryIndirect,
 		); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary queue: %w", err)
+		}
+		if err := capturePhase(gpuDiagSecondaryPhaseStart); err != nil {
+			return err
 		}
 		if err := alignPass(gpuAlignModePredict, 0, "near search"); err != nil {
 			return err
@@ -484,6 +504,9 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		if err := recorder.Barrier(resident.sampleResult); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary sample: %w", err)
 		}
+		if err := capturePhase(gpuDiagSecondaryPhaseSample); err != nil {
+			return err
+		}
 		if err := recordGPUOneWorkgroup(
 			recorder, resident.secondaryBSIPayloadKernel,
 			resident.secondaryBSIPayloadBindings, resident.secondaryIndirect,
@@ -508,6 +531,9 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		}
 		if err := recorder.Barrier(resident.primaryResult, resident.primaryResultControl); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary commit: %w", err)
+		}
+		if err := capturePhase(gpuDiagSecondaryPhaseEnd); err != nil {
+			return err
 		}
 	}
 	return nil

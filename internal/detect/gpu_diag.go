@@ -183,6 +183,10 @@ func (resident *gpuResidentBinarizer) DrawOverlay(
 // offsets the sample used, and beside a resample the alignment search that
 // placed its blocks. The historical family's geometries are kept as the
 // current family's direct samples are.
+//
+// The historical family's docked-secondary queue samples every secondary into
+// the same working grid, so the capture keeps a record of each secondary the
+// queue starts, with the grids it sampled for it.
 type gpuPassCapture struct {
 	device        *vulki.Device
 	kernels       *gpuDecodeKernels
@@ -198,6 +202,10 @@ type gpuPassCapture struct {
 	direct        [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
 	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
 	historical    [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
+
+	secondaries       *vulki.Buffer
+	secondaryKernel   *vulki.Kernel
+	secondaryBindings *vulki.BindingSet
 }
 
 const (
@@ -978,6 +986,12 @@ func (capture *gpuPassCapture) close() {
 	}
 	if capture.rejects != nil {
 		_ = capture.rejects.Close()
+	}
+	if capture.secondaryBindings != nil {
+		_ = capture.secondaryBindings.Close()
+	}
+	if capture.secondaries != nil {
+		_ = capture.secondaries.Close()
 	}
 	for pass := range capture.inputs {
 		if capture.finderStats[pass] != nil {
