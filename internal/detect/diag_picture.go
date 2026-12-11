@@ -8,11 +8,12 @@ import (
 
 // DiagPictures holds the pictures one diagnosed read has downloaded, by their
 // size and the digest the device took of them. A picture the device prepares
-// whose digest is already held is not downloaded again; the held picture
-// stands in for it. The zero value is empty and ready to use.
+// whose digest is already held, or already being downloaded, is not downloaded
+// again; the held picture stands in for it. The zero value is empty and ready
+// to use.
 type DiagPictures struct {
 	mu   sync.Mutex
-	held map[diagPictureKey]*image.NRGBA
+	held map[diagPictureKey]*diagPictureFetch
 }
 
 type diagPictureKey struct {
@@ -20,29 +21,40 @@ type diagPictureKey struct {
 	digest [4]uint32
 }
 
+// diagPictureFetch is one key's download, its result valid once done is
+// closed.
+type diagPictureFetch struct {
+	done    chan struct{}
+	picture *image.NRGBA
+	err     error
+}
+
 // get returns the picture held under key, or the one fetch downloads, which it
-// then holds.
+// then holds. Callers asking for a key whose download is under way wait for it
+// rather than download it again. A failed download is not held, so a later
+// caller tries again.
 func (pictures *DiagPictures) get(key diagPictureKey, fetch func() (*image.NRGBA, error)) (*image.NRGBA, error) {
 	pictures.mu.Lock()
-	held := pictures.held[key]
-	pictures.mu.Unlock()
-	if held != nil {
-		return held, nil
-	}
-	picture, err := fetch()
-	if err != nil {
-		return nil, err
-	}
-	pictures.mu.Lock()
-	defer pictures.mu.Unlock()
 	if held := pictures.held[key]; held != nil {
-		return held, nil
+		pictures.mu.Unlock()
+		<-held.done
+		return held.picture, held.err
 	}
 	if pictures.held == nil {
-		pictures.held = make(map[diagPictureKey]*image.NRGBA)
+		pictures.held = make(map[diagPictureKey]*diagPictureFetch)
 	}
-	pictures.held[key] = picture
-	return picture, nil
+	f := &diagPictureFetch{done: make(chan struct{})}
+	pictures.held[key] = f
+	pictures.mu.Unlock()
+
+	f.picture, f.err = fetch()
+	if f.err != nil {
+		pictures.mu.Lock()
+		delete(pictures.held, key)
+		pictures.mu.Unlock()
+	}
+	close(f.done)
+	return f.picture, f.err
 }
 
 // DiagPictureMaxSide caps a written diagnostic picture's long side. A single

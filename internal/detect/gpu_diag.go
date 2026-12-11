@@ -938,7 +938,10 @@ func (capture *gpuPassCapture) thresholds(pass int) (*image.NRGBA, error) {
 // downloaded pictures, the digest that tells a repeat. finish runs once the
 // recording is submitted and waited on, and release frees what it used.
 type diagPictureRecording struct {
+	// out is the picture the recording downloads, allocated only where no
+	// digest is taken; otherwise the picture is allocated on a cache miss.
 	out      *image.NRGBA
+	size     image.Point
 	picture  *vulki.Buffer
 	digest   []byte
 	pictures *DiagPictures
@@ -959,16 +962,17 @@ func (r *diagPictureRecording) finish() (*image.NRGBA, error) {
 		phaseprobe.Count(r.label, len(r.out.Pix))
 		return r.out, nil
 	}
-	key := diagPictureKey{size: r.out.Rect.Size()}
+	key := diagPictureKey{size: r.size}
 	for lane := range key.digest {
 		key.digest[lane] = binary.LittleEndian.Uint32(r.digest[lane*4:])
 	}
 	return r.pictures.get(key, func() (*image.NRGBA, error) {
-		phaseprobe.Count(r.label, len(r.out.Pix))
-		if err := r.picture.Download(r.out.Pix); err != nil {
+		out := image.NewNRGBA(image.Rectangle{Max: r.size})
+		phaseprobe.Count(r.label, len(out.Pix))
+		if err := r.picture.Download(out.Pix); err != nil {
 			return nil, fmt.Errorf("jabcode: download GPU diagnostic picture: %w", err)
 		}
-		return r.out, nil
+		return out, nil
 	})
 }
 
@@ -1037,8 +1041,9 @@ func recordDiagPicture(
 		return nil, err
 	}
 	factor := DiagPictureFactor(width, height)
-	r.out = image.NewNRGBA(image.Rect(0, 0, (width+factor-1)/factor, (height+factor-1)/factor))
-	if r.picture, err = newBuffer(len(r.out.Pix), "pixels"); err != nil {
+	r.size = image.Pt((width+factor-1)/factor, (height+factor-1)/factor)
+	words := r.size.X * r.size.Y
+	if r.picture, err = newBuffer(4*words, "pixels"); err != nil {
 		return nil, err
 	}
 	params, err := newBuffer(4*4, "parameters")
@@ -1052,10 +1057,11 @@ func recordDiagPicture(
 	if err := writeParams(params, uint32(width), uint32(height), uint32(factor), opaqueWord); err != nil {
 		return nil, fmt.Errorf("jabcode: write GPU diagnostic picture parameters: %w", err)
 	}
-	if err := dispatch(prepare, gpuCanvasWorkgroups(r.out.Rect.Dx(), r.out.Rect.Dy()), source, r.picture, params); err != nil {
+	if err := dispatch(prepare, gpuCanvasWorkgroups(r.size.X, r.size.Y), source, r.picture, params); err != nil {
 		return nil, err
 	}
 	if pictures == nil {
+		r.out = image.NewNRGBA(image.Rectangle{Max: r.size})
 		if err := recorder.Download(r.picture, 0, r.out.Pix); err != nil {
 			return nil, fmt.Errorf("jabcode: record GPU diagnostic picture download: %w", err)
 		}
@@ -1066,7 +1072,6 @@ func recordDiagPicture(
 	if err != nil {
 		return nil, err
 	}
-	words := r.out.Rect.Dx() * r.out.Rect.Dy()
 	digest, err := newBuffer(gpuDiagDigestBytes, "digest")
 	if err != nil {
 		return nil, err
