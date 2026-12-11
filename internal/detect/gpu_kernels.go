@@ -627,17 +627,65 @@ var gpuKernelLayoutChainColor = append(
 func (set *gpuDecodeKernels) finderChainDirectional() (*vulki.Kernel, error) {
 	return set.kernel(
 		"directional finder chain",
-		finderChainDirectionalBindingsWGSL+finderChainPreludeWGSL+
-			finderChainDirectionalWGSL+finderChainDirectionalCurrentWGSL,
+		directionalFinderChainSource(finderChainRejectionNoopWGSL),
 		gpuKernelLayoutChainColor,
 	)
+}
+
+func directionalFinderChainSource(rejectionWGSL string) string {
+	stages := fmt.Sprintf(
+		"const REJECT_BRANCH_PATTERN: u32 = %du;\n"+
+			"const REJECT_BRANCH_COLOR: u32 = %du;\n"+
+			"const REJECT_BRANCH_MODULE: u32 = %du;\n"+
+			"const REJECT_CLASSIFY: u32 = %du;\n"+
+			"const REJECT_CHAIN_SIGNAL: u32 = %du;\n"+
+			"const REJECT_CHAIN_BASE: u32 = %du;\n"+
+			"const REJECT_CHAIN_DIAGONAL: u32 = %du;\n"+
+			"const REJECT_CHAIN_MODULE: u32 = %du;\n"+
+			"const REJECT_CHAIN_COLOR: u32 = %du;\n",
+		StageBranchPattern, StageBranchColor, StageBranchModuleSize, StageClassify,
+		StageChainSignal, StageChainBase, StageChainDiagonal, StageChainModuleSize, StageChainColor,
+	)
+	return stages + directionalFinderChainCommonSource() + rejectionWGSL + finderChainDirectionalCurrentWGSL
+}
+
+func directionalFinderChainCommonSource() string {
+	walk := fmt.Sprintf(
+		"const WALK_UNCHECKED: u32 = %du;\n"+
+			"const WALK_INCOMPLETE: u32 = %du;\n"+
+			"const WALK_WIDE: u32 = %du;\n"+
+			"const WALK_SIGNATURE: u32 = %du;\n"+
+			"const WALK_MODULE: u32 = %du;\n",
+		WalkNotWalked, WalkIncomplete, WalkTooWide, WalkSignature, WalkModuleSize,
+	)
+	return walk + finderChainDirectionalBindingsWGSL + finderChainPreludeWGSL + finderChainDirectionalWGSL
+}
+
+func (set *gpuDecodeKernels) diagnosticFinderChainDirectional() (*vulki.Kernel, error) {
+	layout := append(append([]vulki.BindingLayout(nil), gpuKernelLayoutChainColor...),
+		vulki.BindingLayout{Binding: 8, Access: vulki.BufferReadWrite})
+	records := fmt.Sprintf(
+		"const REJECT_COUNT: u32 = %du;\n"+
+			"const REJECT_PASS: u32 = %du;\n"+
+			"const REJECT_ANGLE: u32 = %du;\n"+
+			"const REJECT_HEADER: u32 = %du;\n"+
+			"const REJECT_BUCKET_COUNT: u32 = %du;\n"+
+			"const REJECT_BUCKET_KEEP: u32 = %du;\n"+
+			"const REJECT_SAMPLE_BASE: u32 = %du;\n"+
+			"const REJECT_SAMPLE_WORDS: u32 = %du;\n"+
+			"const REJECT_CAPACITY: u32 = %du;\n"+
+			"const REJECT_GRID: u32 = %du;\n",
+		gpuDiagRejectCount, gpuDiagRejectPass, gpuDiagRejectAngle, gpuDiagRejectHeader,
+		gpuDiagRejectBucketCount, maxRejectionSamplesPerCell,
+		gpuDiagRejectSampleBase, gpuDiagRejectSampleWords, maxRejectionSamples, rejectGridSide,
+	)
+	return set.kernel("diagnostic directional finder chain", directionalFinderChainSource(records+finderChainRejectionWGSL), layout)
 }
 
 func (set *gpuDecodeKernels) finderChainDirectionalBSI() (*vulki.Kernel, error) {
 	return set.kernel(
 		"BSI directional finder chain",
-		finderChainDirectionalBindingsWGSL+finderChainPreludeWGSL+
-			finderChainDirectionalWGSL+finderChainDirectionalBSIWGSL,
+		directionalFinderChainCommonSource()+finderChainDirectionalBSIWGSL,
 		gpuKernelLayoutChainColor,
 	)
 }

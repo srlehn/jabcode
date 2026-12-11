@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"math/bits"
 	"slices"
 
 	"github.com/srlehn/vulki"
@@ -191,9 +192,102 @@ type gpuPassCapture struct {
 	masks         [maxFinderPreparedPasses]*vulki.Buffer
 	finderStats   [maxFinderPreparedPasses]*vulki.Buffer
 	finderLists   [maxFinderPreparedPasses]*vulki.Buffer
+	rejects       *vulki.Buffer
+	rejectKernel  *vulki.Kernel
+	rejectBinding *vulki.BindingSet
 	direct        [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
 	aligned       [gpuPrimaryResultDirectSlots]*vulki.Buffer
 	historical    [gpuFinderDecisionMaxAlts + 1]*vulki.Buffer
+}
+
+const (
+	gpuDiagRejectCount       = int(FinderStageCount)
+	gpuDiagRejectPass        = gpuDiagRejectCount + 1
+	gpuDiagRejectAngle       = gpuDiagRejectPass + 1
+	gpuDiagRejectHeader      = gpuDiagRejectAngle + 1
+	gpuDiagRejectBucketCount = gpuDiagRejectHeader + maxRejectionSamples
+	gpuDiagRejectSampleBase  = gpuDiagRejectBucketCount + maxRejectionSamples
+	gpuDiagRejectSampleWords = 16
+	gpuDiagRejectBytes       = (gpuDiagRejectSampleBase + maxRejectionSamples*gpuDiagRejectSampleWords) * 4
+)
+
+func (capture *gpuPassCapture) prepareFinderRejections(
+	recorder *vulki.Recorder, binarizer *gpuBinarizer, lane *gpuFinderLane,
+	pass int, degrees float64,
+) error {
+	if capture.rejectBinding == nil {
+		kernel, err := capture.kernels.diagnosticFinderChainDirectional()
+		if err != nil {
+			return err
+		}
+		capture.rejects, err = capture.device.NewBuffer(uint64(gpuDiagRejectBytes))
+		if err != nil {
+			return fmt.Errorf("jabcode: allocate GPU finder rejection records: %w", err)
+		}
+		capture.rejectKernel = kernel
+		bindings := append(lane.directionalBindings(binarizer), vulki.BindBuffer(8, capture.rejects))
+		capture.rejectBinding, err = kernel.NewBindings(bindings...)
+		if err != nil {
+			return fmt.Errorf("jabcode: bind GPU finder rejection records: %w", err)
+		}
+		if err := recorder.Fill(capture.rejects, 0, uint64(gpuDiagRejectBytes), 0); err != nil {
+			return fmt.Errorf("jabcode: reset GPU finder rejection records: %w", err)
+		}
+	}
+	if err := recorder.Fill(capture.rejects, uint64(gpuDiagRejectPass*4), 4, uint32(pass)); err != nil {
+		return fmt.Errorf("jabcode: label GPU finder rejection pass: %w", err)
+	}
+	if err := recorder.Fill(capture.rejects, uint64(gpuDiagRejectAngle*4), 4, uint32(degrees)); err != nil {
+		return fmt.Errorf("jabcode: label GPU finder rejection direction: %w", err)
+	}
+	return recorder.Barrier(capture.rejects)
+}
+
+func (capture *gpuPassCapture) readFinderRejections(diag *BatchDiagnostics, passes uint32) error {
+	if capture.rejects == nil {
+		return nil
+	}
+	var data [gpuDiagRejectHeader * 4]byte
+	phaseprobe.Count("download.diag_finder_rejections", len(data))
+	if err := capture.rejects.DownloadAt(0, data[:]); err != nil {
+		return fmt.Errorf("jabcode: download GPU finder rejection counters: %w", err)
+	}
+	for stage := range diag.RejectCounts {
+		diag.RejectCounts[stage] = int(binary.LittleEndian.Uint32(data[stage*4:]))
+	}
+	count := binary.LittleEndian.Uint32(data[gpuDiagRejectCount*4:])
+	if count > maxRejectionSamples*maxRejectionSamplesPerCell {
+		return fmt.Errorf("jabcode: invalid GPU finder rejection sample count %d", count)
+	}
+	count = min(count, maxRejectionSamples)
+	if count == 0 {
+		return nil
+	}
+	records := make([]byte, int(count)*gpuDiagRejectSampleWords*4)
+	phaseprobe.Count("download.diag_finder_rejections", len(records))
+	if err := capture.rejects.DownloadAt(uint64(gpuDiagRejectSampleBase*4), records); err != nil {
+		return fmt.Errorf("jabcode: download GPU finder rejection samples: %w", err)
+	}
+	for at := 0; at < len(records); at += gpuDiagRejectSampleWords * 4 {
+		record := records[at:]
+		word := func(field int) int { return int(int32(binary.LittleEndian.Uint32(record[field*4:]))) }
+		pass := word(1)
+		if pass < 0 || pass >= maxFinderPreparedPasses || passes&(1<<pass) == 0 {
+			return fmt.Errorf("jabcode: GPU finder rejection names unrecorded pass %d", pass)
+		}
+		r := FinderRejection{
+			Stage: FinderStage(word(0)), Pass: bits.OnesCount32(passes & ((1 << pass) - 1)),
+			Typ: word(2), Channel: word(3),
+			BaseDeg: float64(word(4)), WalkDeg: float64(word(5)),
+			Centre: core.Pt(foldFloat(record, 6), foldFloat(record, 7)),
+			Module: foldFloat(record, 8), Confirms: word(9), Reason: WalkReject(word(10)),
+		}
+		for i := range r.Runs {
+			r.Runs[i] = word(11 + i)
+		}
+		diag.Rejections = append(diag.Rejections, r)
+	}
+	return nil
 }
 
 const (
@@ -879,6 +973,12 @@ func composeThresholdMasks(
 }
 
 func (capture *gpuPassCapture) close() {
+	if capture.rejectBinding != nil {
+		_ = capture.rejectBinding.Close()
+	}
+	if capture.rejects != nil {
+		_ = capture.rejects.Close()
+	}
 	for pass := range capture.inputs {
 		if capture.finderStats[pass] != nil {
 			_ = capture.finderStats[pass].Close()

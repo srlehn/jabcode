@@ -414,7 +414,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 	); err != nil {
 		return err
 	}
-	if err := resident.recordDirectionalSweepLanes(recorder, stage, lanes, 0); err != nil {
+	if err := resident.recordDirectionalSweepLanes(recorder, stage, lanes, 0, pass, nil); err != nil {
 		return err
 	}
 	verticalSources := make([][]*vulki.BindingSet, len(lanes))
@@ -458,7 +458,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 		retryIndirect[index] = lane.decisionIndirect
 	}
 	for slot := 1; slot < gpuFinderDirectionalBatchMax; slot++ {
-		if err := resident.recordDirectionalSweepLanes(recorder, stage, lanes, slot); err != nil {
+		if err := resident.recordDirectionalSweepLanes(recorder, stage, lanes, slot, pass, capture); err != nil {
 			return err
 		}
 		if err := resident.recordResidentFinderOutcomesLanes(

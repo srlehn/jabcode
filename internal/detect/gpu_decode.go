@@ -2228,6 +2228,9 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 		if err := collectBatchSamples(capture, &diag, slices.Concat(batch.Attempts, batch.Second.Attempts)); err != nil {
 			return nil, batch, diag, nil, err
 		}
+		if err := capture.readFinderRejections(&diag, weighed); err != nil {
+			return nil, batch, diag, nil, err
+		}
 	}
 	held = true
 	var once sync.Once

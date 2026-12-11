@@ -181,6 +181,8 @@ func (resident *gpuResidentBinarizer) recordDirectionalSweepLanes(
 	stage *gpuFinderScanStage,
 	lanes []*gpuFinderLane,
 	slot int,
+	pass uint32,
+	capture *gpuPassCapture,
 ) error {
 	if slot < 0 || slot >= gpuFinderDirectionalBatchMax {
 		return fmt.Errorf("jabcode: invalid resident GPU directional sweep slot %d", slot)
@@ -255,9 +257,15 @@ func (resident *gpuResidentBinarizer) recordDirectionalSweepLanes(
 		if err != nil {
 			return err
 		}
-		if err := recorder.DispatchIndirect(
-			kernel, lane.bindings.chain, lane.chainArgs, 0,
-		); err != nil {
+		bindings := lane.bindings.chain
+		if capture != nil && slot != 0 && lane.slot == int(FinderFamilyCurrent) {
+			if err := capture.prepareFinderRejections(recorder, binarizer, lane, int(pass), scanDirections[slot]); err != nil {
+				return err
+			}
+			kernel, bindings = capture.rejectKernel, capture.rejectBinding
+			written = append(written, capture.rejects)
+		}
+		if err := recorder.DispatchIndirect(kernel, bindings, lane.chainArgs, 0); err != nil {
 			return fmt.Errorf("jabcode: dispatch resident GPU directional chain: %w", err)
 		}
 		written = append(written, lane.chainOutcomes, lane.chainSummary)

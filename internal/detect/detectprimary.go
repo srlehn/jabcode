@@ -113,6 +113,9 @@ type BatchPass struct {
 type BatchDiagnostics struct {
 	Passes []BatchPass
 	Grids  map[BatchGridKey]*core.Bitmap
+	// RejectCounts covers current-family directional sweeps across the batch.
+	RejectCounts [FinderStageCount]int
+	Rejections   []FinderRejection
 	// Alignments are the alignment-pattern searches the device ran beside each
 	// current-family direct attempt, keyed by the retry's GridKey whether or
 	// not the retry resampled. A trace carries no Matrix: the retry's grid is

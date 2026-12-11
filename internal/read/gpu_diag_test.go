@@ -49,6 +49,44 @@ func openDiagnosticSession(t *testing.T, img image.Image, levels int) *detect.GP
 	return session
 }
 
+func TestGPUDiagnosticCountsDirectionalFinderRejections(t *testing.T) {
+	frame := image.NewNRGBA(image.Rect(0, 0, 192, 192))
+	for y := range frame.Bounds().Dy() {
+		for x := range frame.Bounds().Dx() {
+			gray := uint8((x/7 + y/7) % 2 * 255)
+			frame.SetNRGBA(x, y, color.NRGBA{R: gray, G: gray, B: gray, A: 255})
+		}
+	}
+	session := openDiagnosticSession(t, frame, 1)
+	var f finding
+	var detail DiagnosticAttempt
+	_, _, _, handled, _ := decodeGPUDiagnosedLevel(
+		nil, &f, &detail, wire.ISO23634.Mask(), session, 0,
+	)
+	if !handled || !detail.Batched {
+		t.Fatal("the textured frame did not finish its diagnosed device search")
+	}
+	counts := detail.DetectorTrace.RejectCounts
+	if counts[detect.StageBranchPattern]+counts[detect.StageBranchColor] == 0 {
+		t.Fatalf("no branch rejections reported on the textured frame: %v", counts)
+	}
+	samples := detail.DetectorTrace.Rejections
+	if len(samples) == 0 {
+		t.Fatal("none of the direction rejections were sampled")
+	}
+	var reportWalk bool
+	for _, sample := range samples {
+		if sample.Stage >= detect.FinderStageCount || counts[sample.Stage] == 0 ||
+			sample.Pass < 0 || sample.Pass >= len(detail.Detector.Passes) {
+			t.Fatalf("sample has no recorded pass or rejection stage: %+v", sample)
+		}
+		reportWalk = reportWalk || (sample.Reason != detect.WalkNotWalked && sample.Runs != [5]int{})
+	}
+	if !reportWalk {
+		t.Fatal("no sample retained the failed walk's run window")
+	}
+}
+
 // TestGPUDiagnosticOverlayMatchesHostDrawing holds the device's overlay
 // painter to the host's: the same segments over the same frame give the same
 // pixels, later segments covering earlier ones and the rest of the frame
@@ -385,6 +423,7 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				"download.diag_sample_params":     true,
 				"download.diag_finder_summaries":  true,
 				"download.diag_finder_candidates": true,
+				"download.diag_finder_rejections": true,
 			}
 			for label, count := range counts {
 				if !strings.HasPrefix(label, "upload.") && !strings.HasPrefix(label, "download.") ||

@@ -1039,6 +1039,8 @@ func recordBatchDiagnostics(
 	capabilities wire.Capabilities,
 ) {
 	detail.Batched = true
+	detail.DetectorTrace.RejectCounts = diagnostics.RejectCounts
+	detail.DetectorTrace.Rejections = diagnostics.Rejections
 	passes := diagnostics.Passes
 	for _, pass := range passes {
 		detail.Detector.Passes = append(detail.Detector.Passes, pass.Stats)

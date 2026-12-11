@@ -324,23 +324,7 @@ func (resident *gpuResidentBinarizer) ensureFinderLaneBindings(
 			if err != nil {
 				return nil, err
 			}
-			// A binarizer with no balanced image binds the masks in the colour
-			// slot; the colour stage's flag stays clear and Vulkan still needs
-			// every declared binding filled.
-			colorSource := resident.binarizer.colorSource
-			if colorSource == nil {
-				colorSource = resident.binarizer.packedMasks
-			}
-			return kernel.NewBindings(
-				vulki.BindBuffer(0, resident.binarizer.packedMasks),
-				vulki.BindBuffer(1, resident.binarizer.dirRecords),
-				vulki.BindBuffer(2, lane.chainOutcomes),
-				vulki.BindBuffer(3, lane.chainParams),
-				vulki.BindBuffer(4, colorSource),
-				vulki.BindBuffer(5, lane.chainSummary),
-				vulki.BindBuffer(6, lane.chainArgs),
-				vulki.BindBuffer(7, resident.binarizer.seedHistogram),
-			)
+			return kernel.NewBindings(lane.directionalBindings(resident.binarizer)...)
 		}},
 		{"fold", &bindings.fold, func() (*vulki.BindingSet, error) {
 			return resident.foldKernel.NewBindings(
@@ -369,4 +353,23 @@ func (resident *gpuResidentBinarizer) ensureFinderLaneBindings(
 		bindings.owned = append(bindings.owned, set)
 	}
 	return bindings, nil
+}
+
+func (lane *gpuFinderLane) directionalBindings(binarizer *gpuBinarizer) []vulki.BufferBinding {
+	// Without balanced pixels the colour test is disabled. The masks still
+	// give the colour slot a valid buffer binding.
+	colorSource := binarizer.colorSource
+	if colorSource == nil {
+		colorSource = binarizer.packedMasks
+	}
+	return []vulki.BufferBinding{
+		vulki.BindBuffer(0, binarizer.packedMasks),
+		vulki.BindBuffer(1, binarizer.dirRecords),
+		vulki.BindBuffer(2, lane.chainOutcomes),
+		vulki.BindBuffer(3, lane.chainParams),
+		vulki.BindBuffer(4, colorSource),
+		vulki.BindBuffer(5, lane.chainSummary),
+		vulki.BindBuffer(6, lane.chainArgs),
+		vulki.BindBuffer(7, binarizer.seedHistogram),
+	}
 }

@@ -38,7 +38,9 @@ fn directional_seed(idx: u32) -> DirectionalSeed {
     );
 }
 
-struct AlongResult { cx: f32, cy: f32, ms: f32, ok: bool }
+struct AlongResult {
+    cx: f32, cy: f32, ms: f32, ok: bool, reason: u32, runs: array<i32, 5>,
+}
 
 fn direction_pixel(cx: f32, cy: f32, step: i32, d: ChainDirection, channel: u32) -> i32 {
     let i = f32(step);
@@ -64,7 +66,7 @@ fn cross_check_along(
 ) -> AlongResult {
     var sc = array<i32, 5>(0, 0, 0, 0, 0);
     let first = direction_pixel(cx0, cy0, 0, d, channel);
-    if first < 0 { return AlongResult(cx0, cy0, 0.0, false); }
+    if first < 0 { return AlongResult(cx0, cy0, 0.0, false, WALK_INCOMPLETE, sc); }
 
     var inside_limit = i32(chain_params.width + chain_params.height + 1u);
     let lim = ((module_size_max * f32(3)) / px_per_run);
@@ -84,7 +86,7 @@ fn cross_check_along(
             sc[state] = sc[state] + 1;
             if state > 0 {
                 inside = inside + 1;
-                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false); }
+                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false, WALK_WIDE, sc); }
             }
             continue;
         }
@@ -94,19 +96,19 @@ fn cross_check_along(
             state_index = state_index - 1;
             sc[2 - state_index] = sc[2 - state_index] + 1;
             inside = sc[1] + sc[2] + sc[3];
-            if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false); }
+            if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false, WALK_WIDE, sc); }
         } else {
             state_index = state_index + 1;
             if state_index > 2 { break; }
             sc[2 - state_index] = sc[2 - state_index] + 1;
             if 2 - state_index > 0 {
                 inside = inside + 1;
-                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false); }
+                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false, WALK_WIDE, sc); }
             }
         }
         prev = cur;
     }
-    if state_index < 2 { return AlongResult(cx0, cy0, 0.0, false); }
+    if state_index < 2 { return AlongResult(cx0, cy0, 0.0, false, WALK_INCOMPLETE, sc); }
 
     state_index = 0;
     prev = first;
@@ -120,7 +122,7 @@ fn cross_check_along(
             sc[state] = sc[state] + 1;
             if state < 4 {
                 inside = inside + 1;
-                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false); }
+                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false, WALK_WIDE, sc); }
             }
             continue;
         }
@@ -130,24 +132,24 @@ fn cross_check_along(
             state_index = state_index - 1;
             sc[2 + state_index] = sc[2 + state_index] + 1;
             inside = sc[1] + sc[2] + sc[3];
-            if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false); }
+            if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false, WALK_WIDE, sc); }
         } else {
             state_index = state_index + 1;
             if state_index > 2 { break; }
             sc[2 + state_index] = sc[2 + state_index] + 1;
             if 2 + state_index < 4 {
                 inside = inside + 1;
-                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false); }
+                if inside >= inside_limit { return AlongResult(cx0, cy0, 0.0, false, WALK_WIDE, sc); }
             }
         }
         prev = cur;
     }
-    if state_index < 2 { return AlongResult(cx0, cy0, 0.0, false); }
+    if state_index < 2 { return AlongResult(cx0, cy0, 0.0, false, WALK_INCOMPLETE, sc); }
 
     let cross = check_pattern_cross(sc);
     let ms = (cross.ms * px_per_run);
     if !cross.ok || !(ms <= module_size_max) {
-        return AlongResult(cx0, cy0, ms, false);
+        return AlongResult(cx0, cy0, ms, false, select(WALK_SIGNATURE, WALK_MODULE, cross.ok), sc);
     }
     let offset = (f32(last - sc[4] - sc[3]) - (f32(sc[2]) * 0.5));
     return AlongResult(
@@ -155,10 +157,15 @@ fn cross_check_along(
         (cy0 + (offset * d.dy)),
         ms,
         true,
+        WALK_UNCHECKED,
+        sc,
     );
 }
 
-struct DirectionalDiagonal { cx: f32, cy: f32, ms: f32, confirmed: i32, dir: i32 }
+struct DirectionalDiagonal {
+    cx: f32, cy: f32, ms: f32, confirmed: i32, dir: i32,
+    failed: AlongResult, failed_angle: i32,
+}
 
 fn cross_check_directional_diagonal(
     channel: u32,
@@ -182,6 +189,8 @@ fn cross_check_directional_diagonal(
         d = chain_params.diagonal_left;
         dir = -1;
     }
+    var failed: AlongResult;
+    var failed_angle = 0;
     var confirmed = 0;
     var tmp_ms = 0.0;
     var module_size = 0.0;
@@ -200,12 +209,14 @@ fn cross_check_directional_diagonal(
             confirmed = confirmed + 1;
             if !both_dir || try_count == 2 || fix_dir {
                 if confirmed == 2 { dir = 2; }
-                return DirectionalDiagonal(cx, cy, module_size, confirmed, dir);
+                return DirectionalDiagonal(cx, cy, module_size, confirmed, dir, failed, failed_angle);
             }
             continue;
         }
+        failed = result;
+        failed_angle = dir * 45;
         if try_count == 2 || fix_dir {
-            return DirectionalDiagonal(cx, cy, module_size, confirmed, dir);
+            return DirectionalDiagonal(cx, cy, module_size, confirmed, dir, failed, failed_angle);
         }
         if dir > 0 {
             d = chain_params.diagonal_left;
@@ -215,10 +226,13 @@ fn cross_check_directional_diagonal(
             dir = 1;
         }
     }
-    return DirectionalDiagonal(cx, cy, module_size, confirmed, dir);
+    return DirectionalDiagonal(cx, cy, module_size, confirmed, dir, failed, failed_angle);
 }
 
-struct DirectionalCrossCh { ms: f32, cx: f32, cy: f32, dir: i32, dcc: i32, ok: bool }
+struct DirectionalCrossCh {
+    ms: f32, cx: f32, cy: f32, dir: i32, dcc: i32, ok: bool, base_failed: bool,
+    failed: AlongResult, failed_angle: i32,
+}
 
 fn cross_check_directional_ch(
     channel: u32, typ: i32, module_size_max: f32, cx0: f32, cy0: f32, slack: i32,
@@ -241,7 +255,7 @@ fn cross_check_directional_ch(
             channel, chain_params.base, module_size_max,
             chain_params.base.px_per_sample, cx, cy, slack,
         );
-        if !a.ok { return DirectionalCrossCh(0.0, cx, cy, 0, 0, false); }
+        if !a.ok { return DirectionalCrossCh(0.0, cx, cy, 0, 0, false, true, a, 0); }
         cx = a.cx;
         cy = a.cy;
         ms_a = a.ms;
@@ -252,17 +266,17 @@ fn cross_check_directional_ch(
     cx = diagonal.cx;
     cy = diagonal.cy;
     if pcc && diagonal.confirmed > 0 {
-        return DirectionalCrossCh(((ms_p + ms_a) * 0.5), cx, cy, diagonal.dir, diagonal.confirmed, true);
+        return DirectionalCrossCh(((ms_p + ms_a) * 0.5), cx, cy, diagonal.dir, diagonal.confirmed, true, false, diagonal.failed, diagonal.failed_angle);
     }
     if diagonal.confirmed == 2 {
         let a = cross_check_along(
             channel, chain_params.base, module_size_max,
             chain_params.base.px_per_sample, cx, cy, slack,
         );
-        if !a.ok { return DirectionalCrossCh(0.0, cx, cy, diagonal.dir, diagonal.confirmed, false); }
-        return DirectionalCrossCh(a.ms, a.cx, a.cy, diagonal.dir, diagonal.confirmed, true);
+        if !a.ok { return DirectionalCrossCh(0.0, cx, cy, diagonal.dir, diagonal.confirmed, false, true, a, 0); }
+        return DirectionalCrossCh(a.ms, a.cx, a.cy, diagonal.dir, diagonal.confirmed, true, false, diagonal.failed, diagonal.failed_angle);
     }
-    return DirectionalCrossCh(0.0, cx, cy, diagonal.dir, diagonal.confirmed, false);
+    return DirectionalCrossCh(0.0, cx, cy, diagonal.dir, diagonal.confirmed, false, false, diagonal.failed, diagonal.failed_angle);
 }
 
 // Summary word offsets, shared with the host parser.
