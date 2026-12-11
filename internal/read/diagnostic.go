@@ -81,8 +81,11 @@ type DiagnosticAttempt struct {
 	// Batched marks an attempt the batched device route ran. Its pass list
 	// includes the passes the batch weighed, with their scan counters and images.
 	Batched bool
-	// PassThresholds are a batched attempt's per-pass threshold masks as the
-	// device composed them, in pass order, nil where the stage is not written.
+	// PassInputs and PassThresholds are a batched attempt's per-pass input
+	// pictures and threshold masks as the device prepared them for writing, in
+	// pass order, nil where the stage is not written. The first input is the
+	// attempt's balanced frame.
+	PassInputs     []image.Image
 	PassThresholds []image.Image
 	// Overlays are finished images the device drew over its own frame, keyed by
 	// the stage name they are written under.

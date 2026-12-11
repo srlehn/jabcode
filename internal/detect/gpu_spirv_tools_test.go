@@ -55,6 +55,7 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "diag_overlay_mark", source: diagOverlayMarkWGSL},
 		{name: "diag_overlay_resolve", source: diagOverlayResolveWGSL},
 		{name: "diag_threshold_composite", source: diagThresholdCompositeWGSL},
+		{name: "diag_picture", source: diagPictureWGSL},
 		{name: "histogram_rgb", source: histogramRGBWGSL},
 		{name: "histogram_bounds", source: histogramBoundsWGSL},
 		{name: "balance_rgb", source: balanceRGBWGSL},

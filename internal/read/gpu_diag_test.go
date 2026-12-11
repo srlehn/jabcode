@@ -158,7 +158,9 @@ func TestGPUDiagnosticOverlayMatchesHostDrawing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("device overlay: %v", err)
 	}
-	want := diagBitmapNRGBA(diagnostics.Passes[0].Input)
+	frame := diagnostics.Passes[0].Input
+	want := image.NewNRGBA(frame.Rect)
+	copy(want.Pix, frame.Pix)
 	host := overlay.Image{NRGBA: want}
 	for _, segment := range segments.List {
 		host.Line(segment.A, segment.B, segment.Thickness, segment.Color)
@@ -301,17 +303,6 @@ func TestGPUDiagnosticReportsTheDeviceAlignmentSearch(t *testing.T) {
 	}
 }
 
-// diagBitmapNRGBA is the frame a host overlay draws on: the device's pixels,
-// opaque.
-func diagBitmapNRGBA(bm *core.Bitmap) *image.NRGBA {
-	dst := image.NewNRGBA(image.Rect(0, 0, bm.Width, bm.Height))
-	copy(dst.Pix, bm.Pix)
-	for i := 3; i < len(dst.Pix); i += 4 {
-		dst.Pix[i] = 255
-	}
-	return dst
-}
-
 // TestGPUDiagnosticReadTakesTheBatchedRoute holds a `--diag` read of a device
 // level to the batched route: it decodes, its attempt carries every pass the
 // batch weighed and the device's sample of the decoding quad, and nothing
@@ -388,10 +379,10 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				t.Fatal("the decoding frame attempt did not run on the batched route")
 			}
 			passes := len(decoded.Detector.Passes)
-			if passes == 0 || len(decoded.DetectorTrace.PassInputs) != passes ||
+			if passes == 0 || len(decoded.PassInputs) != passes ||
 				len(decoded.PassThresholds) != passes {
 				t.Fatalf("passes %d, inputs %d, thresholds %d", passes,
-					len(decoded.DetectorTrace.PassInputs), len(decoded.PassThresholds))
+					len(decoded.PassInputs), len(decoded.PassThresholds))
 			}
 			var rawHits, branches, survivors int
 			for _, pass := range decoded.Detector.Passes {
@@ -419,10 +410,10 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 				t.Fatalf("published scan angle = %g, want the row scan", degrees)
 			}
 			for i := range passes {
-				input, thresholds := decoded.DetectorTrace.PassInputs[i], decoded.PassThresholds[i]
-				if input.HasPixels() != tc.crossed["input"] || (thresholds != nil) != tc.crossed["threshold_masks"] {
+				input, thresholds := decoded.PassInputs[i], decoded.PassThresholds[i]
+				if (input != nil) != tc.crossed["input"] || (thresholds != nil) != tc.crossed["threshold_masks"] {
 					t.Fatalf("pass %d input %t thresholds %t, want %t and %t", i,
-						input.HasPixels(), thresholds != nil, tc.crossed["input"], tc.crossed["threshold_masks"])
+						input != nil, thresholds != nil, tc.crossed["input"], tc.crossed["threshold_masks"])
 				}
 			}
 			for _, name := range tc.overlays {

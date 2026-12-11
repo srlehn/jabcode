@@ -1054,16 +1054,16 @@ func recordBatchDiagnostics(
 	passes := diagnostics.Passes
 	for _, pass := range passes {
 		detail.Detector.Passes = append(detail.Detector.Passes, pass.Stats)
-		detail.DetectorTrace.PassInputs = append(detail.DetectorTrace.PassInputs, pass.Input)
-		var thresholds image.Image
+		var input, thresholds image.Image
+		if pass.Input != nil {
+			input = pass.Input
+		}
 		if pass.Thresholds != nil {
 			thresholds = pass.Thresholds
 		}
+		detail.PassInputs = append(detail.PassInputs, input)
 		detail.PassThresholds = append(detail.PassThresholds, thresholds)
 		detail.DetectorTrace.FinderPasses = append(detail.DetectorTrace.FinderPasses, pass.Trace)
-	}
-	if len(passes) > 0 {
-		detail.Balanced = passes[0].Input
 	}
 	active, sampled := d.ActiveFinderFamily()
 	if sampled && len(d.FPs) >= 4 {

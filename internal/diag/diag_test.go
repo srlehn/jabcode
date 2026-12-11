@@ -501,7 +501,7 @@ func TestDiagImageSinkEncodesEachPictureOnce(t *testing.T) {
 	equal := picture(64, 48)
 	differs := picture(64, 48)
 	differs.Pix[100]++
-	large := picture(diagMaxDim+2, 3)
+	large := picture(detect.DiagPictureMaxSide+2, 3)
 	saved := []*image.NRGBA{first, equal, differs, large}
 
 	dir := t.TempDir()
@@ -520,7 +520,7 @@ func TestDiagImageSinkEncodesEachPictureOnce(t *testing.T) {
 			t.Fatalf("read picture %d: %v", i+1, err)
 		}
 		var want bytes.Buffer
-		if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&want, diagDownscale(img)); err != nil {
+		if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&want, detect.DiagDownscale(img)); err != nil {
 			t.Fatalf("encode picture %d: %v", i+1, err)
 		}
 		if !bytes.Equal(data, want.Bytes()) {

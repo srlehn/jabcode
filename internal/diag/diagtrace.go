@@ -102,9 +102,14 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 		diagLogf(w, "  finder hypotheses=%d retained=%s ambiguous=%t",
 			attempt.FinderHypotheses, attempt.FinderCorner, attempt.AmbiguousFinders)
 	}
-	// A batched attempt that weighed a pass has a balanced frame on the device
-	// even where this run did not bring it back.
-	if attempt.Balanced != nil || attempt.Batched && len(attempt.Detector.Passes) > 0 {
+	// A batched attempt that weighed a pass has a balanced frame on the device,
+	// its first pass input, even where this run did not bring it back.
+	switch {
+	case attempt.Batched && len(attempt.Detector.Passes) > 0:
+		if !sink.skipStage("balanced") && len(attempt.PassInputs) > 0 {
+			sink.save("balanced", attempt.PassInputs[0])
+		}
+	case attempt.Balanced != nil:
 		if !sink.skipStage("balanced") {
 			sink.save("balanced", diagBitmapImage(attempt.Balanced))
 		}
@@ -126,6 +131,10 @@ func renderAttemptTrace(w io.Writer, sink *diagImageSink, index int, attempt *re
 			if !s.skipStage("input") {
 				s.save("input", diagBitmapImage(attempt.DetectorTrace.PassInputs[i]))
 			}
+		}
+		// The device prepared a batched pass's input as it is written.
+		if i < len(attempt.PassInputs) && !s.skipStage("input") {
+			s.save("input", attempt.PassInputs[i])
 		}
 		if i < len(attempt.DetectorTrace.PassChannels) {
 			s.saveThresholdMasks("threshold_masks", attempt.DetectorTrace.PassChannels[i])

@@ -321,7 +321,10 @@ that come down to be written, and only those the run writes: each weighed
 pass's input and its masks, copied aside on the device inside the batch's
 submission, the masks composed there into the threshold picture, and the
 finder and grid overlays the device draws over its own frame from segments
-the host sends. A text-only `--diag` brings back none of them. What the
+the host sends. Each comes down as the picture the sink writes, prepared on
+the device: opaque where the frame's fourth byte is not alpha, and reduced
+to the sink's size cap as the host reduces its own pictures. A text-only
+`--diag` brings back none of them. What the
 report walks comes down whatever images it writes, as compact records copied
 aside in the same submission: each sampled module grid with its sampler
 control and alignment search, the finder counters, scans and candidates, the

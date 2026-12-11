@@ -4,6 +4,7 @@ package detect
 
 import (
 	"bytes"
+	"image"
 	"math/rand/v2"
 	"testing"
 
@@ -59,6 +60,72 @@ func TestGPUThresholdCompositeMatchesHostRendering(t *testing.T) {
 		}
 		if !bytes.Equal(got.Pix, want) {
 			t.Fatalf("%dx%d device threshold picture differs from the host rendering", size.w, size.h)
+		}
+	}
+}
+
+// TestGPUDiagPictureMatchesHostReduction holds the device's preparation of a
+// picture to the host's: DiagDownscale of the same pixels, with alpha 255
+// where the picture is opaque and the source's fourth byte is not alpha. The
+// sizes cover a picture under the cap, one a whole factor over it, and ones
+// whose last blocks are clipped by the edge in each direction.
+func TestGPUDiagPictureMatchesHostReduction(t *testing.T) {
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	kernels := newGPUDecodeKernels(device)
+	t.Cleanup(func() {
+		if err := kernels.Close(); err != nil {
+			t.Errorf("close GPU kernel set: %v", err)
+		}
+		if err := device.Close(); err != nil {
+			t.Errorf("close GPU device: %v", err)
+		}
+	})
+	rng := rand.New(rand.NewPCG(5, 6))
+	for _, size := range []struct{ w, h int }{
+		{37, 21},
+		{2 * DiagPictureMaxSide, 4},
+		{2*DiagPictureMaxSide + 3, 5},
+		{7, 3*DiagPictureMaxSide + 1},
+	} {
+		for _, opaque := range []bool{false, true} {
+			source := image.NewNRGBA(image.Rect(0, 0, size.w, size.h))
+			for i := range source.Pix {
+				source.Pix[i] = byte(rng.Uint32())
+			}
+			buffer, err := device.NewBuffer(uint64(len(source.Pix)))
+			if err != nil {
+				t.Fatalf("allocate picture: %v", err)
+			}
+			if err := buffer.Upload(source.Pix); err != nil {
+				t.Fatalf("upload picture: %v", err)
+			}
+			recorder, err := device.NewRecorder()
+			if err != nil {
+				t.Fatalf("create recorder: %v", err)
+			}
+			got, release, err := recordDiagPicture(device, kernels, recorder, buffer, size.w, size.h, opaque)
+			if err != nil {
+				t.Fatalf("%dx%d record: %v", size.w, size.h, err)
+			}
+			if err := submitAndWait(recorder); err != nil {
+				t.Fatalf("%dx%d prepare: %v", size.w, size.h, err)
+			}
+			release()
+			_ = recorder.Close()
+			_ = buffer.Close()
+			if opaque {
+				for i := 3; i < len(source.Pix); i += 4 {
+					source.Pix[i] = 255
+				}
+			}
+			want := DiagDownscale(source).(*image.NRGBA)
+			if got.Rect != want.Rect || !bytes.Equal(got.Pix, want.Pix) {
+				t.Fatalf("%dx%d opaque=%t: device picture %v differs from the host's %v",
+					size.w, size.h, opaque, got.Rect, want.Rect)
+			}
 		}
 	}
 }

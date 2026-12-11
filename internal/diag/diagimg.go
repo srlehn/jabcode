@@ -81,7 +81,7 @@ func newDiagImageFiles() *diagImageFiles {
 func (files *diagImageFiles) write(f *os.File, img image.Image) {
 	files.group.Go(func() {
 		files.slots <- struct{}{}
-		picture := diagDownscale(img)
+		picture := detect.DiagDownscale(img)
 		encoding, owner := files.claim(picture)
 		if owner {
 			var buf bytes.Buffer
@@ -353,64 +353,6 @@ func (s *diagImageSink) save(name string, img image.Image) {
 	// encode or write is reported once the run's pictures are written.
 	s.files.write(f, img)
 	diagLogf(s.w, "diag image written: %s", path)
-}
-
-// diagMaxDim caps a written diagnostic image's long side. A full-resolution
-// phone capture costs about sixteen megabytes per stage and a single read emits
-// hundreds of stages, which is what makes a diagnostic run unusable rather than
-// merely large.
-//
-// The cap is deliberately high. These images are read to judge whether a mark
-// sits on a module or beside it, so the reduction has to stay well clear of the
-// module pitch: a 4032-pixel capture halves to 2016, where a ten-pixel module is
-// still five pixels across. The reduction is by whole factors for the same
-// reason - a fractional resample smears exactly the edges being judged.
-const diagMaxDim = 2048
-
-// diagDownscale box-averages img down to diagMaxDim on its long side. Averaging
-// rather than dropping samples keeps a one-module feature from vanishing at the
-// reductions a capture needs, which is the whole point of looking at these.
-func diagDownscale(img image.Image) image.Image {
-	b := img.Bounds()
-	long := max(b.Dx(), b.Dy())
-	if long <= diagMaxDim {
-		return img
-	}
-	n := (long + diagMaxDim - 1) / diagMaxDim
-	w, h := (b.Dx()+n-1)/n, (b.Dy()+n-1)/n
-	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
-	// Overlays are already NRGBA and are the large ones. Going through the
-	// image.Image interface for every source pixel of a dozen-megapixel frame,
-	// hundreds of times per read, costs more than the encode it feeds.
-	src, _ := img.(*image.NRGBA)
-	at := func(x, y int) (uint32, uint32, uint32, uint32) {
-		if src != nil {
-			o := src.PixOffset(b.Min.X+x, b.Min.Y+y)
-			p := src.Pix[o : o+4 : o+4]
-			return uint32(p[0]), uint32(p[1]), uint32(p[2]), uint32(p[3])
-		}
-		cr, cg, cb, ca := img.At(b.Min.X+x, b.Min.Y+y).RGBA()
-		return cr >> 8, cg >> 8, cb >> 8, ca >> 8
-	}
-	for y := range h {
-		for x := range w {
-			var r, g, bl, a, count uint32
-			for sy := y * n; sy < min((y+1)*n, b.Dy()); sy++ {
-				for sx := x * n; sx < min((x+1)*n, b.Dx()); sx++ {
-					cr, cg, cb, ca := at(sx, sy)
-					r, g, bl, a = r+cr, g+cg, bl+cb, a+ca
-					count++
-				}
-			}
-			if count == 0 {
-				continue
-			}
-			dst.SetNRGBA(x, y, color.NRGBA{
-				uint8(r / count), uint8(g / count), uint8(bl / count), uint8(a / count),
-			})
-		}
-	}
-	return dst
 }
 
 func diagImageFilename(filePrefix string, seq int, stagePrefix, name string) string {
