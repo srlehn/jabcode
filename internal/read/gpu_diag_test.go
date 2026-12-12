@@ -373,6 +373,9 @@ func TestGPUBatchDecodesThroughTheAlignmentRetry(t *testing.T) {
 			t.Fatalf("the alignment retry crossed %s: %+v", label, count)
 		}
 	}
+	if got := counts["download.primary_result_batch"].Ops; got != 1 {
+		t.Fatalf("alignment retry result downloads = %d, want 1", got)
+	}
 }
 
 // TestGPUDiagnosticReadTakesTheBatchedRoute holds a `--diag` read of a device
