@@ -617,7 +617,7 @@ var gpuKernelLayoutRowChain = append(
 func (set *gpuDecodeKernels) finderChain() (*vulki.Kernel, error) {
 	return set.kernel(
 		"finder chain",
-		finderChainBindingsWGSL+finderChainPreludeWGSL+
+		finderChainBindingsWGSL+finderChainPreludeWGSL+finderChainMachinesWGSL+
 			finderChainRowWGSL+finderChainCurrentWGSL,
 		gpuKernelLayoutRowChain,
 	)
@@ -626,7 +626,7 @@ func (set *gpuDecodeKernels) finderChain() (*vulki.Kernel, error) {
 func (set *gpuDecodeKernels) finderChainBSI() (*vulki.Kernel, error) {
 	return set.kernel(
 		"BSI finder chain",
-		finderChainBindingsWGSL+finderChainPreludeWGSL+
+		finderChainBindingsWGSL+finderChainPreludeWGSL+finderChainMachinesWGSL+
 			finderChainRowWGSL+finderChainBSIWGSL,
 		gpuKernelLayoutRowChain,
 	)
@@ -678,7 +678,8 @@ func directionalFinderChainCommonSource() string {
 			"const WALK_MODULE: u32 = %du;\n",
 		WalkNotWalked, WalkIncomplete, WalkTooWide, WalkSignature, WalkModuleSize,
 	)
-	return walk + finderChainDirectionalBindingsWGSL + finderChainPreludeWGSL + finderChainDirectionalWGSL
+	return walk + finderChainDirectionalBindingsWGSL + finderChainPreludeWGSL + finderChainMachinesWGSL +
+		finderChainDirectionalWGSL
 }
 
 func (set *gpuDecodeKernels) diagnosticFinderChainDirectional() (*vulki.Kernel, error) {
@@ -1097,6 +1098,12 @@ var gpuKernelLayoutFinderCorner = []vulki.BindingLayout{
 	{Binding: 6, Access: vulki.BufferReadOnly},
 }
 
+var gpuKernelLayoutFinderSeek = []vulki.BindingLayout{
+	{Binding: 0, Access: vulki.BufferReadOnly},
+	{Binding: 1, Access: vulki.BufferReadWrite},
+	{Binding: 2, Access: vulki.BufferReadOnly},
+}
+
 // gpuKernelLayoutFinderDecision retains the ordered fold answer and controls
 // later indirect folds from the selection, trust records and completed corner.
 var gpuKernelLayoutFinderDecision = []vulki.BindingLayout{
@@ -1247,6 +1254,10 @@ func (set *gpuDecodeKernels) finderPool() (*vulki.Kernel, error) {
 
 func (set *gpuDecodeKernels) finderCorner() (*vulki.Kernel, error) {
 	return set.kernel("finder corner completion", finderCornerWGSL, gpuKernelLayoutFinderCorner)
+}
+
+func (set *gpuDecodeKernels) finderSeek() (*vulki.Kernel, error) {
+	return set.kernel("finder corner seek", gpuFinderSeekSource(), gpuKernelLayoutFinderSeek)
 }
 
 func (set *gpuDecodeKernels) finderDecision() (*vulki.Kernel, error) {

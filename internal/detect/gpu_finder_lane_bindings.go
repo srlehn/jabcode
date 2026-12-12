@@ -20,6 +20,7 @@ type gpuFinderLaneBindings struct {
 	group             *vulki.BindingSet
 	contextualPool    *vulki.BindingSet
 	corner            *vulki.BindingSet
+	seek              *vulki.BindingSet
 	foldControl       *vulki.BindingSet
 	chainControlRow   *vulki.BindingSet
 	chainControlRetry *vulki.BindingSet
@@ -92,6 +93,9 @@ func validateFinderLaneBindingSources(
 			lane.cornerParams, lane.foldSelection, lane.familyPool,
 			lane.familyPoolRecord, lane.cornerRecord, lane.contextualPool,
 			lane.contextualPoolRecord,
+		}},
+		{"seek", []*vulki.Buffer{resident.balanced}, []*vulki.Buffer{
+			lane.cornerParams, lane.cornerRecord, resident.balanced,
 		}},
 		{"family pool", nil, []*vulki.Buffer{
 			lane.familyPoolParams, lane.foldPatterns, lane.foldRecord,
@@ -242,6 +246,13 @@ func (resident *gpuResidentBinarizer) ensureFinderLaneBindings(
 				vulki.BindBuffer(4, lane.cornerRecord),
 				vulki.BindBuffer(5, lane.contextualPool),
 				vulki.BindBuffer(6, lane.contextualPoolRecord),
+			)
+		}},
+		{"seek", &bindings.seek, func() (*vulki.BindingSet, error) {
+			return resident.seekKernel.NewBindings(
+				vulki.BindBuffer(0, lane.cornerParams),
+				vulki.BindBuffer(1, lane.cornerRecord),
+				vulki.BindBuffer(2, resident.balanced),
 			)
 		}},
 		{"family pool", &bindings.familyPool, func() (*vulki.BindingSet, error) {

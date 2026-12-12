@@ -15,8 +15,9 @@
 // the admission boundary and the complete quad's geometry is checked before any
 // of them is sampled.
 //
-// The local seek is not here. It reads source pixels rather than any of the
-// lists on this device, and it is the last of the four outcomes.
+// The local seek, the last of the four outcomes, is finder_seek.wgsl: it reads
+// balanced pixels rather than any of these lists, and runs on the construction
+// this leaves.
 //
 // The pool scan runs across the lanes because the pool can be tens of thousands
 // of entries and each one costs a whole quad score. The host takes the first

@@ -447,8 +447,6 @@ func gpuPrimaryFamilyResults(
 	have, _ := gpuPrimaryResultWord(status, gpuFinderDecisionHave)
 	consistent, _ := gpuPrimaryResultWord(status, gpuFinderDecisionConsistent)
 	decline, _ := gpuPrimaryResultWord(status, gpuFinderDecisionDeclined)
-	missing, _ := gpuPrimaryResultWord(status, gpuFinderDecisionMissing)
-	cornerMiss, _ := gpuPrimaryResultWord(status, gpuFinderDecisionCornerMiss)
 	diagnostic, _ := gpuPrimaryResultWord(status, diagnosticWord)
 	admitted := (diagnostic & gpuFinderDiagnosticAdmittedMask) >> gpuFinderDiagnosticAdmittedShift
 	located := (diagnostic & gpuFinderDiagnosticLocatedMask) >> gpuFinderDiagnosticLocatedShift
@@ -522,10 +520,6 @@ func gpuPrimaryFamilyResults(
 			Geometry:       geometry,
 			AlignmentRetry: familySlot >= gpuPrimaryResultDirectSlots,
 			PrintDetected:  word(gpuPrimaryResultPrint) != 0,
-		}
-		if firstSlot == 0 && geometry == 0 && !attempt.AlignmentRetry &&
-			attempt.Corner == CornerConstructed && missing == 1 && cornerMiss < uint32(len(attempt.Patterns)) {
-			attempt.constructedCorner = int(cornerMiss) + 1
 		}
 		for pattern := range attempt.Patterns {
 			base := gpuPrimaryResultPatterns + pattern*gpuFinderFoldPatternWords

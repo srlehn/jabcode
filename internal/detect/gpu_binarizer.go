@@ -61,6 +61,9 @@ var finderChainBindingsWGSL string
 //go:embed shaders/finder_chain_prelude.wgsl
 var finderChainPreludeWGSL string
 
+//go:embed shaders/finder_chain_machines.wgsl
+var finderChainMachinesWGSL string
+
 //go:embed shaders/finder_chain_row.wgsl
 var finderChainRowWGSL string
 

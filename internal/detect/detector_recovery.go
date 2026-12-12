@@ -242,21 +242,6 @@ func contextualFinderQuads(fps []FinderPattern, miss int, candidates []FinderPat
 	return hypotheses
 }
 
-// SeekConstructedCorner uses the host's prepared frame to confirm a finder
-// the current-family batch interpolated. A confirmed corner must leave a
-// consistent quad before the caller can try sampling it.
-func (attempt PrimaryBatchAttempt) SeekConstructedCorner(frame *core.Bitmap) (PrimaryBatchAttempt, bool) {
-	missing := attempt.constructedCorner - 1
-	if missing < 0 || !frame.HasPixels() || frame.Channels < 3 ||
-		!seekMissingFinderPattern(frame, attempt.Patterns[:], missing) ||
-		!ConsistentFinderQuad(attempt.Patterns[:]) {
-		return PrimaryBatchAttempt{}, false
-	}
-	attempt.Corner = CornerSought
-	attempt.constructedCorner = 0
-	return attempt, true
-}
-
 // seekMissingFinderPattern searches a local area around the estimated position
 // of a single missing finder pattern and, if found, replaces the estimate with
 // the detected pattern. It reports whether it replaced it, because a corner the

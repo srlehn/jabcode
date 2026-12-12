@@ -75,8 +75,9 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "finder_fold_control", source: gpuFinderFoldControlSource()},
 		{name: "finder_geometry", source: finderGeometryWGSL},
 		{name: "finder_corner", source: finderCornerWGSL},
+		{name: "finder_seek", source: gpuFinderSeekSource()},
 		{name: "finder_chain_current", source: finderChainBindingsWGSL +
-			finderChainPreludeWGSL + finderChainRowWGSL + finderChainCurrentWGSL},
+			finderChainPreludeWGSL + finderChainMachinesWGSL + finderChainRowWGSL + finderChainCurrentWGSL},
 		{name: "sample_symbol", source: sampleSymbolWGSL},
 		{name: "channel_offsets", source: channelOffsetsWGSL},
 		{name: "channel_offset_select", source: channelOffsetSelectWGSL},
@@ -120,7 +121,7 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 			source string
 		}{
 			name: "finder_chain_bsi",
-			source: finderChainBindingsWGSL + finderChainPreludeWGSL +
+			source: finderChainBindingsWGSL + finderChainPreludeWGSL + finderChainMachinesWGSL +
 				finderChainRowWGSL + finderChainBSIWGSL,
 		})
 	}

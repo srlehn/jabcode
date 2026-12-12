@@ -763,7 +763,9 @@ func TestGPUFinderCornerMatchesHost(t *testing.T) {
 
 			// The host runs its own selection and completion over the same
 			// evidence. The bitmap is nil, which is the seek declining - the
-			// device has no seek either, so the two are comparable exactly here.
+			// fold this test records has no seek either, so the two are
+			// comparable exactly here. TestGPUFinderSeekMatchesHost holds the
+			// seek.
 			selected := make([]FinderPattern, maxFinderPatterns)
 			copy(selected, state.fps[:state.total])
 			var stats FinderFamilyScanStats

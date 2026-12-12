@@ -442,13 +442,7 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 			switch {
 			case read.sampled:
 				before := s.work.correctionChains
-				host := frame()
-				data, rf, ok := s.readSeeded(host, read.attempt, read.family, toFrame, src, capabilities)
-				if !ok && s.work.correctionChains == before {
-					if refined, found := read.attempt.SeekConstructedCorner(host.bitmap); found {
-						data, rf, ok = s.readSeeded(host, refined, read.family, toFrame, src, capabilities)
-					}
-				}
+				data, rf, ok := s.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
 				if ok {
 					rf.payload = nil
 					s.remember(streamPrior{side: key.side, f: rf, src: src})

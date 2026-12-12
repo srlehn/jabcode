@@ -7,7 +7,8 @@ import (
 
 // This file is the Go blueprint of the finder chain kernels: every mirrorChain*
 // function computes the same per-hit sequence as its WGSL twin in
-// shaders/finder_chain_prelude.wgsl and the family fragments, reading packed
+// shaders/finder_chain_machines.wgsl, finder_chain_prelude.wgsl and the family
+// fragments, reading packed
 // mask words in f32 as the kernels do (the kernels fold duplicated call sites
 // into loops to bound pipeline compile time; the arithmetic is the same). The
 // equivalence tests pin the algorithm without a device; the device parity

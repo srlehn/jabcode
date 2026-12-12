@@ -202,6 +202,7 @@ type gpuResidentBinarizer struct {
 	assemblyKernel             *vulki.Kernel
 	poolKernel                 *vulki.Kernel
 	cornerKernel               *vulki.Kernel
+	seekKernel                 *vulki.Kernel
 	finderDecisionKernel       *vulki.Kernel
 	binarizerPrimaryKernel     *vulki.Kernel
 
@@ -965,6 +966,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.assemblyKernel = nil
 	resident.poolKernel = nil
 	resident.cornerKernel = nil
+	resident.seekKernel = nil
 	resident.finderDecisionKernel = nil
 	resident.moduleCountResidentKernel = nil
 	resident.finderGeometryKernel = nil
