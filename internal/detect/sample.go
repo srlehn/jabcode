@@ -51,6 +51,16 @@ const pixelSnap = 1.0 / 256
 // pixelOf truncates a warped sampling coordinate to the pixel that holds it.
 func pixelOf(v float64) int { return int(v + pixelSnap) }
 
+// moduleInReach reports whether a module centre lies at most one pixel outside
+// a bitmap of the given extent; a centre further out fails the whole sample.
+// The test is on the snapped position pixelOf truncates and not on its integer,
+// since converting the output of a malformed projection is not defined the same
+// way on the host and the device. NaN is out of reach.
+func moduleInReach(p core.PointF, width, height int) bool {
+	x, y := p.X+pixelSnap, p.Y+pixelSnap
+	return x > -2 && x < float64(width+1) && y > -2 && y < float64(height+1)
+}
+
 // channelOffsetGrid is the candidate offset grid of the per-channel search,
 // in module units per axis (plane misregistration beyond half a module makes
 // the overlay unreadable anyway, so the grid stops there).
@@ -368,9 +378,7 @@ func sampleSymbolFootprint(bm *core.Bitmap, pt core.Perspective, side image.Poin
 			// The centre bounds check, with one pixel of tolerance, keeps the
 			// ported success/failure semantics: a symbol whose modules map
 			// outside the image still fails the sample as a whole.
-			p := pt.Warp(core.Pt(cx, cy))
-			mx, my := pixelOf(p.X), pixelOf(p.Y)
-			if mx < -1 || mx > bm.Width || my < -1 || my > bm.Height {
+			if !moduleInReach(pt.Warp(core.Pt(cx, cy)), bm.Width, bm.Height) {
 				return nil
 			}
 			for xi := range offX {
@@ -431,28 +439,11 @@ func sampleSymbolCentre(bm *core.Bitmap, pt core.Perspective, side image.Point, 
 			points[j] = pt.Warp(core.Pt(float64(j)+0.5, float64(i)+0.5))
 		}
 		for j := 0; j < side.X; j++ {
-			mx := pixelOf(points[j].X)
-			my := pixelOf(points[j].Y)
-			if mx < 0 || mx > bm.Width-1 {
-				switch mx {
-				case -1:
-					mx = 0
-				case bm.Width:
-					mx = bm.Width - 1
-				default:
-					return nil
-				}
+			if !moduleInReach(points[j], bm.Width, bm.Height) {
+				return nil
 			}
-			if my < 0 || my > bm.Height-1 {
-				switch my {
-				case -1:
-					my = 0
-				case bm.Height:
-					my = bm.Height - 1
-				default:
-					return nil
-				}
-			}
+			mx := capInt(pixelOf(points[j].X), 0, bm.Width-1)
+			my := capInt(pixelOf(points[j].Y), 0, bm.Height-1)
 			for c := 0; c < out.Channels; c++ {
 				// The channel offset shifts only the kernel centre; the ported
 				// bounds semantics above stay tied to the unshifted position.

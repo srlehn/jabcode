@@ -10,8 +10,6 @@
 // candidates averages into the first match, so its result depends on their
 // order: the lanes only find which rows hold one, and lane 0 then rescans
 // those rows in order and merges, as the host's single walk does.
-//
-// MAX_FINDER_PATTERNS and the SOURCE_ values are prepended from Go.
 
 const WORKGROUP: u32 = 256u;
 // Rows the parallel scan can mark. Lane 0 rescans every row of a taller box

@@ -65,10 +65,6 @@ const CORNER_WORDS: u32 = 64u;
 
 const MAX_ALTERNATIVES: u32 = 8u;
 
-const SOURCE_FOUND: u32 = 0u;
-const SOURCE_CONSTRUCTED: u32 = 1u;
-const SOURCE_POOLED: u32 = 2u;
-
 const NONE: u32 = 4u;
 const NO_INDEX: u32 = 0xffffffffu;
 

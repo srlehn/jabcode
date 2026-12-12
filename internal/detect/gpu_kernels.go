@@ -920,7 +920,7 @@ func (set *gpuDecodeKernels) finderRetryControl() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) sampleSymbol() (*vulki.Kernel, error) {
-	return set.kernel("symbol sampler", gpuSampleSource(sampleSymbolWGSL), gpuKernelLayoutInOutParams)
+	return set.kernel("symbol sampler", samplePixelWGSL+sampleSymbolWGSL, gpuKernelLayoutInOutParams)
 }
 
 // gpuKernelLayoutAlignment adds the per-tile scratch the alignment search folds
@@ -1257,7 +1257,7 @@ func (set *gpuDecodeKernels) finderCorner() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) finderSeek() (*vulki.Kernel, error) {
-	return set.kernel("finder corner seek", gpuFinderSeekSource(), gpuKernelLayoutFinderSeek)
+	return set.kernel("finder corner seek", finderSeekWGSL+finderChainMachinesWGSL, gpuKernelLayoutFinderSeek)
 }
 
 func (set *gpuDecodeKernels) finderDecision() (*vulki.Kernel, error) {
@@ -1346,7 +1346,7 @@ func (set *gpuDecodeKernels) alignmentRects() (*vulki.Kernel, error) {
 func (set *gpuDecodeKernels) alignmentSample() (*vulki.Kernel, error) {
 	return set.kernel(
 		"resident alignment sampler",
-		gpuSampleSource(alignmentSampleWGSL),
+		samplePixelWGSL+alignmentSampleWGSL,
 		[]vulki.BindingLayout{
 			{Binding: 0, Access: vulki.BufferReadOnly},
 			{Binding: 1, Access: vulki.BufferReadWrite},

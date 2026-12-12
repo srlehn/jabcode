@@ -34,17 +34,6 @@ var finderCornerWGSL string
 //go:embed shaders/finder_seek.wgsl
 var finderSeekWGSL string
 
-// gpuFinderSeekSource is the seek kernel with the list bound and corner
-// sources it shares with the host, and the cross-check machines it walks.
-func gpuFinderSeekSource() string {
-	return fmt.Sprintf(
-		"const MAX_FINDER_PATTERNS: u32 = %du;\n"+
-			"const SOURCE_CONSTRUCTED: u32 = %du;\n"+
-			"const SOURCE_SOUGHT: u32 = %du;\n",
-		maxFinderPatterns, CornerConstructed, CornerSought,
-	) + finderSeekWGSL + finderChainMachinesWGSL
-}
-
 //go:embed shaders/finder_decision.wgsl
 var finderDecisionWGSL string
 
@@ -365,9 +354,9 @@ type gpuFinderFoldResult struct {
 	ContextualPool []FinderPattern
 	PoolTypes      [4]bool
 	PoolDropped    int
-	// Corner is the fourth corner completed from the pool, when exactly one was
-	// absent. The local seek that would follow a failed pool search is not on
-	// the device: it reads source pixels rather than any list here.
+	// Corner is the fourth corner, when exactly one was absent: completed from
+	// the pool, or constructed from the other three. A current-family
+	// construction is then sought in the balanced pixels around it.
 	Corner gpuFinderCornerResult
 	// CrossSurvivors counts admitted survivors per type, which is not the same
 	// as TypeCount: repeated crossings of one physical finder merge into a

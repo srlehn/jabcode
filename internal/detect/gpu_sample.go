@@ -14,11 +14,8 @@ import (
 //go:embed shaders/sample_symbol.wgsl
 var sampleSymbolWGSL string
 
-// gpuSampleSource gives a module sampler shader the host sampler's boundary
-// margin, so both sides truncate a warped position to the same pixel.
-func gpuSampleSource(source string) string {
-	return fmt.Sprintf("const PIXEL_SNAP: f32 = %v;\n", pixelSnap) + source
-}
+//go:embed shaders/sample_pixel.wgsl
+var samplePixelWGSL string
 
 // gpuSampleMaxSide bounds the module grid the resident sampler can hold. It is
 // the largest legal side, so one allocation covers every symbol the decoder

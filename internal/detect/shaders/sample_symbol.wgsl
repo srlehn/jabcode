@@ -17,7 +17,7 @@
 // sample to one row of them, which is what keeps a f32 sum inside half a least
 // significant bit of the f64 original.
 //
-// PIXEL_SNAP is prepended by the host.
+// pixel_of and module_in_reach come from sample_pixel.wgsl.
 
 const SAMPLE_COVERAGE: f32 = 0.7;
 const REGIME_FOOTPRINT: u32 = 1u;
@@ -71,14 +71,6 @@ fn warp(x: f32, y: f32) -> vec2<f32> {
         (a11 * x + a21 * y + a31) / denom,
         (a12 * x + a22 * y + a32) / denom,
     );
-}
-
-// pixel_of truncates a warped sampling coordinate to the pixel that holds it,
-// counting a position just short of a boundary as on it. A finder core warps
-// exactly onto its finder centre, often a whole pixel, and plain truncation
-// would let this f32 warp and the host's f64 one land on different sides.
-fn pixel_of(v: f32) -> i32 {
-    return i32(v + PIXEL_SNAP);
 }
 
 // channel_delta returns the sampling offset for one channel; alpha and any
@@ -210,48 +202,17 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let cx = f32(block_x) + 0.5;
     let cy = f32(block_y) + 0.5;
     let centre = warp(cx, cy);
-    // Reject before converting to i32: a malformed projective denominator must
-    // not reach an integer conversion whose result differs between shader
-    // implementations.
-    if centre.x != centre.x || centre.y != centre.y ||
-        centre.x <= -2.0 || centre.x >= f32(width + 1) ||
-        centre.y <= -2.0 || centre.y >= f32(height + 1) {
+    if !module_in_reach(centre, width, height) {
         atomicStore(&result[0], 0u);
         return;
     }
-    var mx = pixel_of(centre.x);
-    var my = pixel_of(centre.y);
 
     if params[PARAM_REGIME] == REGIME_FOOTPRINT {
-        // The footprint regime keeps the host's one-pixel tolerance on the
-        // centre only; every tap is clamped into the image regardless.
-        if mx < -1 || mx > width || my < -1 || my > height {
-            atomicStore(&result[0], 0u);
-            return;
-        }
         emit(block_x, block_y, sample_footprint(cx, cy, width, height));
         return;
     }
 
-    if mx < 0 || mx > width - 1 {
-        if mx == -1 {
-            mx = 0;
-        } else if mx == width {
-            mx = width - 1;
-        } else {
-            atomicStore(&result[0], 0u);
-            return;
-        }
-    }
-    if my < 0 || my > height - 1 {
-        if my == -1 {
-            my = 0;
-        } else if my == height {
-            my = height - 1;
-        } else {
-            atomicStore(&result[0], 0u);
-            return;
-        }
-    }
+    let mx = clamp(pixel_of(centre.x), 0, width - 1);
+    let my = clamp(pixel_of(centre.y), 0, height - 1);
     emit(block_x, block_y, sample_centre(mx, my, width, height));
 }

@@ -18,7 +18,8 @@ import (
 // symbol geometry, the metadata and message code bounds, the metadata
 // parameter and record layouts, the payload parameter layout, the catalog
 // layout, the result record's size and format, the LDPC correction buffer
-// layout, and the admission thresholds.
+// layout, the finder list bound and corner sources, the samplers' boundary
+// margin, and the admission thresholds.
 // A shader uses these names and never declares them, so a stale copy fails as
 // a redeclaration instead of reading the wrong word.
 var gpuShaderPrelude = func() string {
@@ -150,6 +151,12 @@ var gpuShaderPrelude = func() string {
 		{"EVIDENCE_SOFT_RESIDUAL", gpuLDPCEvidenceBase + gpuLDPCEvidenceSoftResidual},
 		{"EVIDENCE_SOFT_ITERATIONS", gpuLDPCEvidenceBase + gpuLDPCEvidenceSoftIterations},
 
+		{"MAX_FINDER_PATTERNS", maxFinderPatterns},
+		{"SOURCE_FOUND", int(CornerFound)},
+		{"SOURCE_CONSTRUCTED", int(CornerConstructed)},
+		{"SOURCE_POOLED", int(CornerPooled)},
+		{"SOURCE_SOUGHT", int(CornerSought)},
+
 		{"ADMIT_MIN_CHECKED_PATTERNS", core.AdmitMinCheckedPatterns},
 		{"ADMIT_FIXED_AGREEMENT_NUMERATOR", core.AdmitFixedAgreementNumerator},
 		{"ADMIT_FIXED_AGREEMENT_DENOMINATOR", core.AdmitFixedAgreementDenominator},
@@ -160,6 +167,7 @@ var gpuShaderPrelude = func() string {
 		name  string
 		value float64
 	}{
+		{"PIXEL_SNAP", pixelSnap},
 		{"ADMIT_MAX_PALETTE_RATIO", core.AdmitMaxPaletteRatio},
 		{"ADMIT_MIN_PALETTE_SEPARATION", core.AdmitMinPaletteSeparation},
 	} {

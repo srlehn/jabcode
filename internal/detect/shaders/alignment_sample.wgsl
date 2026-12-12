@@ -2,7 +2,7 @@
 // A module chooses the tightest rectangle covering its destination coordinate,
 // so all modules fan out independently after the small AP-cell reduction.
 //
-// PIXEL_SNAP is prepended by the host.
+// pixel_of and module_in_reach come from sample_pixel.wgsl.
 
 const PARAM_WIDTH: u32 = 0u;
 const PARAM_HEIGHT: u32 = 1u;
@@ -51,12 +51,6 @@ fn warp(transform: array<f32, 9>, x: f32, y: f32) -> vec2<f32> {
         (transform[0] * x + transform[3] * y + transform[6]) / denominator,
         (transform[1] * x + transform[4] * y + transform[7]) / denominator,
     );
-}
-
-// pixel_of truncates as the symbol sampler does: a block corner warps exactly
-// onto its pattern centre, so plain truncation would split on f32 rounding.
-fn pixel_of(v: f32) -> i32 {
-    return i32(v + PIXEL_SNAP);
 }
 
 fn sample_offset(tap: u32, count: u32) -> vec2<f32> {
@@ -141,6 +135,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let module_x = id.x % side_x;
     let module_y = id.x / side_x;
+    let width = i32(params[PARAM_WIDTH]);
+    let height = i32(params[PARAM_HEIGHT]);
     let rect_count = (params[PARAM_NAPX] - 1u) * (params[PARAM_NAPY] - 1u);
     var selected = MAX_RECTS;
     var best_area = MAX_RECTS + 1u;
@@ -157,6 +153,17 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             module_y < origin_y || module_y >= origin_y + size_y {
             continue;
         }
+        // The host samples every rectangle whole before a tighter one overwrites
+        // it, so a module out of reach in any covering rectangle fails the grid.
+        let reach = warp(
+            rect_transform(rect),
+            f32(module_x - origin_x) + 0.5,
+            f32(module_y - origin_y) + 0.5,
+        );
+        if !module_in_reach(reach, width, height) {
+            atomicStore(&result[0], 0u);
+            return;
+        }
         let area = rects[base + RECT_AREA];
         if area <= best_area {
             best_area = area;
@@ -172,15 +179,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let local_x = f32(module_x - rects[base + RECT_ORIGIN_X]) + 0.5;
     let local_y = f32(module_y - rects[base + RECT_ORIGIN_Y]) + 0.5;
     let transform = rect_transform(selected);
-    let centre = warp(transform, local_x, local_y);
-    let width = i32(params[PARAM_WIDTH]);
-    let height = i32(params[PARAM_HEIGHT]);
-    if centre.x != centre.x || centre.y != centre.y ||
-        centre.x <= -2.0 || centre.x >= f32(width + 1) ||
-        centre.y <= -2.0 || centre.y >= f32(height + 1) {
-        atomicStore(&result[0], 0u);
-        return;
-    }
     var value: vec4<f32>;
     if rects[base + RECT_REGIME] == REGIME_FOOTPRINT {
         value = sample_footprint(
@@ -193,6 +191,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             rects[base + RECT_KY],
         );
     } else {
+        let centre = warp(transform, local_x, local_y);
         value = sample_centre(pixel_of(centre.x), pixel_of(centre.y), width, height);
     }
     atomicStore(&result[RESULT_MODULES + module_y * side_x + module_x], pack(value));

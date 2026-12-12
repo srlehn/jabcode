@@ -48,11 +48,6 @@ func (resident *gpuResidentBinarizer) sampleBlocks(
 	if side.X <= 0 || side.Y <= 0 || side.X > gpuSampleMaxSide || side.Y > gpuSampleMaxSide {
 		return nil, fmt.Errorf("GPU sampler side %v is out of range", side)
 	}
-	for _, block := range blocks {
-		if !sampleGridFits(block.Transform, block.Size, width, height) {
-			return nil, nil
-		}
-	}
 	recorder, err := resident.device.NewRecorder()
 	if err != nil {
 		return nil, err
@@ -95,22 +90,10 @@ func (resident *gpuResidentBinarizer) sampleBlocks(
 	if err := submitAndWait(recorder); err != nil {
 		return nil, err
 	}
-	return &core.Bitmap{Width: side.X, Height: side.Y, Channels: 4, Pix: result[4:]}, nil
-}
-
-// sampleGridFits is the host sampler's accept rule: a centre one pixel outside
-// clamps to the edge and anything further out abandons the whole grid.
-func sampleGridFits(pt core.Perspective, side image.Point, width, height int) bool {
-	for y := range side.Y {
-		for x := range side.X {
-			p := pt.Warp(core.Pt(float64(x)+0.5, float64(y)+0.5))
-			mx, my := pixelOf(p.X), pixelOf(p.Y)
-			if mx < -1 || mx > width || my < -1 || my > height {
-				return false
-			}
-		}
+	if binary.LittleEndian.Uint32(result) == 0 {
+		return nil, nil
 	}
-	return true
+	return &core.Bitmap{Width: side.X, Height: side.Y, Channels: 4, Pix: result[4:]}, nil
 }
 
 func gpuSampleParams(
