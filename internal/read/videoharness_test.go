@@ -130,8 +130,9 @@ func TestVideoStreamHarness(t *testing.T) {
 		freshBad, streamBad  int // err=nil with wrong payload
 		freshLock, streamLok int // first successful frame (1-based, 0 = never)
 		freshMS, streamMS    float64
-		// Frames the stream finished holding a device session, so a timing
-		// can tell a GPU run from one that fell back to the CPU.
+		// Frames that replayed a level batch on the device. A live session is
+		// not enough to tell a GPU run by: a remembered quad can decode on the
+		// host, and a replay error falls back to it, with the session held.
 		streamDevice int
 	}
 	var rows []row
@@ -220,7 +221,7 @@ func TestVideoStreamHarness(t *testing.T) {
 		// single-column runs give gate-grade latency.
 		only := os.Getenv("JABSTREAM_ONLY")
 		column := func(name string, decode func(image.Image) ([]byte, error),
-			ok, bad, lock *int, ms *float64, device func() bool, onDevice *int) {
+			ok, bad, lock *int, ms *float64, replays func() int, onDevice *int) {
 			for i, path := range frames {
 				img, err := loadCaptureImage(path)
 				if err != nil {
@@ -235,8 +236,13 @@ func TestVideoStreamHarness(t *testing.T) {
 				}
 				frameMS := float64(time.Since(start).Microseconds()) / 1000
 				*ms += frameMS
-				if device != nil && device() {
-					*onDevice++
+				route := ""
+				if replays != nil {
+					n := replays()
+					if n > 0 {
+						*onDevice++
+					}
+					route = fmt.Sprintf("  replays %d", n)
 				}
 				got := verdict(data, err)
 				switch {
@@ -249,7 +255,7 @@ func TestVideoStreamHarness(t *testing.T) {
 					*bad++
 				}
 				// Per-frame progress so a run cut off mid-sequence keeps its evidence.
-				t.Logf("  %s %-24s %-6s %-4s %8.1f ms", seq, filepath.Base(path), name, got, frameMS)
+				t.Logf("  %s %-24s %-6s %-4s %8.1f ms%s", seq, filepath.Base(path), name, got, frameMS, route)
 			}
 		}
 		if only != "stream" {
@@ -258,7 +264,7 @@ func TestVideoStreamHarness(t *testing.T) {
 		if only != "fresh" {
 			stream := &Stream{}
 			column("stream", stream.Decode, &r.streamOK, &r.streamBad, &r.streamLok, &r.streamMS,
-				func() bool { return stream.gpuSession != nil }, &r.streamDevice)
+				func() int { return stream.work.deviceReplays }, &r.streamDevice)
 			if err := stream.Close(); err != nil {
 				t.Fatalf("%s: close stream: %v", seq, err)
 			}
