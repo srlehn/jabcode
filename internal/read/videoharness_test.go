@@ -130,6 +130,9 @@ func TestVideoStreamHarness(t *testing.T) {
 		freshBad, streamBad  int // err=nil with wrong payload
 		freshLock, streamLok int // first successful frame (1-based, 0 = never)
 		freshMS, streamMS    float64
+		// Frames the stream finished holding a device session, so a timing
+		// can tell a GPU run from one that fell back to the CPU.
+		streamDevice int
 	}
 	var rows []row
 	for _, seq := range sequences {
@@ -217,7 +220,7 @@ func TestVideoStreamHarness(t *testing.T) {
 		// single-column runs give gate-grade latency.
 		only := os.Getenv("JABSTREAM_ONLY")
 		column := func(name string, decode func(image.Image) ([]byte, error),
-			ok, bad, lock *int, ms *float64) {
+			ok, bad, lock *int, ms *float64, device func() bool, onDevice *int) {
 			for i, path := range frames {
 				img, err := loadCaptureImage(path)
 				if err != nil {
@@ -232,6 +235,9 @@ func TestVideoStreamHarness(t *testing.T) {
 				}
 				frameMS := float64(time.Since(start).Microseconds()) / 1000
 				*ms += frameMS
+				if device != nil && device() {
+					*onDevice++
+				}
 				got := verdict(data, err)
 				switch {
 				case got == "ok":
@@ -247,20 +253,21 @@ func TestVideoStreamHarness(t *testing.T) {
 			}
 		}
 		if only != "stream" {
-			column("fresh", Decode, &r.freshOK, &r.freshBad, &r.freshLock, &r.freshMS)
+			column("fresh", Decode, &r.freshOK, &r.freshBad, &r.freshLock, &r.freshMS, nil, nil)
 		}
 		if only != "fresh" {
 			stream := &Stream{}
-			column("stream", stream.Decode, &r.streamOK, &r.streamBad, &r.streamLok, &r.streamMS)
+			column("stream", stream.Decode, &r.streamOK, &r.streamBad, &r.streamLok, &r.streamMS,
+				func() bool { return stream.gpuSession != nil }, &r.streamDevice)
 			if err := stream.Close(); err != nil {
 				t.Fatalf("%s: close stream: %v", seq, err)
 			}
 		}
 		rows = append(rows, r)
-		t.Logf("%-42s frames %3d  fresh %3d ok (%d bad, lock %d, %6.1f ms/f)  stream %3d ok (%d bad, lock %d, %6.1f ms/f)",
+		t.Logf("%-42s frames %3d  fresh %3d ok (%d bad, lock %d, %6.1f ms/f)  stream %3d ok (%d bad, lock %d, %6.1f ms/f)  device %3d",
 			r.seq, r.frames,
 			r.freshOK, r.freshBad, r.freshLock, r.freshMS/float64(r.frames),
-			r.streamOK, r.streamBad, r.streamLok, r.streamMS/float64(r.frames))
+			r.streamOK, r.streamBad, r.streamLok, r.streamMS/float64(r.frames), r.streamDevice)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%-42s %6s %9s %9s %9s %9s %10s %10s\n",
