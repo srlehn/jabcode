@@ -17,6 +17,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/read"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -510,6 +511,35 @@ func TestDecodeReportsFollowThePayload(t *testing.T) {
 	}
 }
 
+// The GPU stages are a block of their own ahead of the other reports, with the
+// warm read's batches in it, and nothing of them follows the times.
+func TestDecodeGPUStagesPrecedeTheReports(t *testing.T) {
+	img, err := jabcode.NewEncoder(jabcode.WithModuleSize(64)).Encode([]byte("stage order"))
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	b := img.Bounds()
+	if err := detect.AutomaticGPURouteAvailable(b.Dx(), b.Dy()); err != nil {
+		t.Skipf("automatic device route unavailable: %v", err)
+	}
+	read.WarmGPUForFrame(b.Dx(), b.Dy())
+	detect.WaitAutomaticGPUDecodeWarm()
+	t.Cleanup(phaseprobe.DisableStages)
+	_, stderr, err := runDecodeOn(t, img, false, "-rf", "--time-warm", "--gpu-stages")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	stages, reports, found := strings.Cut(stderr, "\n\n")
+	if !found || !strings.HasPrefix(reports, "route: decoded=true") || strings.Contains(reports, "STAGE") {
+		t.Fatalf("stages and reports out of order or unseparated:\n%s", stderr)
+	}
+	for _, line := range strings.Split(stages, "\n") {
+		if !strings.HasPrefix(line, "STAGE") {
+			t.Fatalf("the stage block holds %q", line)
+		}
+	}
+}
+
 // A failed payload write ends the command before any report, so no timing
 // summary claims a run that did not complete.
 func TestDecodeWriteFailureWritesNoReports(t *testing.T) {
@@ -557,7 +587,7 @@ func TestDecodeDiagExcludesTheReports(t *testing.T) {
 func TestDecodeReportsAreAdvertised(t *testing.T) {
 	var out bytes.Buffer
 	decodeUsage(&out)
-	for _, flag := range []string{"--route", "--format", "--time", "--time-warm", "--timing"} {
+	for _, flag := range []string{"--route", "--format", "--time", "--time-warm", "--timing", "--gpu-stages"} {
 		if !strings.Contains(out.String(), flag) {
 			t.Errorf("decode usage omits %s:\n%s", flag, out.String())
 		}

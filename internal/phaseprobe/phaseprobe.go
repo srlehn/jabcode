@@ -119,11 +119,9 @@ func SnapshotCounts() map[string]Counter {
 	return result
 }
 
-// Dump writes a stable timestamp-ordered snapshot, then the GPU stages where
-// they were asked for. Event publication is lock-free so concurrent route
-// completion cannot perturb the timed stages.
+// Dump writes a stable timestamp-ordered snapshot. Event publication is
+// lock-free so concurrent route completion cannot perturb the timed stages.
 func Dump(w io.Writer) {
-	defer func() { WriteStages(w, TakeBatches()) }()
 	s := active.Load()
 	if s == nil {
 		return

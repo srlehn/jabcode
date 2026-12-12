@@ -398,9 +398,10 @@ func runDecode(args []string) error {
 		}
 	}
 
-	// The reports follow the payload, and the times come last so their total
-	// covers the payload write. A failed read is reported too - the route line
-	// names the furthest rung then - before its error is returned.
+	// The reports follow the payload: the GPU stages first, since they are long
+	// and would push the short ones out of sight, and the times last so their
+	// total covers the payload write. A failed read is reported too - the route
+	// line names the furthest rung then - before its error is returned.
 	var described bytes.Buffer
 	if wantRoute {
 		fmt.Fprintf(&described, "route: %s\n", report)
@@ -424,11 +425,13 @@ func runDecode(args []string) error {
 		times.total = time.Since(started)
 		times.write(&timed)
 	}
+	var staged bytes.Buffer
+	phaseprobe.WriteStages(&staged, phaseprobe.TakeBatches())
 	var shown []byte
 	if (output == "" || output == "-") && stdoutIsStderr() {
 		shown = data
 	}
-	writeBlocks(os.Stderr, shown, described.String(), timed.String())
+	writeBlocks(os.Stderr, shown, staged.String(), described.String(), timed.String())
 	if decodeErr != nil {
 		return fmt.Errorf("decode: %w", decodeErr)
 	}

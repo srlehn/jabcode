@@ -30,7 +30,7 @@ func TestStagesStaySeparateFromPhases(t *testing.T) {
 	}})
 	AddBatch(Batch{Label: "second", Err: errors.New("no timestamps")})
 	var out bytes.Buffer
-	Dump(&out)
+	WriteStages(&out, TakeBatches())
 	want := "STAGE\t0\tfirst\tbinarize\t3000\n" +
 		"STAGE\t0\tfirst\tpass0\t5\n" +
 		"STAGE_ERROR\t1\tsecond\tno timestamps\n"
