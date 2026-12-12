@@ -339,6 +339,42 @@ func TestGPUBatchSkipsTheAlignmentRetryOfADecodedDirectRead(t *testing.T) {
 	}
 }
 
+// TestGPUBatchDecodesThroughTheAlignmentRetry holds an ordinary read of a
+// symbol whose direct sample fails to the device's alignment retry: the
+// resample decodes, and the search, its cells and its rectangles stay on the
+// device, so only the result batch crosses.
+func TestGPUBatchDecodesThroughTheAlignmentRetry(t *testing.T) {
+	payload := bytes.Repeat([]byte("bent rows need the alignment patterns "), 10)
+	session := openDiagnosticSession(t, bentSymbol(t, payload, image.Pt(17, 17), 0.65), 1)
+	phaseprobe.Enable()
+	d, batch, release, err := session.DecodeLevelCurrentBatch(
+		0, []wire.Variant{wire.ISO23634}, nil, detect.FinderFamilyCurrent.Mask(),
+		detect.IntensiveDetect, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	var f finding
+	data, stage, _, _ := decodeGPUPrimaryBatch(
+		d, batch.Attempts, batch.Weighed, &f, wire.ISO23634.Mask(), detect.FinderFamilyCurrent,
+	)
+	counts := phaseprobe.SnapshotCounts()
+	phaseprobe.Disable()
+	if data == nil || stage != readDecoded || !bytes.Equal(data.Data, payload) {
+		t.Fatalf("batch read stage %v, decoded %t", stage, data != nil)
+	}
+	if !f.attempt.AlignmentRetry {
+		t.Fatal("the direct sample decoded; the fixture no longer needs its alignment patterns")
+	}
+	for label, count := range counts {
+		if (strings.HasPrefix(label, "upload.") || strings.HasPrefix(label, "download.")) &&
+			label != "download.primary_result_batch" {
+			t.Fatalf("the alignment retry crossed %s: %+v", label, count)
+		}
+	}
+}
+
 // TestGPUDiagnosticReadTakesTheBatchedRoute holds a `--diag` read of a device
 // level to the batched route: it decodes, its attempt carries every pass the
 // batch weighed and the device's sample of the decoding quad, and nothing
