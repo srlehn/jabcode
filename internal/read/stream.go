@@ -53,6 +53,7 @@ type Stream struct {
 	gpuWidth      int
 	gpuHeight     int
 	gpuLevelCount int
+	gpuPreparing  bool // the session's level batches are being recorded ahead
 }
 
 // streamPrior is a remembered hypothesis: the level scale that read (or
@@ -124,6 +125,7 @@ type streamWork struct {
 	queuedScaleAttempts int // carried-queue scale attempts (cap 1)
 	enlargedAttempts    int // enlarged single-scale attempts (cap 1)
 	correctionChains    int // payload corrections spent (cap 1)
+	deviceReplays       int // level batches replayed on the device
 }
 
 const (
@@ -165,7 +167,38 @@ func (s *Stream) closeGPU() error {
 	err := s.gpuSession.Close()
 	s.gpuSession = nil
 	s.gpuWidth, s.gpuHeight, s.gpuLevelCount = 0, 0, 0
+	s.gpuPreparing = false
 	return err
+}
+
+// prepareGPULevels records, off the frames' path, every level batch the
+// stream's device reads can ask for, so a frame that loses its lock and
+// rescans other levels pays only for their device work. The keys match
+// readDevice's. It stops at the first error, which is how it ends once the
+// session closes; whatever it did not record, a frame records on demand.
+func prepareGPULevels(session *detect.GPUDecodeSession, levels int,
+	capabilities wire.Capabilities, wanted detect.FinderFamilySet) {
+	current, currentCount := currentObservationVariants(capabilities)
+	historical, historicalCount := historicalObservationVariants(capabilities)
+	go func() {
+		for level := range levels {
+			if wanted.Has(detect.FinderFamilyCurrent) && session.PrepareLevelReplay(
+				level, current[:currentCount], nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect,
+			) != nil {
+				return
+			}
+		}
+		if !wanted.Has(detect.FinderFamilyBSI) || historicalCount == 0 {
+			return
+		}
+		for level := range levels {
+			if session.PrepareLevelReplay(
+				level, nil, historical[:historicalCount], detect.FinderFamilyBSI.Mask(), detect.IntensiveDetect,
+			) != nil {
+				return
+			}
+		}
+	}()
 }
 
 func (s *Stream) parkGPU() {
@@ -338,6 +371,16 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 	// Between frames the stream keeps the session but lets another read take
 	// the workspace; the next frame's ReplaceBase finds out which happened.
 	defer s.parkGPU()
+	// Once a frame has replayed on the device its kernels are compiled, and
+	// the levels it did not read are recorded ahead while the caller is busy
+	// with other work.
+	defer func() {
+		if gpuSession != nil && gpuSession == s.gpuSession && !s.gpuPreparing &&
+			s.work.deviceReplays > 0 {
+			s.gpuPreparing = true
+			prepareGPULevels(gpuSession, s.gpuLevelCount, capabilities, wantedFinders)
+		}
+	}()
 	s.work.levelsBuilt = 1
 	if p != nil {
 		s.work.levelsBuilt = p.count()
@@ -538,6 +581,9 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 		d, batch, _, err := session.ReplayLevelBatch(
 			level, current[:count], nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect,
 		)
+		if err == nil {
+			s.work.deviceReplays++
+		}
 		if err != nil || d == nil || read.readCurrentBatch(d, batch, capabilities) {
 			return read
 		}
@@ -552,6 +598,7 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 	if err != nil || d == nil {
 		return read
 	}
+	s.work.deviceReplays++
 	if data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities); tried {
 		read.unjudged &^= detect.FinderFamilyBSI.Mask()
 		if data != nil {

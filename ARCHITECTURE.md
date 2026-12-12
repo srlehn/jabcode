@@ -618,7 +618,10 @@ of the frame's clutter competing for its candidate budget.
   across frames. The internal forced-variant constructor uses the same graph.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
-  capability.
+  capability. On a device, each level a frame scans replays one batch
+  recorded once per session geometry. After the first frame that replays, a
+  goroutine records the session's other level batches, so a frame that loses
+  its lock pays only for their device work; it ends when the session closes.
 - **`evidencegroup.go`** - the separate fixed-anchor content state for 4- and
   8-colour primary symbols: retained immutable observations, reject-only layout and
   wire-variant and spatial compatibility, bounded signed evidence,

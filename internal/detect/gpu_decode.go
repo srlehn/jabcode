@@ -81,8 +81,11 @@ type GPUDecodeSession struct {
 	// guarded by primaryMu.
 	historical *gpuHistoricalPass
 	hypotheses *gpuHypotheses
-	// replays are a stream's recorded level batches, guarded by primaryMu.
-	replays map[gpuReplayKey]*gpuLevelReplay
+	// replays are a stream's recorded level batches, and recording the keys
+	// being recorded now, each closed when its recording lands. Both guarded
+	// by primaryMu.
+	replays   map[gpuReplayKey]*gpuLevelReplay
+	recording map[gpuReplayKey]chan struct{}
 }
 
 // gpuPreparedPrimaryLevel is one level of a prepared pyramid.
@@ -857,6 +860,10 @@ func (pool *gpuRouteContextPool) acquire(
 // for a lease to come back.
 var errGPURoutePoolBusy = errors.New("jabcode: every GPU route context is leased")
 
+// errGPURoutePoolDraining reports a request made while the pool drains, for
+// a ReplaceBase or a closing session; awaitReopen tells the two apart.
+var errGPURoutePoolDraining = errors.New("jabcode: GPU route context pool is draining")
+
 // acquireWaiting is acquire with the parking behaviour made explicit. A route
 // waits, because a context will come back and its alternative is the CPU path
 // for a whole level. A caller that already holds leases must not: the only
@@ -875,8 +882,11 @@ func (pool *gpuRouteContextPool) acquireWaiting(
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	for {
-		if pool.closed || pool.draining {
+		if pool.closed {
 			return nil, fmt.Errorf("jabcode: GPU route context pool is closed")
+		}
+		if pool.draining {
+			return nil, errGPURoutePoolDraining
 		}
 		if quit != nil && quit() {
 			return nil, errGPURouteAborted
@@ -1117,6 +1127,9 @@ func (pool *gpuRouteContextPool) createUnlocked(capWidth, capHeight int, need, h
 		pool.planned -= need
 		pool.hostPlanned -= hostNeed
 		pool.cond.Broadcast()
+		if !pool.closed {
+			return nil, errGPURoutePoolDraining
+		}
 		return nil, fmt.Errorf("jabcode: GPU route context pool is closed")
 	}
 	pool.creating = false
@@ -1229,7 +1242,26 @@ func (pool *gpuRouteContextPool) reopen() {
 	pool.mu.Lock()
 	pool.draining = false
 	pool.exhausted = false
+	pool.cond.Broadcast()
 	pool.mu.Unlock()
+}
+
+// awaitReopen waits out a ReplaceBase drain for a holder that records while
+// frames go by. A closing session drains too and never reopens; quit reports
+// it, and beginDrain's broadcast wakes the wait to see it.
+func (pool *gpuRouteContextPool) awaitReopen(quit func() bool) error {
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	for pool.draining && !pool.closed {
+		if quit() {
+			return errGPURouteAborted
+		}
+		pool.cond.Wait()
+	}
+	if pool.closed {
+		return fmt.Errorf("jabcode: GPU route context pool is closed")
+	}
+	return nil
 }
 
 func (pool *gpuRouteContextPool) Close() error {

@@ -57,8 +57,9 @@ func (replay *gpuLevelReplay) close(pool *gpuRouteContextPool) error {
 
 // ReplayLevelBatch is DecodeLevelCurrentBatch for a stream of frames of one
 // geometry. The first call for a level records its batch into a reusable
-// recording; every call submits that recording against the frame ReplaceBase
-// last uploaded and reads the batch it downloads. The context it was recorded
+// recording unless PrepareLevelReplay already has; every call submits that
+// recording against the frame ReplaceBase last uploaded and reads the batch it
+// downloads. The context it was recorded
 // against stays with the session until Close or a call with other variants or
 // families, so a frame pays for the device work and not for recording it.
 //
@@ -76,43 +77,13 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 		return nil, PrimaryBatch{}, nil, err
 	}
 	defer session.leave()
-	if level < 0 || level >= len(workspace.ladder.levels) {
-		return nil, PrimaryBatch{}, nil, fmt.Errorf("jabcode: invalid GPU decode level %d", level)
-	}
-	if !workspace.kernels.finderChainsReady() ||
-		!workspace.kernels.pitchLagKernelsReady() ||
-		!workspace.kernels.directionalFinderChainReady() {
-		return nil, PrimaryBatch{}, nil, fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
-	}
-	if err := workspace.kernels.directionalFinderChainError(); err != nil {
+	if err := workspace.replayKernelsReady(level); err != nil {
 		return nil, PrimaryBatch{}, nil, err
 	}
 	key := gpuReplayKey{level: level, families: families}
-	session.primaryMu.Lock()
-	replay := session.replays[key]
-	if replay != nil && !replay.matches(variants, secondVariants, mode) {
-		delete(session.replays, key)
-		session.primaryMu.Unlock()
-		if err := replay.close(workspace.contexts); err != nil {
-			return nil, PrimaryBatch{}, nil, err
-		}
-		session.primaryMu.Lock()
-		replay = nil
-	}
-	session.primaryMu.Unlock()
-	if replay == nil {
-		phaseprobe.Markf("level.replay.record.start", "level=%d", level)
-		replay, err = workspace.recordLevelReplay(level, variants, secondVariants, families, mode)
-		phaseprobe.Markf("level.replay.record.end", "level=%d error=%t", level, err != nil)
-		if err != nil {
-			return nil, PrimaryBatch{}, nil, err
-		}
-		session.primaryMu.Lock()
-		if session.replays == nil {
-			session.replays = make(map[gpuReplayKey]*gpuLevelReplay)
-		}
-		session.replays[key] = replay
-		session.primaryMu.Unlock()
+	replay, err := session.levelReplay(workspace, key, variants, secondVariants, mode, true)
+	if err != nil {
+		return nil, PrimaryBatch{}, nil, err
 	}
 	resident := replay.ctx.resident
 	phaseprobe.Markf("level.replay.submit.start", "level=%d", level)
@@ -147,8 +118,118 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 	return detector, batch, func() {}, nil
 }
 
+// PrepareLevelReplay records a level's batch for ReplayLevelBatch before a
+// frame asks for it, so the frame that first reads the level pays for the
+// device work alone. It records nothing where the key already has a
+// recording, and never replaces one: a recording with other variants is
+// ReplayLevelBatch's to replace, since it is the only caller that submits it.
+// Kernels still compiling are an error rather than a wait, because a wait
+// would hold the session open against a Close for as long as they compile. A
+// frame's ReplaceBase is waited out instead, since it reopens the pool within
+// the frame.
+func (session *GPUDecodeSession) PrepareLevelReplay(
+	level int,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+	mode int,
+) error {
+	workspace, err := session.enter()
+	if err != nil {
+		return err
+	}
+	defer session.leave()
+	if err := workspace.replayKernelsReady(level); err != nil {
+		return err
+	}
+	key := gpuReplayKey{level: level, families: families}
+	for {
+		_, err = session.levelReplay(workspace, key, variants, secondVariants, mode, false)
+		if !errors.Is(err, errGPURoutePoolDraining) {
+			return err
+		}
+		if err := workspace.contexts.awaitReopen(session.closing.Load); err != nil {
+			return err
+		}
+	}
+}
+
+func (workspace *gpuDecodeWorkspace) replayKernelsReady(level int) error {
+	if level < 0 || level >= len(workspace.ladder.levels) {
+		return fmt.Errorf("jabcode: invalid GPU decode level %d", level)
+	}
+	if !workspace.kernels.finderChainsReady() ||
+		!workspace.kernels.pitchLagKernelsReady() ||
+		!workspace.kernels.directionalFinderChainReady() {
+		return fmt.Errorf("jabcode: GPU primary batch kernels are still warming")
+	}
+	return workspace.kernels.directionalFinderChainError()
+}
+
+// levelReplay returns key's recording, recording it when there is none. One
+// caller records a key at a time and the others wait for its recording: two
+// recordings of one key would each pin a context, and the map could release
+// only one. A recording with other variants is replaced only where replace
+// is set; otherwise levelReplay returns nil without recording.
+func (session *GPUDecodeSession) levelReplay(
+	workspace *gpuDecodeWorkspace,
+	key gpuReplayKey,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	mode int,
+	replace bool,
+) (*gpuLevelReplay, error) {
+	session.primaryMu.Lock()
+	for session.recording[key] != nil {
+		done := session.recording[key]
+		session.primaryMu.Unlock()
+		<-done
+		session.primaryMu.Lock()
+	}
+	stale := session.replays[key]
+	switch {
+	case stale != nil && stale.matches(variants, secondVariants, mode):
+		session.primaryMu.Unlock()
+		return stale, nil
+	case stale != nil && !replace:
+		session.primaryMu.Unlock()
+		return nil, nil
+	}
+	delete(session.replays, key)
+	done := make(chan struct{})
+	if session.recording == nil {
+		session.recording = make(map[gpuReplayKey]chan struct{})
+	}
+	session.recording[key] = done
+	session.primaryMu.Unlock()
+
+	var replay *gpuLevelReplay
+	var err error
+	if stale != nil {
+		err = stale.close(workspace.contexts)
+	}
+	if err == nil {
+		phaseprobe.Markf("level.replay.record.start", "level=%d", key.level)
+		replay, err = workspace.recordLevelReplay(key.level, variants, secondVariants, key.families, mode)
+		phaseprobe.Markf("level.replay.record.end", "level=%d error=%t", key.level, err != nil)
+	}
+	session.primaryMu.Lock()
+	if replay != nil {
+		if session.replays == nil {
+			session.replays = make(map[gpuReplayKey]*gpuLevelReplay)
+		}
+		session.replays[key] = replay
+	}
+	delete(session.recording, key)
+	session.primaryMu.Unlock()
+	close(done)
+	return replay, err
+}
+
 // recordLevelReplay leases a context for a level and records its batch into a
-// reusable recording, which keeps the lease pinned.
+// reusable recording, which keeps the lease pinned. The lease is pinned from
+// the start: recording runs nothing on the ladder, so a ReplaceBase need not
+// wait for a recording made beside the stream's frames.
 func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 	level int,
 	variants []wire.Variant,
@@ -163,9 +244,10 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 	if err != nil {
 		return nil, err
 	}
+	workspace.contexts.pin()
 	recorder, err := workspace.ladder.device.NewReusableRecorder()
 	if err != nil {
-		workspace.contexts.release(ctx)
+		workspace.contexts.unpin(ctx)
 		return nil, fmt.Errorf("jabcode: create GPU level %d replay recorder: %w", level, err)
 	}
 	fail := func(err error) (*gpuLevelReplay, error) {
@@ -174,7 +256,7 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 			release()
 		}
 		ctx.resident.settleFoldLocateBatch(false)
-		workspace.contexts.release(ctx)
+		workspace.contexts.unpin(ctx)
 		return nil, err
 	}
 	if err := ctx.resident.settleReplayCaches(); err != nil {
@@ -196,7 +278,6 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 	if err != nil {
 		return fail(fmt.Errorf("jabcode: seal GPU level %d replay: %w", level, err))
 	}
-	workspace.contexts.pin()
 	return &gpuLevelReplay{
 		ctx:            ctx,
 		recording:      recording,

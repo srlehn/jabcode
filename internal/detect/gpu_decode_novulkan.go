@@ -120,6 +120,16 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 	return nil, PrimaryBatch{}, nil, errGPUDecodeUnavailable
 }
 
+func (session *GPUDecodeSession) PrepareLevelReplay(
+	level int,
+	variants []wire.Variant,
+	secondVariants []wire.Variant,
+	families FinderFamilySet,
+	mode int,
+) error {
+	return errGPUDecodeUnavailable
+}
+
 func (session *GPUDecodeSession) DecodeLevelBatchDiagnosed(
 	level int,
 	variants []wire.Variant,
