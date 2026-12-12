@@ -268,6 +268,20 @@ func (resident *gpuResidentBinarizer) recordDirectionalSweepLanes(
 		if err := recorder.DispatchIndirect(kernel, bindings, lane.chainArgs, 0); err != nil {
 			return fmt.Errorf("jabcode: dispatch resident GPU directional chain: %w", err)
 		}
+		if capture != nil && kernel == capture.rejectKernel {
+			if err := recorder.Barrier(capture.rejects); err != nil {
+				return err
+			}
+			if err := recorder.Fill(capture.rejects, uint64(gpuDiagRejectSelect*4), 4, 1); err != nil {
+				return err
+			}
+			if err := recorder.Barrier(capture.rejects); err != nil {
+				return err
+			}
+			if err := recorder.Dispatch(kernel, bindings, vulki.Workgroups{X: (maxRejectionSamples + 63) / 64, Y: 1, Z: 1}); err != nil {
+				return fmt.Errorf("jabcode: select GPU finder rejection samples: %w", err)
+			}
+		}
 		written = append(written, lane.chainOutcomes, lane.chainSummary)
 	}
 	if err := recorder.Barrier(written...); err != nil {

@@ -78,6 +78,12 @@ var finderChainDirectionalWGSL string
 //go:embed shaders/finder_chain_directional_current.wgsl
 var finderChainDirectionalCurrentWGSL string
 
+//go:embed shaders/finder_chain_directional_entry.wgsl
+var finderChainDirectionalEntryWGSL string
+
+//go:embed shaders/finder_chain_rejection_select.wgsl
+var finderChainRejectionSelectWGSL string
+
 //go:embed shaders/finder_chain_rejection_noop.wgsl
 var finderChainRejectionNoopWGSL string
 

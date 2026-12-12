@@ -222,11 +222,13 @@ const (
 	gpuDiagRejectPass        = gpuDiagRejectCount + 1
 	gpuDiagRejectAngle       = gpuDiagRejectPass + 1
 	gpuDiagRejectPrepared    = gpuDiagRejectAngle + 1
-	gpuDiagRejectHeader      = gpuDiagRejectPrepared + 1
-	gpuDiagRejectBucketCount = gpuDiagRejectHeader + maxRejectionSamples
-	gpuDiagRejectSampleBase  = gpuDiagRejectBucketCount + maxRejectionSamples
-	gpuDiagRejectSampleWords = 16
-	gpuDiagRejectBytes       = (gpuDiagRejectSampleBase + maxRejectionSamples*gpuDiagRejectSampleWords) * 4
+	gpuDiagRejectSelect      = gpuDiagRejectPrepared + 1
+	gpuDiagRejectHeader      = gpuDiagRejectSelect + 1
+	gpuDiagRejectScore       = gpuDiagRejectHeader + maxRejectionSamples
+	gpuDiagRejectIndex       = gpuDiagRejectScore + maxRejectionSamples
+	gpuDiagRejectSampleBase  = gpuDiagRejectIndex + maxRejectionSamples
+	gpuDiagRejectSampleWords = 17 // 16 walk words and its canonical slot
+	gpuDiagRejectLinks       = gpuDiagRejectSampleBase + maxRejectionSamples*gpuDiagRejectSampleWords
 )
 
 func (capture *gpuPassCapture) prepareFinderRejections(
@@ -238,7 +240,8 @@ func (capture *gpuPassCapture) prepareFinderRejections(
 		if err != nil {
 			return err
 		}
-		capture.rejects, err = capture.device.NewBuffer(uint64(gpuDiagRejectBytes))
+		capacity := gpuFinderDirectionalCapacity(capture.width, capture.height)
+		capture.rejects, err = capture.device.NewBuffer(uint64(gpuDiagRejectLinks+capacity) * 4)
 		if err != nil {
 			return fmt.Errorf("jabcode: allocate GPU finder rejection records: %w", err)
 		}
@@ -248,9 +251,12 @@ func (capture *gpuPassCapture) prepareFinderRejections(
 		if err != nil {
 			return fmt.Errorf("jabcode: bind GPU finder rejection records: %w", err)
 		}
-		if err := recorder.Fill(capture.rejects, 0, uint64(gpuDiagRejectBytes), 0); err != nil {
+		if err := recorder.Fill(capture.rejects, 0, uint64(gpuDiagRejectSampleBase)*4, 0); err != nil {
 			return fmt.Errorf("jabcode: reset GPU finder rejection records: %w", err)
 		}
+	}
+	if err := recorder.Fill(capture.rejects, uint64(gpuDiagRejectSelect*4), 4, 0); err != nil {
+		return err
 	}
 	if err := recorder.Fill(capture.rejects, uint64(gpuDiagRejectPass*4), 4, uint32(pass)); err != nil {
 		return fmt.Errorf("jabcode: label GPU finder rejection pass: %w", err)
@@ -278,10 +284,9 @@ func (capture *gpuPassCapture) readFinderRejections(diag *BatchDiagnostics, pass
 		diag.RejectCounts[stage] = int(binary.LittleEndian.Uint32(data[stage*4:]))
 	}
 	count := binary.LittleEndian.Uint32(data[gpuDiagRejectCount*4:])
-	if count > maxRejectionSamples*maxRejectionSamplesPerCell {
+	if count > maxRejectionSamples {
 		return fmt.Errorf("jabcode: invalid GPU finder rejection sample count %d", count)
 	}
-	count = min(count, maxRejectionSamples)
 	if count == 0 {
 		return nil
 	}
@@ -290,8 +295,21 @@ func (capture *gpuPassCapture) readFinderRejections(diag *BatchDiagnostics, pass
 	if err := capture.rejects.DownloadAt(uint64(gpuDiagRejectSampleBase*4), records); err != nil {
 		return fmt.Errorf("jabcode: download GPU finder rejection samples: %w", err)
 	}
+	// Only occupied slots cross the bus. Their packed offsets were assigned
+	// concurrently, so visit the records in slot order for a repeatable report.
+	var offsets [maxRejectionSamples]int
 	for at := 0; at < len(records); at += gpuDiagRejectSampleWords * 4 {
-		record := records[at:]
+		slot := binary.LittleEndian.Uint32(records[at+(gpuDiagRejectSampleWords-1)*4:])
+		if slot >= maxRejectionSamples || offsets[slot] != 0 {
+			return fmt.Errorf("jabcode: invalid GPU finder rejection slot %d", slot)
+		}
+		offsets[slot] = at + 1
+	}
+	for _, offset := range offsets {
+		if offset == 0 {
+			continue
+		}
+		record := records[offset-1:]
 		word := func(field int) int { return int(int32(binary.LittleEndian.Uint32(record[field*4:]))) }
 		pass := word(1)
 		if pass < 0 || pass >= maxFinderPreparedPasses || passes&(1<<pass) == 0 {

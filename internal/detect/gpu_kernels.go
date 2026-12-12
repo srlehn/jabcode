@@ -647,7 +647,7 @@ var gpuKernelLayoutChainColor = append(
 func (set *gpuDecodeKernels) finderChainDirectional() (*vulki.Kernel, error) {
 	return set.kernel(
 		"directional finder chain",
-		directionalFinderChainSource(finderChainRejectionNoopWGSL),
+		directionalFinderChainSource(finderChainRejectionNoopWGSL)+finderChainDirectionalEntryWGSL,
 		gpuKernelLayoutChainColor,
 	)
 }
@@ -690,17 +690,20 @@ func (set *gpuDecodeKernels) diagnosticFinderChainDirectional() (*vulki.Kernel, 
 			"const REJECT_ANGLE: u32 = %du;\n"+
 			"const REJECT_PREPARED: u32 = %du;\n"+
 			"const REJECT_HEADER: u32 = %du;\n"+
-			"const REJECT_BUCKET_COUNT: u32 = %du;\n"+
+			"const REJECT_SELECT: u32 = %du;\n"+
+			"const REJECT_SCORE: u32 = %du;\n"+
+			"const REJECT_INDEX: u32 = %du;\n"+
+			"const REJECT_LINKS: u32 = %du;\n"+
 			"const REJECT_BUCKET_KEEP: u32 = %du;\n"+
 			"const REJECT_SAMPLE_BASE: u32 = %du;\n"+
 			"const REJECT_SAMPLE_WORDS: u32 = %du;\n"+
 			"const REJECT_CAPACITY: u32 = %du;\n"+
 			"const REJECT_GRID: u32 = %du;\n",
 		gpuDiagRejectCount, gpuDiagRejectPass, gpuDiagRejectAngle, gpuDiagRejectPrepared, gpuDiagRejectHeader,
-		gpuDiagRejectBucketCount, maxRejectionSamplesPerCell,
+		gpuDiagRejectSelect, gpuDiagRejectScore, gpuDiagRejectIndex, gpuDiagRejectLinks, maxRejectionSamplesPerCell,
 		gpuDiagRejectSampleBase, gpuDiagRejectSampleWords, maxRejectionSamples, rejectGridSide,
 	)
-	return set.kernel("diagnostic directional finder chain", directionalFinderChainSource(records+finderChainRejectionWGSL), layout)
+	return set.kernel("diagnostic directional finder chain", directionalFinderChainSource(records+finderChainRejectionWGSL)+finderChainRejectionSelectWGSL, layout)
 }
 
 func (set *gpuDecodeKernels) finderChainDirectionalBSI() (*vulki.Kernel, error) {

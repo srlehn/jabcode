@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/draw"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -84,6 +85,15 @@ func TestGPUDiagnosticCountsDirectionalFinderRejections(t *testing.T) {
 	}
 	if !reportWalk {
 		t.Fatal("no sample retained the failed walk's run window")
+	}
+	var again DiagnosticAttempt
+	var next finding
+	_, _, _, handled, _ = decodeGPUDiagnosedLevel(
+		nil, &next, &again, wire.ISO23634.Mask(), session, 0,
+	)
+	if !handled || again.DetectorTrace.RejectCounts != counts ||
+		!slices.Equal(again.DetectorTrace.Rejections, samples) {
+		t.Fatal("repeated GPU diagnosis changed the rejection counts, samples or report order")
 	}
 }
 

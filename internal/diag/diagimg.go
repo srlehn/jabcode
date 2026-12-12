@@ -157,6 +157,7 @@ func (s *diagImageSink) wait() {
 		return
 	}
 	s.files.group.Wait()
+	slices.Sort(s.files.failures)
 	for _, failure := range s.files.failures {
 		diagLogf(s.w, "%s", failure)
 	}
