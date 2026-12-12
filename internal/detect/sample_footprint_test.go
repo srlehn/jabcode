@@ -33,7 +33,7 @@ func sampleSymbolFootprintDirect(bm *core.Bitmap, pt core.Perspective, side imag
 			cx := float64(j) + 0.5
 			cy := float64(i) + 0.5
 			p := pt.Warp(core.Pt(cx, cy))
-			mx, my := int(p.X), int(p.Y)
+			mx, my := pixelOf(p.X), pixelOf(p.Y)
 			if mx < -1 || mx > bm.Width || my < -1 || my > bm.Height {
 				return nil
 			}
@@ -45,7 +45,7 @@ func sampleSymbolFootprintDirect(bm *core.Bitmap, pt core.Perspective, side imag
 					q := pt.Warp(core.Pt(cx+dx, cy+dy))
 					weight := wY[yi] * wX[xi]
 					if delta == ([3]core.PointF{}) {
-						px, py := int(q.X), int(q.Y)
+						px, py := pixelOf(q.X), pixelOf(q.Y)
 						if px < 0 {
 							px = 0
 						} else if px > bm.Width-1 {
@@ -64,7 +64,7 @@ func sampleSymbolFootprintDirect(bm *core.Bitmap, pt core.Perspective, side imag
 					}
 					for c := range sums {
 						d := chanDelta(delta, c)
-						px, py := int(q.X+d.X), int(q.Y+d.Y)
+						px, py := pixelOf(q.X+d.X), pixelOf(q.Y+d.Y)
 						if px < 0 {
 							px = 0
 						} else if px > bm.Width-1 {

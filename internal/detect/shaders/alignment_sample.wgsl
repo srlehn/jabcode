@@ -1,6 +1,8 @@
 // Samples an AP-corrected symbol directly from the resident balanced image.
 // A module chooses the tightest rectangle covering its destination coordinate,
 // so all modules fan out independently after the small AP-cell reduction.
+//
+// PIXEL_SNAP is prepended by the host.
 
 const PARAM_WIDTH: u32 = 0u;
 const PARAM_HEIGHT: u32 = 1u;
@@ -51,6 +53,12 @@ fn warp(transform: array<f32, 9>, x: f32, y: f32) -> vec2<f32> {
     );
 }
 
+// pixel_of truncates as the symbol sampler does: a block corner warps exactly
+// onto its pattern centre, so plain truncation would split on f32 rounding.
+fn pixel_of(v: f32) -> i32 {
+    return i32(v + PIXEL_SNAP);
+}
+
 fn sample_offset(tap: u32, count: u32) -> vec2<f32> {
     let position = (f32(tap) + 0.5) / f32(count) - 0.5;
     return vec2<f32>(SAMPLE_COVERAGE * position, 1.0 - 2.0 * abs(position));
@@ -95,8 +103,8 @@ fn sample_footprint(
         for (var xi = 0u; xi < kx; xi += 1u) {
             let tap_x = sample_offset(xi, kx);
             let q = warp(transform, cx + tap_x.x, cy + tap_y.x);
-            let px = clamp(i32(q.x), 0, width - 1);
-            let py = clamp(i32(q.y), 0, height - 1);
+            let px = clamp(pixel_of(q.x), 0, width - 1);
+            let py = clamp(pixel_of(q.y), 0, height - 1);
             row += tap_x.y * texel(px, py, width);
         }
         total += tap_y.y * row;
@@ -185,7 +193,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             rects[base + RECT_KY],
         );
     } else {
-        value = sample_centre(i32(centre.x), i32(centre.y), width, height);
+        value = sample_centre(pixel_of(centre.x), pixel_of(centre.y), width, height);
     }
     atomicStore(&result[RESULT_MODULES + module_y * side_x + module_x], pack(value));
 }

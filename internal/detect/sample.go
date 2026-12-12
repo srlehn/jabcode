@@ -37,6 +37,20 @@ const (
 	channelOffsetMinGain = 0.25
 )
 
+// pixelSnap is how far short of a pixel boundary a warped sampling position
+// still counts as on it. A finder centre is a run midpoint, so it sits on the
+// half-pixel lattice, and the symbol transform maps each finder's own core
+// module straight back onto it. Truncating a position that is exactly a
+// boundary then follows the last bit of the arithmetic, which the device's
+// single precision and the host's double settle on opposite sides, and the
+// cores are palette entries whose value moves every threshold. Single
+// precision strays far less than this margin at capture scale, while a
+// position further short of the boundary keeps its own pixel.
+const pixelSnap = 1.0 / 256
+
+// pixelOf truncates a warped sampling coordinate to the pixel that holds it.
+func pixelOf(v float64) int { return int(v + pixelSnap) }
+
 // channelOffsetGrid is the candidate offset grid of the per-channel search,
 // in module units per axis (plane misregistration beyond half a module makes
 // the overlay unreadable anyway, so the grid stops there).
@@ -355,7 +369,7 @@ func sampleSymbolFootprint(bm *core.Bitmap, pt core.Perspective, side image.Poin
 			// ported success/failure semantics: a symbol whose modules map
 			// outside the image still fails the sample as a whole.
 			p := pt.Warp(core.Pt(cx, cy))
-			mx, my := int(p.X), int(p.Y)
+			mx, my := pixelOf(p.X), pixelOf(p.Y)
 			if mx < -1 || mx > bm.Width || my < -1 || my > bm.Height {
 				return nil
 			}
@@ -376,8 +390,8 @@ func sampleSymbolFootprint(bm *core.Bitmap, pt core.Perspective, side image.Poin
 						weight := wrow[xi]
 						for c := range sums {
 							d := deltas[c]
-							px := capInt(int(q.X+d.X), 0, bm.Width-1)
-							py := capInt(int(q.Y+d.Y), 0, bm.Height-1)
+							px := capInt(pixelOf(q.X+d.X), 0, bm.Width-1)
+							py := capInt(pixelOf(q.Y+d.Y), 0, bm.Height-1)
 							sums[c] += weight * float64(bm.Pix[py*bytesPerRow+px*bpp+c])
 						}
 					}
@@ -385,8 +399,8 @@ func sampleSymbolFootprint(bm *core.Bitmap, pt core.Perspective, side image.Poin
 				}
 				for xi, q := range row {
 					weight := wrow[xi]
-					px := capInt(int(q.X), 0, bm.Width-1)
-					py := capInt(int(q.Y), 0, bm.Height-1)
+					px := capInt(pixelOf(q.X), 0, bm.Width-1)
+					py := capInt(pixelOf(q.Y), 0, bm.Height-1)
 					o := py*bytesPerRow + px*bpp
 					for c := range sums {
 						sums[c] += weight * float64(bm.Pix[o+c])
@@ -417,8 +431,8 @@ func sampleSymbolCentre(bm *core.Bitmap, pt core.Perspective, side image.Point, 
 			points[j] = pt.Warp(core.Pt(float64(j)+0.5, float64(i)+0.5))
 		}
 		for j := 0; j < side.X; j++ {
-			mx := int(points[j].X)
-			my := int(points[j].Y)
+			mx := pixelOf(points[j].X)
+			my := pixelOf(points[j].Y)
 			if mx < 0 || mx > bm.Width-1 {
 				switch mx {
 				case -1:

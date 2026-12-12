@@ -16,6 +16,8 @@
 // two multiplies instead. That also shortens the accumulator chain from every
 // sample to one row of them, which is what keeps a f32 sum inside half a least
 // significant bit of the f64 original.
+//
+// PIXEL_SNAP is prepended by the host.
 
 const SAMPLE_COVERAGE: f32 = 0.7;
 const REGIME_FOOTPRINT: u32 = 1u;
@@ -69,6 +71,14 @@ fn warp(x: f32, y: f32) -> vec2<f32> {
         (a11 * x + a21 * y + a31) / denom,
         (a12 * x + a22 * y + a32) / denom,
     );
+}
+
+// pixel_of truncates a warped sampling coordinate to the pixel that holds it,
+// counting a position just short of a boundary as on it. A finder core warps
+// exactly onto its finder centre, often a whole pixel, and plain truncation
+// would let this f32 warp and the host's f64 one land on different sides.
+fn pixel_of(v: f32) -> i32 {
+    return i32(v + PIXEL_SNAP);
 }
 
 // channel_delta returns the sampling offset for one channel; alpha and any
@@ -142,14 +152,14 @@ fn sample_footprint(cx: f32, cy: f32, width: i32, height: i32) -> vec4<f32> {
             if use_delta {
                 for (var channel = 0u; channel < 4u; channel += 1u) {
                     let d = channel_delta(channel);
-                    let px = clamp(i32(q.x + d.x), 0, width - 1);
-                    let py = clamp(i32(q.y + d.y), 0, height - 1);
+                    let px = clamp(pixel_of(q.x + d.x), 0, width - 1);
+                    let py = clamp(pixel_of(q.y + d.y), 0, height - 1);
                     row[channel] += tap_x.y * texel(px, py, width)[channel];
                 }
                 continue;
             }
-            let px = clamp(i32(q.x), 0, width - 1);
-            let py = clamp(i32(q.y), 0, height - 1);
+            let px = clamp(pixel_of(q.x), 0, width - 1);
+            let py = clamp(pixel_of(q.y), 0, height - 1);
             row += tap_x.y * texel(px, py, width);
         }
         total += tap_y.y * row;
@@ -209,8 +219,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         atomicStore(&result[0], 0u);
         return;
     }
-    var mx = i32(centre.x);
-    var my = i32(centre.y);
+    var mx = pixel_of(centre.x);
+    var my = pixel_of(centre.y);
 
     if params[PARAM_REGIME] == REGIME_FOOTPRINT {
         // The footprint regime keeps the host's one-pixel tolerance on the

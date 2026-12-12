@@ -104,7 +104,7 @@ func sampleGridFits(pt core.Perspective, side image.Point, width, height int) bo
 	for y := range side.Y {
 		for x := range side.X {
 			p := pt.Warp(core.Pt(float64(x)+0.5, float64(y)+0.5))
-			mx, my := int(p.X), int(p.Y)
+			mx, my := pixelOf(p.X), pixelOf(p.Y)
 			if mx < -1 || mx > width || my < -1 || my > height {
 				return false
 			}
