@@ -8,9 +8,9 @@ import (
 
 // Stream decodes successive images from one coherent frame sequence. Frames
 // may come from a live camera, network video, or a decoded recording. Each
-// frame has a fixed route and correction budget: recent
-// geometry is replayed first, unused search hypotheses carry forward, and the
-// exhaustive single-image ladder is never entered implicitly. Four- and
+// frame has a fixed work budget: recent geometry is replayed first, unused
+// search hypotheses carry forward, and the exhaustive single-image ladder is
+// never entered implicitly. Four- and
 // eight-colour primary-only symbols may also combine bounded, compatible
 // module evidence across frames when no individual frame is sufficient.
 // Consequently one frame can return a decode error even when the exhaustive
@@ -19,14 +19,21 @@ import (
 //
 // Stream automatically accepts every decoder capability compiled into the
 // build. Optional finder signatures are classified inside the same image
-// traversal, compatible wire variants share the physical-family sample, and
-// the scheduler chooses at most one irreducible wire correction per frame.
+// traversal, and compatible wire variants share the physical-family sample.
 // Disabled capabilities add no stream route.
+//
+// What a frame's budget buys depends on where it is read. On the CPU the
+// scheduler chooses at most one irreducible wire correction per frame. A GPU
+// reads each scale the frame scans in at most one submission per finder
+// signature, which corrects every symbol outline it located there; where that
+// reads nothing, the CPU's one correction is still available. The two can
+// therefore succeed on different frames of one sequence, where Decode is held
+// to the same outcome on both.
 //
 // The zero value is ready to use. A Stream is not safe for concurrent use;
 // decode one coherent frame sequence in order. Results are deterministic for
-// a given frame sequence. For isolated images or an exhaustive attempt use
-// Decode.
+// a given frame sequence read on the same hardware route. For isolated images
+// or an exhaustive attempt use Decode.
 type Stream struct {
 	s read.Stream
 }

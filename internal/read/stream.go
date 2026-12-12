@@ -14,7 +14,7 @@ import (
 // through regions of interest and an alignment-pattern fallback until
 // everything failed, a Stream frame spends at most one replay of a remembered
 // hypothesis, one whole-frame scan, one queued scale attempt and one
-// admission-gated payload correction, then returns and waits
+// admission-gated payload correction on the host, then returns and waits
 // for the next frame: in a coherent sequence the next frame is usually cheaper
 // than searching this one harder. Hypotheses the budget could not try carry over
 // to the following frames in deterministic order, so a hard first lock
@@ -115,17 +115,20 @@ func (frame *preparedFrame) detectorChannels() [3]*core.Bitmap {
 }
 
 // streamWork counts the work one frame actually spent. The scheduler's
-// budget is a testable contract: every counter has a hard per-frame cap and
-// the exhaustive ladder's stages (regions of interest, alignment-pattern
-// fallback) must never run, so their counters stay zero by construction.
+// budget is a testable contract: every scheduler counter has a hard per-frame
+// cap, and the exhaustive ladder's host stages (regions of interest,
+// alignment-pattern fallback) never run. A device batch is bounded by its own
+// fixed graph instead: its quad alternatives, alignment retry and corrections
+// share one submission, so a batch that reads nothing leaves correctionChains
+// alone and one that reads counts as a single correction, which ends the frame.
 type streamWork struct {
 	levelsBuilt         int // pyramid levels materialized
 	replayAttempts      int // remembered-hypothesis replays (cap 1)
 	frameScans          int // fresh whole-frame scans (cap 1)
 	queuedScaleAttempts int // carried-queue scale attempts (cap 1)
 	enlargedAttempts    int // enlarged single-scale attempts (cap 1)
-	correctionChains    int // payload corrections spent (cap 1)
-	deviceReplays       int // level batches replayed on the device
+	correctionChains    int // payload corrections spent, a reading batch as one (cap 1)
+	deviceReplays       int // level batches replayed on the device (cap 2 a scan)
 }
 
 const (

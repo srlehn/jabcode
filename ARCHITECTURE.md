@@ -594,7 +594,7 @@ of the frame's clutter competing for its candidate budget.
   sample, decode - no fine finder search), committing on cross-scale
   byte agreement or, for a locate-only finding, on its own decode.
 - **`stream.go`** - `Stream`: deterministic frame-sequence decoding under one
-  replay, one upright scan, one carried finer-scale attempt and one
+  replay, one upright scan, one carried finer-scale attempt and one host
   correction chain per frame. Recent winning quads and unused hypotheses are
   bounded search state; a miss never falls through to the exhaustive
   single-image ladder. One capability mask determines the finder signatures in
@@ -603,8 +603,13 @@ of the frame's clutter competing for its candidate budget.
   across frames. The internal forced-variant constructor uses the same graph.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
-  capability. On a device, each level a frame scans replays one batch
-  recorded once per session geometry. After the first frame that replays, a
+  capability. On a device, each level a frame scans replays at most one batch
+  per finder family, recorded once per session geometry. That one submission
+  tries the batch's quad alternatives, its alignment retry and their
+  corrections, so a device stream can read a frame the host's single
+  correction misses; a batch that reads nothing leaves the host its
+  correction. The rule that host and device reach the same outcome binds the
+  single-image decode, not the stream. After the first frame that replays, a
   goroutine records the session's other level batches, so a frame that loses
   its lock pays only for their device work; it ends when the session closes.
 - **`evidencegroup.go`** - the separate fixed-anchor content state for 4- and
@@ -614,7 +619,7 @@ of the frame's clutter competing for its candidate budget.
   canonical signatures. Search geometry and content evidence have separate
   lifetimes. Non-ISO variants never enter the ISO evidence accumulator.
 
-The integrated Stream route is:
+The integrated Stream route on the host is:
 
 ```text
 ordered frame
