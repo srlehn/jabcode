@@ -10,7 +10,8 @@ import (
 )
 
 // averagePixelValue averages the balanced image around the given finders, as
-// the batch's average-RGB retry does around the ones it selected.
+// the batch's average-RGB retry does around the ones it selected, and reads
+// the result where that retry leaves it, in the binarizer's parameters.
 func (preparer *gpuFinderPassPreparer) averagePixelValue(fps []FinderPattern) ([3]float32, error) {
 	var average [3]float32
 	recorder, err := preparer.device.NewRecorder()
@@ -37,11 +38,12 @@ func (preparer *gpuFinderPassPreparer) averagePixelValue(fps []FinderPattern) ([
 	); err != nil {
 		return average, err
 	}
-	if err := recorder.Barrier(preparer.averageResult); err != nil {
+	thresholds := preparer.resident.binarizer.params
+	if err := recorder.Barrier(thresholds); err != nil {
 		return average, err
 	}
-	result := make([]byte, gpuFinderAverageResultSize)
-	if err := recorder.Download(preparer.averageResult, 0, result); err != nil {
+	result := make([]byte, len(average)*4)
+	if err := recorder.Download(thresholds, gpuBinarizerFixedThresholdOffset, result); err != nil {
 		return average, err
 	}
 	if err := submitAndWait(recorder); err != nil {

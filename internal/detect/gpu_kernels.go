@@ -898,17 +898,8 @@ func (set *gpuDecodeKernels) finderAverage() (*vulki.Kernel, error) {
 	return set.kernel("finder average", finderAverageWGSL, gpuKernelLayoutInOutParams)
 }
 
-// gpuKernelLayoutReduce is the finder-average fold's layout. The result remains
-// available to diagnostics, while the same values feed the next binarizer pass
-// directly through its parameter block.
-var gpuKernelLayoutReduce = []vulki.BindingLayout{
-	{Binding: 0, Access: vulki.BufferReadOnly},
-	{Binding: 1, Access: vulki.BufferReadWrite},
-	{Binding: 2, Access: vulki.BufferReadWrite},
-}
-
 func (set *gpuDecodeKernels) finderAverageReduce() (*vulki.Kernel, error) {
-	return set.kernel("finder average reduce", finderAverageReduceWGSL, gpuKernelLayoutReduce)
+	return set.kernel("finder average reduce", finderAverageReduceWGSL, gpuKernelLayoutParamsOut)
 }
 
 func (set *gpuDecodeKernels) finderRetryControl() (*vulki.Kernel, error) {

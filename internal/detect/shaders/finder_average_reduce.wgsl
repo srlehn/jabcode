@@ -1,10 +1,7 @@
 // The second stage of the finder-average reduction: the 64 lanes each of the
 // four finder windows left behind, folded into the three channel averages the
-// caller actually wants.
-//
-// It exists so those 4 KB of partials stay on the device. The fold is a few
-// hundred adds - far less than the transfer it replaces - and the caller reads
-// three floats instead of reducing a buffer it had to be sent first.
+// next binarizer pass thresholds at. They go straight into that pass's
+// parameters, so neither the partials nor the averages leave the device.
 
 const LANES: u32 = 64u;
 const FINDERS: u32 = 4u;
@@ -13,9 +10,12 @@ const FINDERS: u32 = 4u;
 const PARTIAL_WORDS: u32 = 4u;
 const PARTIAL_COUNT: u32 = 3u;
 
+// Where the binarizer's parameters hold its three fixed thresholds, the only
+// words of them this stage touches.
+const FIXED_THRESHOLDS: u32 = 6u;
+
 @group(0) @binding(0) var<storage, read> partials: array<u32>;
-@group(0) @binding(1) var<storage, read_write> average: array<f32>;
-@group(0) @binding(2) var<storage, read_write> binarizer_params: array<u32>;
+@group(0) @binding(1) var<storage, read_write> binarizer_params: array<f32>;
 
 @compute @workgroup_size(3)
 fn main(@builtin(local_invocation_id) local: vec3<u32>) {
@@ -42,12 +42,9 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         total += mean;
         contributing += 1u;
     }
-    if contributing == 0u {
-        average[channel] = 0.0;
-        binarizer_params[6u + channel] = bitcast<u32>(0.0);
-        return;
+    var average = 0.0;
+    if contributing > 0u {
+        average = total / f32(contributing);
     }
-    let value = total / f32(contributing);
-    average[channel] = value;
-    binarizer_params[6u + channel] = bitcast<u32>(value);
+    binarizer_params[FIXED_THRESHOLDS + channel] = average;
 }

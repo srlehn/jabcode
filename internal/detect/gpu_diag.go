@@ -854,8 +854,7 @@ func alignmentRectangleSpan(origin, size int, pos []int) (first, last int, ok bo
 }
 
 // grid downloads the captured sample an attempt was read from. Its words
-// follow a status word and are packed in the balanced image's channel order,
-// as MaterializeGrid reads the working grid.
+// follow a status word and are packed in the balanced image's channel order.
 func (capture *gpuPassCapture) grid(attempt PrimaryBatchAttempt) (*core.Bitmap, error) {
 	var kept *vulki.Buffer
 	direct := capture.directOf(attempt.Family)

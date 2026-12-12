@@ -45,9 +45,7 @@ const (
 	gpuFinderAverageParamsSize  = 18 * 4
 	gpuFinderRetryControlWords  = 56
 	gpuFinderAveragePartialSize = 4 * 64 * 4 * 4
-	// Three channel averages, padded to a four-word block.
-	gpuFinderAverageResultSize = 4 * 4
-	gpuDescreenParamsSize      = 4 * 4
+	gpuDescreenParamsSize       = 4 * 4
 	// gpuPitchLagLineBytes holds one f32 sum per sampled line per axis.
 	gpuPitchLagLineBytes = 2 * pitchSampleLines * 4
 
@@ -145,9 +143,6 @@ type gpuFinderPassPreparer struct {
 	averageBindings *vulki.BindingSet
 
 	// The partials are folded on the device into the next pass's parameters.
-	// averageResult exists only so parity tests can request the same three
-	// values without ever exposing the per-lane sums.
-	averageResult         *vulki.Buffer
 	averageReduceKernel   *vulki.Kernel
 	averageReduceBindings *vulki.BindingSet
 	retryControlKernel    *vulki.Kernel
@@ -229,11 +224,6 @@ func newGPUFinderPassPreparer(
 		_ = preparer.Close()
 		return nil, fmt.Errorf("jabcode: bind GPU finder-average kernel: %w", err)
 	}
-	preparer.averageResult, err = device.NewBuffer(gpuFinderAverageResultSize)
-	if err != nil {
-		_ = preparer.Close()
-		return nil, fmt.Errorf("jabcode: allocate GPU finder-average result: %w", err)
-	}
 	preparer.averageReduceKernel, err = kernels.finderAverageReduce()
 	if err != nil {
 		_ = preparer.Close()
@@ -241,8 +231,7 @@ func newGPUFinderPassPreparer(
 	}
 	preparer.averageReduceBindings, err = preparer.averageReduceKernel.NewBindings(
 		vulki.BindBuffer(0, preparer.averagePartials),
-		vulki.BindBuffer(1, preparer.averageResult),
-		vulki.BindBuffer(2, resident.binarizer.params),
+		vulki.BindBuffer(1, resident.binarizer.params),
 	)
 	if err != nil {
 		_ = preparer.Close()
@@ -685,10 +674,7 @@ func (preparer *gpuFinderPassPreparer) recordAverageBatchRetry(
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch resident GPU finder-average reduction: %w", err)
 	}
-	if err := recorder.Barrier(
-		preparer.averageResult,
-		resident.binarizer.params,
-	); err != nil {
+	if err := recorder.Barrier(resident.binarizer.params); err != nil {
 		return fmt.Errorf("jabcode: synchronize resident GPU finder-average reduction: %w", err)
 	}
 	_, err = resident.recordPreparedBinarizationIndirectLocked(
@@ -1024,10 +1010,6 @@ func (preparer *gpuFinderPassPreparer) Close() error {
 		preparer.averageReduceBindings = nil
 	}
 	preparer.averageReduceKernel = nil
-	if preparer.averageResult != nil {
-		closeErrors = append(closeErrors, preparer.averageResult.Close())
-		preparer.averageResult = nil
-	}
 	if preparer.averageBindings != nil {
 		closeErrors = append(closeErrors, preparer.averageBindings.Close())
 		preparer.averageBindings = nil

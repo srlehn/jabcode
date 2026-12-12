@@ -512,7 +512,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 	4 + gpuPrimaryBinarizerIndirectBytes +
 	gpuBinarizerParamsSize + gpuFinderScanParamsSize +
 	gpuFinderChainParamsSize + gpuCanvasParamsSize +
-	gpuFinderRetryControlWords*4 + gpuFinderAveragePartialSize + gpuFinderAverageResultSize +
+	gpuFinderRetryControlWords*4 + gpuFinderAveragePartialSize +
 	gpuDescreenParamsSize + gpuPitchLagLineBytes +
 	(gpuPitchScheduleControlWords+gpuPitchScheduleWords)*4 +
 	gpuSampleResultWords*4 + gpuSampleParamWords*4 +
@@ -537,7 +537,7 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 //
 // The pivot catalog is not in this figure: it belongs to the device-wide kernel
 // set and every context binds the same one, so it is borrowed rather than owned.
-const gpuRouteContextBufferCount = 79 + gpuSecondaryBufferCount
+const gpuRouteContextBufferCount = 78 + gpuSecondaryBufferCount
 
 // gpuRouteContextAllocationAllowance covers per-buffer allocation-alignment
 // rounding in the driver, at the conventional 256-byte storage alignment.
