@@ -81,11 +81,12 @@ type GPUDecodeSession struct {
 	// guarded by primaryMu.
 	historical *gpuHistoricalPass
 	hypotheses *gpuHypotheses
-	// replays are a stream's recorded level batches, and recording the keys
-	// being recorded now, each closed when its recording lands. Both guarded
-	// by primaryMu.
-	replays   map[gpuReplayKey]*gpuLevelReplay
-	recording map[gpuReplayKey]chan struct{}
+	// replays are a stream's recorded level batches, recording the keys being
+	// recorded now, and aheadStopped is set once a frame has taken back the
+	// memory of the batches recorded ahead. All guarded by primaryMu.
+	replays      map[gpuReplayKey]*gpuLevelReplay
+	recording    map[gpuReplayKey]*gpuReplayRecording
+	aheadStopped bool
 }
 
 // gpuPreparedPrimaryLevel is one level of a prepared pyramid.
@@ -823,6 +824,10 @@ func (pool *gpuRouteContextPool) acquire(
 // for a lease to come back.
 var errGPURoutePoolBusy = errors.New("jabcode: every GPU route context is leased")
 
+// errGPURoutePoolFull reports that no live context covers a request and the
+// pool may not create one that does.
+var errGPURoutePoolFull = errors.New("jabcode: no GPU route context can hold the canvas")
+
 // errGPURoutePoolDraining reports a request made while the pool drains, for
 // a ReplaceBase or a closing session; awaitReopen tells the two apart.
 var errGPURoutePoolDraining = errors.New("jabcode: GPU route context pool is draining")
@@ -831,6 +836,8 @@ var errGPURoutePoolDraining = errors.New("jabcode: GPU route context pool is dra
 // waits, because a context will come back and its alternative is the CPU path
 // for a whole level. A caller that already holds leases must not: the only
 // leases that could satisfy it may be its own, and then the wait is forever.
+// It still waits out another caller's creation, which ends without any lease
+// coming back.
 func (pool *gpuRouteContextPool) acquireWaiting(
 	width, height int,
 	quit func() bool,
@@ -934,11 +941,9 @@ func (pool *gpuRouteContextPool) acquireWaiting(
 			// fallback immediately. Backend placement in this corner can
 			// depend on arrival order, but the CPU route returns identical
 			// results.
-			return nil, fmt.Errorf(
-				"jabcode: no GPU route context can hold a %dx%d canvas", width, height,
-			)
+			return nil, fmt.Errorf("%w: %dx%d", errGPURoutePoolFull, width, height)
 		}
-		if !wait {
+		if !wait && !pool.creating {
 			return nil, errGPURoutePoolBusy
 		}
 		pool.cond.Wait()
@@ -1168,6 +1173,22 @@ func (pool *gpuRouteContextPool) unpin(ctx *gpuRouteContext) {
 	pool.outstanding++
 	pool.mu.Unlock()
 	pool.release(ctx)
+}
+
+// retirePinned closes pinned contexts instead of returning them to the free
+// list, where a request for a larger canvas could not use their memory. The
+// latch goes even with nothing to retire: the creation that set it may have
+// been for a recording that no longer competes for the memory.
+func (pool *gpuRouteContextPool) retirePinned(retired []*gpuRouteContext) {
+	for _, ctx := range retired {
+		_ = ctx.Close()
+	}
+	pool.mu.Lock()
+	pool.pinned -= len(retired)
+	pool.dropLiveLocked(retired)
+	pool.exhausted = false
+	pool.cond.Broadcast()
+	pool.mu.Unlock()
 }
 
 // beginDrain fails new and waiting acquisitions without waiting for leases.

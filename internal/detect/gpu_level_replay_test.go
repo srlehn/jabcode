@@ -3,11 +3,15 @@
 package detect
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/srlehn/vulki"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/encode"
@@ -19,7 +23,7 @@ import (
 // frames: each drain is waited out, and every level ends with one recording
 // and one pinned context.
 func TestPrepareLevelReplayWaitsOutReplaceBase(t *testing.T) {
-	session, frame := openReplayTestSession(t)
+	session, frame := openReplayTestSession(t, 2)
 	variants := []wire.Variant{wire.ISO23634}
 	families := FinderFamilyCurrent.Mask()
 	levels := len(session.workspace.ladder.levels)
@@ -51,9 +55,9 @@ func TestPrepareLevelReplayWaitsOutReplaceBase(t *testing.T) {
 	}
 }
 
-// openReplayTestSession opens an automatic two-level session over a frame
-// holding one symbol, with the replay kernels compiled.
-func openReplayTestSession(t *testing.T) (*GPUDecodeSession, image.Image) {
+// openReplayTestSession opens an automatic session over a frame holding one
+// symbol, with the replay kernels compiled.
+func openReplayTestSession(t *testing.T, levels int) (*GPUDecodeSession, image.Image) {
 	t.Helper()
 	size := image.Pt(1280, 1024)
 	if err := AutomaticGPURouteAvailable(size.X, size.Y); err != nil {
@@ -69,7 +73,7 @@ func openReplayTestSession(t *testing.T) (*GPUDecodeSession, image.Image) {
 		image.Point{}, draw.Src)
 	draw.Draw(frame, symbol.Bounds().Sub(symbol.Bounds().Min).Add(image.Pt(32, 32)),
 		symbol, symbol.Bounds().Min, draw.Src)
-	session, err := NewAutomaticGPUDecodeSession(core.BitmapFromImage(frame), 2)
+	session, err := NewAutomaticGPUDecodeSession(core.BitmapFromImage(frame), levels)
 	if err != nil || session == nil {
 		t.Fatalf("session: %v", err)
 	}
@@ -85,7 +89,7 @@ func openReplayTestSession(t *testing.T) (*GPUDecodeSession, image.Image) {
 // and requires one recording and one pinned context between them. A prepare
 // with other variants leaves the frame's recording alone.
 func TestPreparedLevelReplayIsTheOneTheFrameReplays(t *testing.T) {
-	session, _ := openReplayTestSession(t)
+	session, _ := openReplayTestSession(t, 2)
 	pinned := func() int {
 		pool := session.workspace.contexts
 		pool.mu.Lock()
@@ -129,5 +133,136 @@ func TestPreparedLevelReplayIsTheOneTheFrameReplays(t *testing.T) {
 	if session.replays[key] != recorded || len(session.replays) != 2 || pinned() != 2 {
 		t.Fatalf("after preparing other variants and level 1: %d recordings, %d pinned, level 0 kept %t",
 			len(session.replays), pinned(), session.replays[key] == recorded)
+	}
+}
+
+// emptyReplayTestPool retires the contexts the session was warmed with, so a
+// recording has to create its own, and restores what a test changes about the
+// pool, which outlives the session in the cached workspace.
+func emptyReplayTestPool(t *testing.T, session *GPUDecodeSession) *gpuRouteContextPool {
+	t.Helper()
+	pool := session.workspace.contexts
+	pool.mu.Lock()
+	defer pool.mu.Unlock()
+	for _, ctx := range pool.free {
+		if err := ctx.Close(); err != nil {
+			t.Fatalf("retire warmed context: %v", err)
+		}
+	}
+	pool.dropLiveLocked(pool.free)
+	pool.free = nil
+	create, budget, known := pool.create, pool.budget, pool.budgetKnown
+	t.Cleanup(func() {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		pool.create, pool.budget, pool.budgetKnown = create, budget, known
+	})
+	return pool
+}
+
+// TestReplayWaitsOutAnotherKeysContext asks for one level while the context
+// of another, recorded ahead, is still being created. Both fit the device, so
+// the frame's level has to come back read rather than refused.
+func TestReplayWaitsOutAnotherKeysContext(t *testing.T) {
+	session, _ := openReplayTestSession(t, 2)
+	pool := emptyReplayTestPool(t, session)
+	variants := []wire.Variant{wire.ISO23634}
+	families := FinderFamilyCurrent.Mask()
+	creating, finish := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	pool.create = func(capWidth, capHeight int) (*gpuRouteContext, error) {
+		first.Do(func() {
+			close(creating)
+			<-finish
+		})
+		return newGPURouteContext(pool.device, pool.kernels, pool.ladder, capWidth, capHeight)
+	}
+
+	prepared, replayed := make(chan error, 1), make(chan error, 1)
+	go func() {
+		prepared <- session.PrepareLevelReplay(0, variants, nil, families, IntensiveDetect)
+	}()
+	<-creating
+	go func() {
+		_, _, _, err := session.ReplayLevelBatch(1, variants, nil, families, IntensiveDetect)
+		replayed <- err
+	}()
+	select {
+	case err := <-replayed:
+		close(finish)
+		<-prepared
+		t.Fatalf("replay ended before the other level's context existed: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(finish)
+	if err := <-prepared; err != nil {
+		t.Fatalf("prepare level 0: %v", err)
+	}
+	if err := <-replayed; err != nil {
+		t.Fatalf("replay level 1: %v", err)
+	}
+	if len(session.replays) != 2 {
+		t.Fatalf("%d recordings, want both levels", len(session.replays))
+	}
+}
+
+// TestReplayTakesBackMemoryRecordedAhead asks for a level the device has room
+// for only without another, smaller one that was recorded ahead and never
+// read. The same call has to record it, the recording a frame did ask for has
+// to survive, and nothing may be recorded ahead afterwards. The memory runs
+// out once by the pool's own budget and once in the driver.
+func TestReplayTakesBackMemoryRecordedAhead(t *testing.T) {
+	variants := []wire.Variant{wire.ISO23634}
+	families := FinderFamilyCurrent.Mask()
+	key := func(level int) gpuReplayKey { return gpuReplayKey{level: level, families: families} }
+	for _, test := range []struct {
+		name  string
+		limit func(pool *gpuRouteContextPool, need uint64)
+	}{
+		{"budget", func(pool *gpuRouteContextPool, need uint64) {
+			asked := pool.live[0].deviceBytes
+			pool.budget, pool.budgetKnown = asked+need, true
+		}},
+		{"driver", func(pool *gpuRouteContextPool, _ uint64) {
+			pool.budgetKnown = false
+			pool.create = func(capWidth, capHeight int) (*gpuRouteContext, error) {
+				pool.mu.Lock()
+				live := len(pool.live)
+				pool.mu.Unlock()
+				if live > 1 {
+					return nil, fmt.Errorf("allocate route canvas: %w", vulki.ErrOutOfDeviceMemory)
+				}
+				return newGPURouteContext(pool.device, pool.kernels, pool.ladder, capWidth, capHeight)
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			session, _ := openReplayTestSession(t, 3)
+			pool := emptyReplayTestPool(t, session)
+			if _, _, _, err := session.ReplayLevelBatch(2, variants, nil, families, IntensiveDetect); err != nil {
+				t.Fatalf("replay level 2: %v", err)
+			}
+			asked := session.replays[key(2)]
+			if err := session.PrepareLevelReplay(1, variants, nil, families, IntensiveDetect); err != nil {
+				t.Fatalf("prepare level 1: %v", err)
+			}
+			full := session.workspace.ladder.levels[0]
+			test.limit(pool, gpuRouteContextDeviceBytes(gpuRoutePadded(full.width), gpuRoutePadded(full.height)))
+
+			if _, _, _, err := session.ReplayLevelBatch(0, variants, nil, families, IntensiveDetect); err != nil {
+				t.Fatalf("replay level 0: %v", err)
+			}
+			if session.replays[key(0)] == nil || session.replays[key(1)] != nil || session.replays[key(2)] != asked {
+				t.Fatalf("level 0 recorded %t, level 1 given up %t, level 2 kept %t, want all three",
+					session.replays[key(0)] != nil, session.replays[key(1)] == nil, session.replays[key(2)] == asked)
+			}
+			if pool.pinned != 2 || len(pool.live) != 2 {
+				t.Fatalf("%d pinned and %d live contexts, want the two levels a frame asked for",
+					pool.pinned, len(pool.live))
+			}
+			if err := session.PrepareLevelReplay(1, variants, nil, families, IntensiveDetect); err == nil {
+				t.Fatal("level 1 was recorded ahead again after its memory was taken back")
+			}
+		})
 	}
 }

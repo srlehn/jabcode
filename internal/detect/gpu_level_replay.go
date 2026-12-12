@@ -28,6 +28,17 @@ type gpuLevelReplay struct {
 	variants       []wire.Variant
 	secondVariants []wire.Variant
 	families       FinderFamilySet
+	// demanded is set once a frame has asked for the recording. Until then it
+	// was only recorded ahead, and gives way to one a frame does ask for.
+	// Guarded by the session's primaryMu.
+	demanded bool
+}
+
+// gpuReplayRecording is a recording under way: done closes when it ends, and
+// demanded tells a frame's from one made ahead.
+type gpuReplayRecording struct {
+	done     chan struct{}
+	demanded bool
 }
 
 // gpuReplayKey names one recorded batch: a stream that reads the historical
@@ -47,11 +58,17 @@ func (replay *gpuLevelReplay) matches(
 
 // close waits for nothing: a replay is only ever closed between submissions.
 func (replay *gpuLevelReplay) close(pool *gpuRouteContextPool) error {
+	err := replay.closeRecording()
+	pool.unpin(replay.ctx)
+	return err
+}
+
+// closeRecording releases everything but the context, which stays pinned.
+func (replay *gpuLevelReplay) closeRecording() error {
 	err := replay.recording.Close()
 	for _, release := range replay.temporaries {
 		release()
 	}
-	pool.unpin(replay.ctx)
 	return err
 }
 
@@ -59,9 +76,10 @@ func (replay *gpuLevelReplay) close(pool *gpuRouteContextPool) error {
 // geometry. The first call for a level records its batch into a reusable
 // recording unless PrepareLevelReplay already has; every call submits that
 // recording against the frame ReplaceBase last uploaded and reads the batch it
-// downloads. The context it was recorded
-// against stays with the session until Close or a call with other variants or
-// families, so a frame pays for the device work and not for recording it.
+// downloads. The context it was recorded against stays with the session until
+// Close or a call with other variants, so a frame pays for the device work and
+// not for recording it. Where the device has no room for the recording, the
+// ones PrepareLevelReplay made and no frame has read give up theirs.
 //
 // The returned detector is the frame's and is valid until the next call; the
 // release does nothing and is returned for the shape of the ordinary batch.
@@ -126,7 +144,8 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 // Kernels still compiling are an error rather than a wait, because a wait
 // would hold the session open against a Close for as long as they compile. A
 // frame's ReplaceBase is waited out instead, since it reopens the pool within
-// the frame.
+// the frame. Once ReplayLevelBatch has taken back the memory of a recording
+// made here, every later call is an error.
 func (session *GPUDecodeSession) PrepareLevelReplay(
 	level int,
 	variants []wire.Variant,
@@ -169,19 +188,20 @@ func (workspace *gpuDecodeWorkspace) replayKernelsReady(level int) error {
 // levelReplay returns key's recording, recording it when there is none. One
 // caller records a key at a time and the others wait for its recording: two
 // recordings of one key would each pin a context, and the map could release
-// only one. A recording with other variants is replaced only where replace
-// is set; otherwise levelReplay returns nil without recording.
+// only one. A demanded key is one a frame waits for. Only it replaces a
+// recording with other variants, where levelReplay otherwise returns nil
+// without recording, and only it takes back memory from recordings made ahead.
 func (session *GPUDecodeSession) levelReplay(
 	workspace *gpuDecodeWorkspace,
 	key gpuReplayKey,
 	variants []wire.Variant,
 	secondVariants []wire.Variant,
 	mode int,
-	replace bool,
+	demanded bool,
 ) (*gpuLevelReplay, error) {
 	session.primaryMu.Lock()
 	for session.recording[key] != nil {
-		done := session.recording[key]
+		done := session.recording[key].done
 		session.primaryMu.Unlock()
 		<-done
 		session.primaryMu.Lock()
@@ -189,18 +209,22 @@ func (session *GPUDecodeSession) levelReplay(
 	stale := session.replays[key]
 	switch {
 	case stale != nil && stale.matches(variants, secondVariants, mode):
+		stale.demanded = stale.demanded || demanded
 		session.primaryMu.Unlock()
 		return stale, nil
-	case stale != nil && !replace:
+	case stale != nil && !demanded:
 		session.primaryMu.Unlock()
 		return nil, nil
+	case !demanded && session.aheadStopped:
+		session.primaryMu.Unlock()
+		return nil, fmt.Errorf("jabcode: no GPU memory to record level %d ahead", key.level)
 	}
 	delete(session.replays, key)
-	done := make(chan struct{})
+	under := &gpuReplayRecording{done: make(chan struct{}), demanded: demanded}
 	if session.recording == nil {
-		session.recording = make(map[gpuReplayKey]chan struct{})
+		session.recording = make(map[gpuReplayKey]*gpuReplayRecording)
 	}
-	session.recording[key] = done
+	session.recording[key] = under
 	session.primaryMu.Unlock()
 
 	var replay *gpuLevelReplay
@@ -211,10 +235,14 @@ func (session *GPUDecodeSession) levelReplay(
 	if err == nil {
 		phaseprobe.Markf("level.replay.record.start", "level=%d", key.level)
 		replay, err = workspace.recordLevelReplay(key.level, variants, secondVariants, key.families, mode)
+		if demanded && gpuReplayLacksMemory(err) && session.yieldRecordedAhead(workspace.contexts) {
+			replay, err = workspace.recordLevelReplay(key.level, variants, secondVariants, key.families, mode)
+		}
 		phaseprobe.Markf("level.replay.record.end", "level=%d error=%t", key.level, err != nil)
 	}
 	session.primaryMu.Lock()
 	if replay != nil {
+		replay.demanded = demanded
 		if session.replays == nil {
 			session.replays = make(map[gpuReplayKey]*gpuLevelReplay)
 		}
@@ -222,8 +250,53 @@ func (session *GPUDecodeSession) levelReplay(
 	}
 	delete(session.recording, key)
 	session.primaryMu.Unlock()
-	close(done)
+	close(under.done)
 	return replay, err
+}
+
+// gpuReplayLacksMemory reports whether a recording failed for want of memory
+// that other recordings may hold. A canvas that exceeds the device budget
+// alone is not such a failure: nothing given back would make it fit.
+func gpuReplayLacksMemory(err error) bool {
+	return errors.Is(err, errGPURoutePoolBusy) ||
+		errors.Is(err, errGPURoutePoolFull) ||
+		errors.Is(err, vulki.ErrOutOfDeviceMemory)
+}
+
+// yieldRecordedAhead gives back the memory of every batch that was recorded
+// ahead and that no frame has read. It also ends recording ahead for the
+// session, since whatever that recorded again a later frame would take back
+// again. It reports false when it has run before and there is nothing left to
+// give.
+func (session *GPUDecodeSession) yieldRecordedAhead(pool *gpuRouteContextPool) bool {
+	session.primaryMu.Lock()
+	if session.aheadStopped {
+		session.primaryMu.Unlock()
+		return false
+	}
+	session.aheadStopped = true
+	var ahead []*gpuReplayRecording
+	for _, under := range session.recording {
+		if !under.demanded {
+			ahead = append(ahead, under)
+		}
+	}
+	session.primaryMu.Unlock()
+	for _, under := range ahead {
+		<-under.done
+	}
+	var retired []*gpuRouteContext
+	session.primaryMu.Lock()
+	for key, replay := range session.replays {
+		if !replay.demanded {
+			delete(session.replays, key)
+			_ = replay.closeRecording()
+			retired = append(retired, replay.ctx)
+		}
+	}
+	session.primaryMu.Unlock()
+	pool.retirePinned(retired)
+	return true
 }
 
 // recordLevelReplay leases a context for a level and records its batch into a
