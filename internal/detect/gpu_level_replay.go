@@ -122,6 +122,7 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 			replay.close(workspace.contexts),
 		)
 	}
+	publishGPUStages(submission, replay.recording, "replay level=%d families=%d", level, families)
 	phaseprobe.Count("download.primary_result_batch", len(replay.out))
 	batch, _, err := replay.ctx.parseLevelBatch(
 		level, replay.out, variants, secondVariants, families,
@@ -335,9 +336,8 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 	if err := ctx.resident.settleReplayCaches(); err != nil {
 		return fail(err)
 	}
-	if _, err := ctx.bufferPrimaryBatchDetector(
-		retained.buffer, retained.width, retained.height, mode, nil, families,
-		nil, false, recorder,
+	if _, err := ctx.recordPrimaryBatchDetector(
+		retained, mode, families, nil, false, recorder,
 	); err != nil {
 		return fail(err)
 	}

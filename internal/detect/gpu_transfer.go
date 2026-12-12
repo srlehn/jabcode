@@ -26,6 +26,12 @@ func recordGPUUpdate(
 // submitAndWait runs a one-shot recording to completion, which is how every
 // stage here waits for the device before reading its results.
 func submitAndWait(recorder *vulki.Recorder) error {
+	return submitAndWaitStages(recorder, "one-shot")
+}
+
+// submitAndWaitStages is submitAndWait for a recording that may carry stage
+// times, published under the given batch label.
+func submitAndWaitStages(recorder *vulki.Recorder, format string, args ...any) error {
 	recording, err := recorder.Seal()
 	if err != nil {
 		return err
@@ -35,5 +41,9 @@ func submitAndWait(recorder *vulki.Recorder) error {
 	if err != nil {
 		return err
 	}
-	return submission.Wait()
+	if err := submission.Wait(); err != nil {
+		return err
+	}
+	publishGPUStages(submission, recording, format, args...)
+	return nil
 }

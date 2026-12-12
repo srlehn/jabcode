@@ -281,6 +281,7 @@ func runDecode(args []string) error {
 	var profileValues []string
 	var noGPU bool
 	var wantTiming bool
+	var wantGPUStages bool
 	var wantFormat bool
 	var wantTime bool
 	var wantWarm bool
@@ -304,6 +305,7 @@ func runDecode(args []string) error {
 	// supported choice.
 	fs.BoolVar(&noGPU, "no-gpu", false, "force the CPU route")
 	fs.BoolVar(&wantTiming, "timing", false, "write coarse decode phase timings to stderr")
+	fs.BoolVar(&wantGPUStages, "gpu-stages", false, "write the GPU time of every batch stage to stderr")
 	if err := fs.MarkHidden("no-gpu"); err != nil {
 		return err
 	}
@@ -322,6 +324,9 @@ func runDecode(args []string) error {
 	if wantTiming {
 		phaseprobe.Enable()
 		phaseprobe.Mark("timing.enable")
+	}
+	if wantGPUStages {
+		phaseprobe.EnableStages()
 	}
 	if diagOut != "" {
 		wantDiag = true
@@ -590,6 +595,8 @@ flags:
   -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag
       --timing            write coarse decode phase timings to stderr
+      --gpu-stages        write the GPU time of every batch stage to stderr;
+                          taking the times slows the read
       --diag-types list   comma-separated image types to write, default all:
                           %s
   -h, --help              show help

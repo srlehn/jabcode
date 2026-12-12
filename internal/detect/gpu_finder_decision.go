@@ -749,6 +749,10 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		}
 		defer recorder.Close()
 	}
+	timer := newGPUStageTimer(recorder)
+	if err := timer.startf("reset"); err != nil {
+		return nil, err
+	}
 	resetPools := make([]*vulki.Buffer, 0, 2*len(lanes))
 	for _, lane := range lanes {
 		for _, buffer := range []*vulki.Buffer{
@@ -854,10 +858,17 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			pass, capture, afterRow, afterPass,
 		)
 	}
+	// A retry pass's stage starts at the filter that prepares its input.
+	if err := timer.startf("pass0"); err != nil {
+		return nil, err
+	}
 	if err := runPass(0, captureAverageRow, captureAverageDecision); err != nil {
 		return nil, err
 	}
 	if preparer != nil {
+		if err := timer.startf("pass1"); err != nil {
+			return nil, err
+		}
 		if err := sharedRetryControl(
 			recorder, gpuFinderRetryStageSelectAverage,
 		); err != nil {
@@ -882,10 +893,16 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		); err != nil {
 			return nil, err
 		}
+		if err := timer.startf("pitch"); err != nil {
+			return nil, err
+		}
 		if err := preparer.recordPitchScheduleBatch(recorder); err != nil {
 			return nil, err
 		}
 		for retry := finderRetryDescreenFirst; retry <= finderRetryPrintSecond; retry++ {
+			if err := timer.startf("pass%d", retry+2); err != nil {
+				return nil, err
+			}
 			if retry == finderRetryPrintFirst {
 				if err := preparer.recordPitchReduction(
 					recorder, gpuPitchStagePrint, preparer.averageParams,
@@ -917,6 +934,9 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			}
 		}
 	}
+	if err := timer.startf("metadata_rows"); err != nil {
+		return nil, err
+	}
 	if second {
 		if err := recorder.Copy(
 			resident.primaryResult, uint64(gpuPrimaryResultBSIStatus*4),
@@ -935,6 +955,10 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	for geometry := 0; current && geometry <= gpuFinderDecisionMaxAlts; geometry++ {
 		if quit != nil && quit() {
 			return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled while recording geometry")
+		}
+		split := geometry == 0
+		if err := timer.startGeometry("g", geometry, split); err != nil {
+			return nil, err
 		}
 		if err := recorder.Fill(
 			resident.finderDecision, uint64(gpuFinderDecisionGeometry*4), 4, uint32(geometry),
@@ -957,6 +981,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled while recording payloads")
 			}
 			slot := geometry*2 + variantSlot
+			stage := gpuStageStart(gpuUnsplit)
+			if split {
+				stage = timer.within("g%d.v%d", geometry, variantSlot)
+			}
+			if err := stage("metadata"); err != nil {
+				return nil, err
+			}
 			if err := resident.recordMetadataWalkReady(
 				recorder, variant, slot, true, compact, resident.finderGeometryIndirect,
 			); err != nil {
@@ -964,10 +995,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			}
 			if err := resident.recordPayloadCorrection(
 				recorder, resident.finderGeometryIndirect,
-				geometry == 0 && variantSlot == 0,
+				geometry == 0 && variantSlot == 0, stage,
 			); err != nil {
 				return nil, err
 			}
+		}
+		if err := timer.startf("g%d.align", geometry); err != nil {
+			return nil, err
 		}
 		for variantSlot, variant := range variants {
 			if quit != nil && quit() {
@@ -991,7 +1025,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, err
 			}
 			if err := resident.recordPayloadCorrection(
-				recorder, resident.alignIndirect, false,
+				recorder, resident.alignIndirect, false, gpuUnsplit,
 			); err != nil {
 				return nil, err
 			}
@@ -1002,6 +1036,12 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		for geometry := 0; geometry <= gpuFinderDecisionMaxAlts; geometry++ {
 			if quit != nil && quit() {
 				return nil, fmt.Errorf("jabcode: GPU historical primary batch was cancelled while recording geometry")
+			}
+			// Beside the current primaries the recording has no room for a
+			// second split geometry.
+			split := !current && geometry == 0
+			if err := timer.startGeometry("h", geometry, split); err != nil {
+				return nil, err
 			}
 			if err := recorder.Fill(
 				source.decision,
@@ -1027,6 +1067,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 					return nil, fmt.Errorf("jabcode: GPU historical primary batch was cancelled while recording payloads")
 				}
 				slot := gpuPrimaryResultFamilySlots + geometry*2 + variantSlot
+				stage := gpuStageStart(gpuUnsplit)
+				if split {
+					stage = timer.within("h%d.v%d", geometry, variantSlot)
+				}
+				if err := stage("metadata"); err != nil {
+					return nil, err
+				}
 				if err := resident.recordMetadataWalkReady(
 					recorder,
 					variant,
@@ -1043,10 +1090,14 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 					recorder,
 					resident.finderGeometryIndirect,
 					!current && geometry == 0 && variantSlot == 0,
+					stage,
 				); err != nil {
 					return nil, err
 				}
 			}
+		}
+		if err := timer.startf("secondary"); err != nil {
+			return nil, err
 		}
 		if err := resident.recordSecondaryQueue(
 			recorder, gpuPrimaryResultFamilySlots,
@@ -1058,10 +1109,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		); err != nil {
 			return nil, err
 		}
-		if !current {
-			if err := resident.recordHistoricalCompact(recorder); err != nil {
-				return nil, err
-			}
+	}
+	if err := timer.startf("publish"); err != nil {
+		return nil, err
+	}
+	if !current {
+		if err := resident.recordHistoricalCompact(recorder); err != nil {
+			return nil, err
 		}
 	}
 	// The batch state describes the current lane; without it, the first lane's
@@ -1144,10 +1198,13 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, fmt.Errorf("jabcode: record resident GPU primary result batch download: %w", err)
 		}
 	}
+	if err := timer.end(); err != nil {
+		return nil, err
+	}
 	if into != nil {
 		return out, nil
 	}
-	err = submitAndWait(recorder)
+	err = submitAndWaitStages(recorder, "level families=%d", families)
 	resident.settleFoldLocateBatchLocked(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("jabcode: run resident GPU locate and primary batch: %w", err)

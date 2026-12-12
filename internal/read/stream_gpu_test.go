@@ -53,6 +53,8 @@ func streamTransfers(counts map[string]phaseprobe.Counter) map[string]int {
 	return crossed
 }
 
+// TestStreamReadsOnTheBatchedDeviceRoute also reads with GPU stage times on,
+// which must change neither what the frame reads nor what it transfers.
 func TestStreamReadsOnTheBatchedDeviceRoute(t *testing.T) {
 	payload := []byte("a stream frame reads in one device batch")
 	symbol, err := encode.Run(encode.Config{Colors: 8, ModuleSize: 12, SymbolNumber: 1}, payload)
@@ -61,12 +63,28 @@ func TestStreamReadsOnTheBatchedDeviceRoute(t *testing.T) {
 	}
 	frame := streamDeviceFrame(t, symbol)
 	warmStreamDevice(t, frame)
+	for _, stages := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stages=%t", stages), func(t *testing.T) {
+			checkStreamBatchedRead(t, frame, payload, stages)
+		})
+	}
+}
+
+func checkStreamBatchedRead(t *testing.T, frame image.Image, payload []byte, stages bool) {
+	t.Helper()
 	var s Stream
 	t.Cleanup(func() { _ = s.Close() })
 	phaseprobe.Enable()
 	t.Cleanup(phaseprobe.Disable)
+	if stages {
+		phaseprobe.EnableStages()
+		t.Cleanup(phaseprobe.DisableStages)
+	}
 	got, err := s.Decode(frame)
 	counts := streamTransfers(phaseprobe.SnapshotCounts())
+	if batches := phaseprobe.TakeBatches(); (len(batches) != 0) != stages {
+		t.Errorf("the frame reported %d batches of stage times", len(batches))
+	}
 	if err != nil || !bytes.Equal(got, isoPayload(payload)) {
 		t.Fatalf("stream decode = %q, %v", got, err)
 	}

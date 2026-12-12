@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/testutil"
 )
 
@@ -220,6 +221,13 @@ func TestVideoStreamHarness(t *testing.T) {
 		// and matrix caches, so its ms column is order-biased and only
 		// single-column runs give gate-grade latency.
 		only := os.Getenv("JABSTREAM_ONLY")
+		// $JABSTREAM_STAGES adds the GPU time of every batch stage after each
+		// frame. The timestamps slow the frames, so the ms columns of such a
+		// run are no latency figures.
+		if os.Getenv("JABSTREAM_STAGES") != "" {
+			phaseprobe.EnableStages()
+			t.Cleanup(phaseprobe.DisableStages)
+		}
 		column := func(name string, decode func(image.Image) ([]byte, error),
 			ok, bad, lock *int, ms *float64, replays func() int, onDevice *int) {
 			for i, path := range frames {
@@ -256,6 +264,11 @@ func TestVideoStreamHarness(t *testing.T) {
 				}
 				// Per-frame progress so a run cut off mid-sequence keeps its evidence.
 				t.Logf("  %s %-24s %-6s %-4s %8.1f ms%s", seq, filepath.Base(path), name, got, frameMS, route)
+				if batches := phaseprobe.TakeBatches(); len(batches) != 0 {
+					var b strings.Builder
+					phaseprobe.WriteStages(&b, batches)
+					t.Logf("  %s %s %s GPU stages\n%s", seq, filepath.Base(path), name, b.String())
+				}
 			}
 		}
 		if only != "stream" {

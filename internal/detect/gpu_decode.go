@@ -1337,6 +1337,7 @@ func (session *GPUDecodeSession) DownloadLevel(level int) (*core.Bitmap, error) 
 type gpuRunningPrimaryLevel struct {
 	pass       string
 	level      int
+	families   FinderFamilySet
 	recording  *vulki.Recording
 	submission *vulki.Submission
 	resident   *gpuResidentBinarizer
@@ -1345,6 +1346,7 @@ type gpuRunningPrimaryLevel struct {
 func startGPUPrimaryLevel(
 	pass string,
 	level int,
+	families FinderFamilySet,
 	recording *vulki.Recording,
 	resident *gpuResidentBinarizer,
 ) (*gpuRunningPrimaryLevel, error) {
@@ -1355,8 +1357,8 @@ func startGPUPrimaryLevel(
 		return nil, fmt.Errorf("jabcode: submit GPU %s level %d: %w", pass, level, err)
 	}
 	return &gpuRunningPrimaryLevel{
-		pass: pass, level: level, recording: recording, submission: submission,
-		resident: resident,
+		pass: pass, level: level, families: families,
+		recording: recording, submission: submission, resident: resident,
 	}, nil
 }
 
@@ -1370,6 +1372,10 @@ func (running *gpuRunningPrimaryLevel) finish() error {
 	phaseprobe.Markf(mark+".start", "level=%d", running.level)
 	err := running.submission.Wait()
 	phaseprobe.Markf(mark+".end", "level=%d error=%t", running.level, err != nil)
+	if err == nil {
+		publishGPUStages(running.submission, running.recording,
+			"pyramid level=%d families=%d", running.level, running.families)
+	}
 	running.submission = nil
 	_ = running.recording.Close()
 	running.resident.settleFoldLocateBatch(err == nil)
@@ -1442,9 +1448,8 @@ func (workspace *gpuDecodeWorkspace) recordPyramidPass(
 			return fmt.Errorf("jabcode: create GPU %s level %d recorder: %w", pass, level, err)
 		}
 		phaseprobe.Markf(mark+".binarize.start", "level=%d", level)
-		detector, err := ctx.bufferPrimaryBatchDetector(
-			retained.buffer, retained.width, retained.height, mode, nil,
-			families,
+		detector, err := ctx.recordPrimaryBatchDetector(
+			retained, mode, families,
 			workspace.primarySuccess, ordinal == 0, recorder,
 		)
 		phaseprobe.Markf(mark+".binarize.end", "level=%d error=%t", level, err != nil)
@@ -1476,7 +1481,7 @@ func (workspace *gpuDecodeWorkspace) recordPyramidPass(
 			ctx.resident.settleFoldLocateBatch(false)
 			return err
 		}
-		running, err = startGPUPrimaryLevel(pass, level, recording, ctx.resident)
+		running, err = startGPUPrimaryLevel(pass, level, families, recording, ctx.resident)
 		if err != nil {
 			return err
 		}
@@ -2338,6 +2343,30 @@ func (ctx *gpuRouteContext) bufferPrimaryBatchDetector(
 	}
 	ctx.preparer.setInput(width, height, scanChannels)
 	return ctx.newResidentDetector(width, height, mode, quit, channels, materialize), nil
+}
+
+// recordPrimaryBatchDetector binarizes a retained level as the first stage of a
+// batch the caller records the fold into and submits.
+func (ctx *gpuRouteContext) recordPrimaryBatchDetector(
+	level gpuCanvasLevel,
+	mode int,
+	families FinderFamilySet,
+	pyramidSuccess *vulki.Buffer,
+	resetSuccess bool,
+	into *vulki.Recorder,
+) (*PrimaryDetector, error) {
+	timer := newGPUStageTimer(into)
+	if err := timer.startf("binarize"); err != nil {
+		return nil, err
+	}
+	detector, err := ctx.bufferPrimaryBatchDetector(
+		level.buffer, level.width, level.height, mode, nil, families,
+		pyramidSuccess, resetSuccess, into,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return detector, timer.end()
 }
 
 // newResidentDetector builds the host's view of a level the context holds

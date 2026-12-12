@@ -312,7 +312,7 @@ func (resident *gpuResidentBinarizer) DecodePrimary(
 	if err := resident.recordMetadataWalk(recorder, symbol.WireVariant); err != nil {
 		return core.Failure, false, err
 	}
-	if err := resident.recordPayloadCorrection(recorder, nil, true); err != nil {
+	if err := resident.recordPayloadCorrection(recorder, nil, true, gpuUnsplit); err != nil {
 		return core.Failure, false, err
 	}
 	// One palette length and one bit length bound every mode at this side.

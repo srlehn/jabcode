@@ -217,11 +217,16 @@ func (resident *gpuResidentBinarizer) initializePayload() error {
 // whose metadata walk has already published every control field. A fixed
 // result batch resets dirty cache keys only on its first slot so later slots
 // can reuse device-built matrices and permutations by their resident keys.
+// stage splits the chain into timed stages, or is gpuUnsplit.
 func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	recorder *vulki.Recorder,
 	active *vulki.Buffer,
 	resetCaches bool,
+	stage gpuStageStart,
 ) error {
+	if err := stage("map"); err != nil {
+		return err
+	}
 	if resetCaches && resident.ldpcMatrixCacheDirty {
 		if err := recorder.Fill(resident.ldpcMatrixCache, 0, gpuLDPCMatrixCacheWords*4, 0); err != nil {
 			return fmt.Errorf("jabcode: clear GPU LDPC matrix cache: %w", err)
@@ -273,6 +278,9 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	if err := recorder.Barrier(resident.payloadParams, resident.ldpcParams, resident.ldpcNet); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU fixed-pattern admission: %w", err)
 	}
+	if err := stage("matrix"); err != nil {
+		return err
+	}
 	if err := recordGPULDPCMatrix(
 		recorder, resident,
 		resident.ldpcMatrixKernel, resident.ldpcMatrixBindings,
@@ -280,11 +288,17 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	); err != nil {
 		return err
 	}
+	if err := stage("tail_matrix"); err != nil {
+		return err
+	}
 	if err := recordGPULDPCMatrix(
 		recorder, resident,
 		resident.ldpcTailMatrixKernel, resident.ldpcTailMatrixBindings,
 		active, "trailing LDPC matrix builder",
 	); err != nil {
+		return err
+	}
+	if err := stage("permutation"); err != nil {
 		return err
 	}
 	// The builder owns its resident key and becomes a device no-op when length
@@ -299,6 +313,9 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 		return fmt.Errorf("jabcode: synchronize GPU payload permutation: %w", err)
 	}
 
+	if err := stage("hard"); err != nil {
+		return err
+	}
 	if err := recorder.DispatchIndirect(
 		resident.payloadBitsKernel, resident.payloadBitsBindings,
 		resident.ldpcSoftIndirect, gpuPayloadClassificationIndirectOffset,
@@ -315,6 +332,9 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	}
 	if err := recorder.Barrier(resident.ldpcNet); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU hard payload correction: %w", err)
+	}
+	if err := stage("soft"); err != nil {
+		return err
 	}
 	if err := recordGPUOneWorkgroup(
 		recorder, resident.ldpcSoftPrepareKernel, resident.ldpcSoftPrepareBindings, active,
@@ -348,6 +368,9 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	// The next correction in this recording works in the same message buffer.
 	if err := recorder.Barrier(resident.ldpcNet, resident.ldpcMessages); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU soft payload correction: %w", err)
+	}
+	if err := stage("result"); err != nil {
+		return err
 	}
 	if err := recordGPUOneWorkgroup(
 		recorder, resident.primaryResultKernel, resident.primaryResultBindings, active,
