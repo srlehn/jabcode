@@ -313,6 +313,32 @@ func TestGPUDiagnosticReportsTheDeviceAlignmentSearch(t *testing.T) {
 	}
 }
 
+// TestGPUBatchSkipsTheAlignmentRetryOfADecodedDirectRead holds the batch to
+// the host's order: a symbol with alignment patterns whose direct sample
+// decodes gets no alignment resample beside it.
+func TestGPUBatchSkipsTheAlignmentRetryOfADecodedDirectRead(t *testing.T) {
+	payload := bytes.Repeat([]byte("a straight symbol needs no alignment retry "), 10)
+	session := openDiagnosticSession(t, bentSymbol(t, payload, image.Pt(17, 17), 0), 1)
+	_, batch, release, err := session.DecodeLevelCurrentBatch(
+		0, []wire.Variant{wire.ISO23634}, nil, detect.FinderFamilyCurrent.Mask(),
+		detect.IntensiveDetect, nil,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	decoded := false
+	for _, attempt := range batch.Attempts {
+		if attempt.AlignmentRetry {
+			t.Fatalf("slot %d has an alignment retry beside its direct read", attempt.Slot)
+		}
+		decoded = decoded || attempt.Result.PayloadOK
+	}
+	if !decoded {
+		t.Fatal("the direct sample did not decode; the fixture no longer tests the skip")
+	}
+}
+
 // TestGPUDiagnosticReadTakesTheBatchedRoute holds a `--diag` read of a device
 // level to the batched route: it decodes, its attempt carries every pass the
 // batch weighed and the device's sample of the decoding quad, and nothing

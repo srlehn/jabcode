@@ -1294,10 +1294,17 @@ func (set *gpuDecodeKernels) alignmentSearch() (*vulki.Kernel, error) {
 	return set.kernel("alignment search", alignmentSearchWGSL, gpuKernelLayoutAlignment)
 }
 
+func alignmentPrepareSource() string {
+	return fmt.Sprintf(
+		"const RESULT_PAYLOAD_STATUS: u32 = %du;\nconst PAYLOAD_OK: u32 = %du;\n",
+		gpuPrimaryResultPayloadStatus, gpuPrimaryPayloadOK,
+	) + alignmentPrepareWGSL
+}
+
 func (set *gpuDecodeKernels) alignmentPrepare() (*vulki.Kernel, error) {
 	return set.kernel(
 		"resident alignment preparation",
-		alignmentPrepareWGSL,
+		alignmentPrepareSource(),
 		[]vulki.BindingLayout{
 			{Binding: 0, Access: vulki.BufferReadOnly},
 			{Binding: 1, Access: vulki.BufferReadWrite},

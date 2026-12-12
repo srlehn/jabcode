@@ -1,7 +1,11 @@
 // Starts a paired alignment candidate from one fixed direct-result slot. The
 // direct result is the authority for the interpreted version, while resident
 // finder control supplies the physical quad. No host-visible geometry sits
-// between those two pieces of evidence.
+// between those two pieces of evidence. A direct slot whose payload decoded
+// starts none: like the host's read, the batch resamples by alignment pattern
+// only after the finder-pattern sample failed.
+//
+// RESULT_PAYLOAD_STATUS and PAYLOAD_OK are prepended by the host.
 
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_VERSION_X: u32 = 7u;
@@ -354,8 +358,9 @@ fn main(@builtin(local_invocation_id) local: vec3<u32>) {
         return;
     }
     let status = result[base + RESULT_META_STATUS];
-    if status != STATUS_DEFAULT && status != STATUS_OK &&
-        status != STATUS_SIZE_MISMATCH && status != STATUS_ECC_ORDER {
+    if (status != STATUS_DEFAULT && status != STATUS_OK &&
+        status != STATUS_SIZE_MISMATCH && status != STATUS_ECC_ORDER) ||
+        result[base + RESULT_PAYLOAD_STATUS] == PAYLOAD_OK {
         indirect[INDIRECT_STATE] = STATE_FAILED;
         return;
     }

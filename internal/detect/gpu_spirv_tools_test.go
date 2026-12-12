@@ -81,7 +81,7 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "channel_offsets", source: channelOffsetsWGSL},
 		{name: "channel_offset_select", source: channelOffsetSelectWGSL},
 		{name: "alignment_search", source: alignmentSearchWGSL},
-		{name: "alignment_prepare", source: alignmentPrepareWGSL},
+		{name: "alignment_prepare", source: alignmentPrepareSource()},
 		{name: "alignment_confirm", source: alignmentConfirmWGSL},
 		{name: "alignment_rects", source: alignmentRectsWGSL},
 		{name: "alignment_sample", source: alignmentSampleWGSL},

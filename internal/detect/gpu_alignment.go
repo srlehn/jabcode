@@ -294,11 +294,13 @@ func (resident *gpuResidentBinarizer) initializeResidentAlignmentRetry() error {
 	return nil
 }
 
-// recordResidentAlignmentRetry records one AP result beside its direct result.
-// Both samples are completed while all geometry stays in resident buffers,
+// recordResidentAlignmentRetry records one AP result beside its direct result,
+// which the device starts only when the direct slot's payload did not decode,
+// as the host's read retries by alignment pattern only after its direct read
+// failed. The retry completes while all geometry stays in resident buffers,
 // including the four search passes and the compact rectangle table consumed by
-// the module-parallel sampler. A fixed batch retains the pair; a compact batch
-// publishes only the first LDPC-success result.
+// the module-parallel sampler. A fixed batch retains both slots; a compact
+// batch publishes only the first LDPC-success result.
 func (resident *gpuResidentBinarizer) recordResidentAlignmentRetry(
 	recorder *vulki.Recorder,
 	variant wire.Variant,
