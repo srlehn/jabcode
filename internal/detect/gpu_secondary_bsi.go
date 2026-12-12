@@ -435,6 +435,7 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 		if err := recorder.Barrier(
 			resident.primaryResult, resident.primaryResultControl,
 			resident.alignParams, resident.secondaryIndirect,
+			resident.sampleParams, resident.metadataRecord, resident.primaryLevelSuccess,
 		); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary queue: %w", err)
 		}
@@ -514,6 +515,7 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 			return fmt.Errorf("jabcode: dispatch resident GPU BSI secondary payload control: %w", err)
 		}
 		if err := recorder.Barrier(
+			resident.primaryResult, resident.primaryResultControl, resident.ldpcBits,
 			resident.metadataRecord, resident.payloadParams, resident.ldpcParams,
 		); err != nil {
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary payload control: %w", err)

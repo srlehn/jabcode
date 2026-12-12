@@ -345,7 +345,8 @@ func (resident *gpuResidentBinarizer) recordPayloadCorrection(
 	); err != nil {
 		return fmt.Errorf("jabcode: dispatch GPU soft payload correction: %w", err)
 	}
-	if err := recorder.Barrier(resident.ldpcNet); err != nil {
+	// The next correction in this recording works in the same message buffer.
+	if err := recorder.Barrier(resident.ldpcNet, resident.ldpcMessages); err != nil {
 		return fmt.Errorf("jabcode: synchronize GPU soft payload correction: %w", err)
 	}
 	if err := recordGPUOneWorkgroup(

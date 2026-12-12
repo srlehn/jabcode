@@ -915,7 +915,7 @@ func (set *gpuDecodeKernels) finderRetryControl() (*vulki.Kernel, error) {
 	layout := []vulki.BindingLayout{
 		{Binding: 0, Access: vulki.BufferReadOnly},
 		{Binding: 1, Access: vulki.BufferReadOnly},
-		{Binding: 2, Access: vulki.BufferReadOnly},
+		{Binding: 2, Access: vulki.BufferReadWrite},
 		{Binding: 3, Access: vulki.BufferReadWrite},
 		{Binding: 4, Access: vulki.BufferReadWrite},
 		{Binding: 5, Access: vulki.BufferReadWrite},
@@ -1372,7 +1372,7 @@ func (set *gpuDecodeKernels) finderGeometry() (*vulki.Kernel, error) {
 		"resident finder geometry",
 		finderGeometryWGSL,
 		[]vulki.BindingLayout{
-			{Binding: 0, Access: vulki.BufferReadOnly},
+			{Binding: 0, Access: vulki.BufferReadWrite},
 			{Binding: 1, Access: vulki.BufferReadOnly},
 			{Binding: 2, Access: vulki.BufferReadOnly},
 			{Binding: 3, Access: vulki.BufferReadWrite},
