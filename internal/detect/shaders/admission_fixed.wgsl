@@ -1,6 +1,6 @@
 // Gates payload correction on the format-fixed modules while the sampled grid
-// is still resident. Palette coherence has already been checked on the host;
-// this stage answers only the part that needs module pixels.
+// is still resident. metadata_payload.wgsl has already checked palette
+// coherence; this stage answers only the part that needs module pixels.
 //
 // The finder layers and alignment modules are flattened across the workgroup,
 // so the palette search for each checked module runs on a different lane where

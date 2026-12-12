@@ -279,17 +279,16 @@ fn cross_check_directional_ch(
     return DirectionalCrossCh(0.0, cx, cy, diagonal.dir, diagonal.confirmed, false, false, diagonal.failed, diagonal.failed_angle);
 }
 
-// Summary word offsets, shared with the host parser.
+// Summary word offsets, as the candidate assembly and the diagnostics read them.
 const SUMMARY_COMPACTED: u32 = 0u;
 const SUMMARY_RAW_HITS: u32 = 1u;
 const SUMMARY_BRANCH_BLUE: u32 = 2u;
 const SUMMARY_BRANCH_RED: u32 = 3u;
 const SUMMARY_RED_COLOR: u32 = 4u;
 const SUMMARY_RED_CLASSIFIED: u32 = 5u;
-// Word six is the raw hit count finder_dispatch_args.wgsl publishes for the
-// host's overflow check; no atomic here touches it.
-// Quarter-pixel buckets in the shared seed histogram, matching the host
-// accumulator it merges into.
+// Word six is the raw hit count the dispatch stage publishes for the candidate
+// assembly's overflow check; no atomic here touches it.
+// Quarter-pixel buckets in the shared seed histogram.
 const SUMMARY_HISTOGRAM_BUCKETS: u32 = 1024u;
 const SUMMARY_MODULE_SCALE: f32 = 4.0;
 // Which block of the shared seed histogram this chain's hits belong in. The
@@ -300,8 +299,7 @@ const CHAIN_SEEK_CHANNEL_MASK: u32 = 3u;
 
 // summarize folds one hit into the shared counters and, when the hit survived,
 // appends it to the compacted candidate list. Hundreds of thousands of hits
-// reduce to a few hundred records this way, which is the difference between
-// the host reading a summary and the host reading the whole sweep.
+// reduce to a few hundred records this way.
 fn summarize(outc: Outcome, module: f32) {
     atomicAdd(&summary[SUMMARY_RAW_HITS], 1u);
     if module > 0.0 {
@@ -317,8 +315,8 @@ fn summarize(outc: Outcome, module: f32) {
     if (outc.flags & 8u) != 0u { atomicAdd(&summary[SUMMARY_RED_CLASSIFIED], 1u); }
     if (outc.flags & (16u | CHAIN_CONTEXTUAL_SEED)) == 0u { return; }
     let slot = atomicAdd(&summary[SUMMARY_COMPACTED], 1u);
-    // The count keeps rising past the buffer so the host can see the overflow
-    // and walk that direction itself rather than act on a truncated list.
+    // The count keeps rising past the buffer, so the candidate assembly sees the
+    // overflow and gives no verdict rather than act on a truncated list.
     if slot >= chain_params.compact_capacity { return; }
     write_outcome(slot, outc);
 }

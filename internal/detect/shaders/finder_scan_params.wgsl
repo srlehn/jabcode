@@ -21,8 +21,8 @@ struct Params {
     q_step: f32,
     line_count: u32,
     // Boundary slots available per line and channel. Writes past it are
-    // dropped, but the count reported is the true one so the host can tell a
-    // complete list from a truncated one and grow or reroute.
+    // dropped, but the count reported is the true one, so a truncated list
+    // cannot pass for a complete one.
     run_capacity: u32,
     // Words per channel plane in the bitplane layout. The interleaved layout
     // ignores it.

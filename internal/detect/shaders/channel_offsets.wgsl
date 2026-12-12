@@ -1,7 +1,5 @@
-// Scores one candidate plane displacement per workgroup, where the balanced
-// pixels already are. The host search reads the whole frame to do this, which is
-// the largest single transfer a print capture pays; here the frame never moves
-// and only three offsets leave the device.
+// Scores one candidate plane displacement per workgroup over the resident
+// balanced pixels.
 //
 // One workgroup owns one (candidate, channel, parity) triple. The candidates are
 // independent and there are a few hundred of them, so the dispatch is the
@@ -52,9 +50,8 @@ fn scalar(index: u32) -> f32 {
     return bitcast<f32>(params[index]);
 }
 
-// warp applies the perspective transform the host built from the four finder
-// centres, in the coefficient order core.Perspective.Coefficients packs and
-// sample_symbol.wgsl already reads.
+// warp applies the perspective transform built from the four finder centres,
+// in the coefficient order sample_symbol.wgsl reads.
 fn warp(x: f32, y: f32) -> vec2<f32> {
     let a11 = scalar(PARAM_TRANSFORM + 0u);
     let a12 = scalar(PARAM_TRANSFORM + 1u);

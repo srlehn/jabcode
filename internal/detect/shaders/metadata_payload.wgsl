@@ -1,8 +1,6 @@
-// Publishes the interpreted metadata record directly into payload control.
-// The host currently downloads that record and rebuilds the same palette and
-// shape parameters before uploading them again. Keeping this conversion next to
-// the record removes that round trip while preserving the metadata walk as the
-// one owner of the selected colour mode, ECC pair and palette.
+// Publishes the interpreted metadata record directly into payload control, so
+// the record stays on the device and the metadata walk remains the one owner of
+// the selected colour mode, ECC pair and palette.
 
 const WORKGROUP: u32 = 256u;
 
@@ -99,10 +97,10 @@ fn mean_rgb(color: u32, colors: u32, copies: u32) -> vec3<f32> {
     return floor(sum / f32(copies));
 }
 
-// palette_admitted is the resident form of decode.paletteAdmitted. It keeps the
-// admission decision beside the palette bytes, so a default or weak-syndrome
-// observation does not need a metadata download merely to decide whether fixed
-// pattern checking should run.
+// palette_evidence measures what decode.paletteAdmitted judges: how far apart
+// the palette's colours are and how far its copies disagree. A default or
+// weak-syndrome observation needs both to decide whether the fixed patterns are
+// worth checking.
 fn palette_evidence(colors: u32, copies: u32) -> vec2<f32> {
     if colors < 2u || copies == 0u {
         return vec2<f32>(0.0, 3.402823e38);

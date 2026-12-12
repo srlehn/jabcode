@@ -435,8 +435,8 @@ fn main(
     }
     let i = index / n_ap_x;
     let j = index % n_ap_x;
-    // The four quad corners are the finder measurements themselves, seeded by
-    // the host and never searched. An explicit candidate list is not a grid and
+    // The four quad corners are the finder measurements themselves, seeded
+    // from the finder quad and never searched. An explicit candidate list is not a grid and
     // so has no corners to skip.
     if !explicit {
         let corner = (i == 0u || i == n_ap_y - 1u) && (j == 0u || j == n_ap_x - 1u);

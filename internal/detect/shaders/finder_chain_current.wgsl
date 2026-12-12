@@ -146,8 +146,8 @@ fn process_current_hit(y: i32, end_pos: i32, s2: i32, s3: i32, s4: i32, inside: 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let idx = id.x;
-    // The host retries an overflowed pass with grown buffers, so skip chain
-    // work whose outcomes would be discarded.
+    // An overflowed pass gives no verdict, so skip chain work whose outcomes
+    // would be discarded.
     if records.count > chain_params.capacity {
         if idx == 0u { mark_row_scan_overflow(1u); }
         return;
@@ -156,8 +156,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let base = idx * 8u;
     if records.data[base] != 1u { return; }
     let y = records.data[base + 1u];
-    // A row the consumer's walk never visits contributes to nothing, so it is
-    // dropped here rather than counted and then filtered on the host.
+    // A row the host's walk never visits contributes to nothing, so it is
+    // dropped before it is counted.
     if row_stride_skips(y) { return; }
     let outc = process_current_hit(
         i32(y),

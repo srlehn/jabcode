@@ -35,7 +35,8 @@
 // block.
 //
 // Sampling is f32 and the proportion tests downstream are exact integer ratios.
-// Nothing here reproduces host float64: see the binding rule in the plan.
+// Nothing here reproduces host float64, because agreement to the last bit is
+// not required of the two.
 
 @group(0) @binding(1) var<storage, read_write> boundaries: array<u32>;
 @group(0) @binding(3) var<storage, read_write> boundary_counts: array<u32>;

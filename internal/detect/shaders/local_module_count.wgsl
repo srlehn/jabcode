@@ -1,7 +1,6 @@
 // Counts the modules along each of the four finder-to-finder edges by walking
 // the connecting line one module at a time, re-centring every step on the most
-// homogeneous window. This is the last stage that needed the whole balanced
-// frame on the host, for a walk that reads a few hundred small windows of it.
+// homogeneous window.
 //
 // The walk is serial by construction: each step starts where the last one
 // re-centred. What is parallel is everything inside a step - the candidate

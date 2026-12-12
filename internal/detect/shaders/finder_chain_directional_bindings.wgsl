@@ -45,13 +45,12 @@ struct DirectionalRecords { data: array<u32> }
 
 // The balanced source image, one packed RGBA pixel per word. The chain's
 // colour-signal test is the only stage that observes source intensities rather
-// than mask bits, and reading them here is what keeps the host from having to
-// download the whole image to answer the same question per candidate.
+// than mask bits.
 @group(0) @binding(4) var<storage, read> balanced_pixels: array<u32>;
 
 // The per-direction summary: the compacted candidate count, the raw hit count
 // and the four branch counters. Every hit contributes to it with atomics, so
-// the host reads one small block instead of one record per hit.
+// its readers need one small block instead of one record per hit.
 @group(0) @binding(5) var<storage, read_write> summary: array<atomic<u32>>;
 
 // The dispatch arguments finder_dispatch_args.wgsl wrote from the scan's own
@@ -61,7 +60,6 @@ struct DirectionalRecords { data: array<u32> }
 @group(0) @binding(6) var<storage, read> dispatch_args: array<u32>;
 
 // The seed module-size histogram, shared with the row chain and accumulated
-// across every direction and pass of one locate. It has a single consumer, the
-// descreen scale decision, which reads it once - so it stays here and is
-// fetched where that decision is made rather than riding every summary.
+// across every direction and pass of one locate. Its single consumer is the
+// retry schedule, pitch_schedule.wgsl, which reads it once.
 @group(0) @binding(7) var<storage, read_write> seed_histogram: array<atomic<u32>>;

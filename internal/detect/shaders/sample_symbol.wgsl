@@ -1,19 +1,14 @@
 // Samples the module grid from the resident balanced image: one invocation per
-// module, against the perspective transform the host derived from the four
-// finder centres.
+// module, against the perspective transform derived from the four finder
+// centres.
 //
 // The host sampler walks modules in scan order so it can hoist a whole warped
 // row and bail out the instant one module lands off the image. Neither shape
 // survives the move: a lane owns exactly one module, so there is no row to
 // hoist and nothing to carry between iterations, and a lane cannot abandon the
-// grid its neighbours are still filling.
-//
-// The bail-out does not become a flag this kernel raises either. Whether a
-// module centre lands on the image depends on the transform, the side and the
-// frame extent and never on a pixel, so the host settles it before dispatching
-// and a rejected grid is never sampled at all. A lane whose centre is off the
-// image therefore just leaves its module unwritten: the host already knows it
-// will not read this grid.
+// grid its neighbours are still filling. A lane whose centre is off the image
+// clears the result's status word instead, which rejects the whole grid as the
+// host's bail-out does.
 //
 // The footprint weights stay separable rather than materialized: the host
 // builds the full ky*kx product grid once and reuses it for every module, but a
@@ -164,8 +159,8 @@ fn sample_footprint(cx: f32, cy: f32, width: i32, height: i32) -> vec4<f32> {
 
 // sample_centre is the small-module regime: a uniform 3x3 average over integer
 // pixels, which measures better than a footprint once a module barely exceeds
-// the kernel. Its out-of-range handling clamps only the one-pixel overhang and
-// rejects anything further out, so the accept/reject decision stays the host's.
+// the kernel. Its caller clamps a one-pixel overhang and rejects anything
+// further out, as the host does.
 fn sample_centre(px: i32, py: i32, width: i32, height: i32) -> vec4<f32> {
     var out = vec4<f32>(0.0);
     for (var channel = 0u; channel < 4u; channel += 1u) {
@@ -205,9 +200,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let cx = f32(block_x) + 0.5;
     let cy = f32(block_y) + 0.5;
     let centre = warp(cx, cy);
-    // Reject before converting to i32. Resident geometry has no host-side fit
-    // pass, and a malformed projective denominator must not reach an integer
-    // conversion whose result differs between shader implementations.
+    // Reject before converting to i32: a malformed projective denominator must
+    // not reach an integer conversion whose result differs between shader
+    // implementations.
     if centre.x != centre.x || centre.y != centre.y ||
         centre.x <= -2.0 || centre.x >= f32(width + 1) ||
         centre.y <= -2.0 || centre.y >= f32(height + 1) {
@@ -220,8 +215,6 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if params[PARAM_REGIME] == REGIME_FOOTPRINT {
         // The footprint regime keeps the host's one-pixel tolerance on the
         // centre only; every tap is clamped into the image regardless.
-        // The host rejected this grid before dispatching, so a centre that
-        // still lands off the image only has its own module left to skip.
         if mx < -1 || mx > width || my < -1 || my > height {
             atomicStore(&result[0], 0u);
             return;

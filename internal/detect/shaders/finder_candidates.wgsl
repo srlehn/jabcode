@@ -1,7 +1,5 @@
 // Turns one direction's compacted chain outcomes into the candidate stream the
-// ordering and fold stages read, so the fold takes its input from where the
-// chain already left it instead of from a list the host downloaded and sent
-// back.
+// ordering and fold stages read.
 //
 // The admission is consumeDirectionalFamilyOutcomes': a record enters only if
 // the chain marked it a survivor or a contextual seed, and an FP1 or FP2
@@ -55,7 +53,7 @@ const PARAM_STRIDE: u32 = 2u;
 // that differs between the two dispatches is where the writing starts.
 const PARAM_APPEND: u32 = 3u;
 // A device-counted source leaves the count and the producer's required bound
-// in another resident buffer. The host count remains a hard capacity guard.
+// in another resident buffer. PARAM_COUNT remains a hard capacity guard.
 const PARAM_DEVICE_COUNT: u32 = 4u;
 const PARAM_COUNT_OFFSET: u32 = 5u;
 const PARAM_REQUIRED_OFFSET: u32 = 6u;

@@ -16,8 +16,7 @@
 const STATUS_OK: u32 = 0u;
 const STATUS_DEFAULT: u32 = 1u;
 // The colour mode is one the device chain does not classify, or the walk left
-// the symbol. Both are declines rather than failed reads: the host answers them
-// from its own walk.
+// the symbol. Both are declines rather than failed reads.
 const STATUS_UNSUPPORTED: u32 = 2u;
 const STATUS_FAILED: u32 = 3u;
 

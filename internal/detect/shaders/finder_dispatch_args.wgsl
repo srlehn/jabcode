@@ -1,13 +1,11 @@
 // Sizes the directional chain's dispatch from the count the fused window scan
-// just wrote, so the count never crosses the bus. Without this the host has to
-// submit the scan, wait for it, read sixteen bytes, and submit the chain in a
-// second recording: two full pipeline stalls per swept direction to learn a
-// number the device already holds.
+// just wrote, so the count never crosses the bus and the scan and its chain fit
+// one recording.
 //
 // A scan that overflowed its record buffer dispatches nothing. Its records are
-// truncated, the host walks that direction itself rather than acting on a
-// short list, and chaining over the surviving prefix would only spend device
-// time on a result that gets discarded.
+// truncated, the candidate assembly gives such a direction no verdict, and
+// chaining over the surviving prefix would only spend device time on a result
+// that gets discarded.
 
 // The record capacity's word index in the shared chain parameter block. One
 // scalar out of that struct is all this needs, so it binds the block as words
@@ -17,8 +15,8 @@ const PARAMS_CAPACITY: u32 = 2u;
 // Must match the directional chain kernel's workgroup size.
 const CHAIN_WORKGROUP_SIZE: u32 = 64u;
 
-// Where the raw hit count is published for the host's overflow check. The
-// chain's atomic counters never touch this word.
+// Where the raw hit count is published for the candidate assembly's overflow
+// check. The chain's atomic counters never touch this word.
 const SUMMARY_REQUIRED: u32 = 6u;
 
 @group(0) @binding(0) var<storage, read> counters: array<u32>;

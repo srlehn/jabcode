@@ -43,8 +43,8 @@ const CHAIN_SEEK_CHANNEL_SHIFT: u32 = 4u;
 // what keeps an overflowing sibling from enlarging or truncating this lane.
 @group(0) @binding(6) var<storage, read> counters: array<u32>;
 
-// This lane's summary, for the raw count the host's overflow check reads. The
-// chain's own atomics never touch that word.
+// This lane's summary, for the raw count the candidate assembly's overflow
+// check reads. The chain's own atomics never touch that word.
 @group(0) @binding(7) var<storage, read_write> summary: array<u32>;
 
 // Must match the directional chain kernel's workgroup size.
@@ -70,9 +70,9 @@ fn main() {
     let channel = family[0];
     let region = scan_params[15u + channel];
     let stride = scan_params[SCAN_REGION];
-    // Unclamped, because the host reads it to tell a complete list from a
-    // truncated one. A region that overflowed chains nothing: the surviving
-    // prefix would only spend device time on a result that gets discarded.
+    // Unclamped, so a truncated list cannot pass for a complete one. A region
+    // that overflowed chains nothing: the surviving prefix would only spend
+    // device time on a result that gets discarded.
     let required = counters[region * 4u];
     summary[SUMMARY_REQUIRED] = required;
     var found = required;
