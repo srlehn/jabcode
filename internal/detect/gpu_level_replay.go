@@ -177,6 +177,9 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 		workspace.contexts.release(ctx)
 		return nil, err
 	}
+	if err := ctx.resident.settleReplayCaches(); err != nil {
+		return fail(err)
+	}
 	if _, err := ctx.bufferPrimaryBatchDetector(
 		retained.buffer, retained.width, retained.height, mode, nil, families,
 		nil, false, recorder,
@@ -206,6 +209,51 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 		secondVariants: slices.Clone(secondVariants),
 		families:       families,
 	}, nil
+}
+
+// settleReplayCaches clears the payload caches and builds the metadata rows in
+// a submission of their own. A fold records the cache clears and the row build
+// only while the resident marks them needed, and a reusable recording replays
+// whatever it recorded: recorded against a stale cache, every frame would clear
+// it again, and the LDPC matrix and permutation builders, which skip their work
+// while their resident key still matches, would rebuild on every frame.
+func (resident *gpuResidentBinarizer) settleReplayCaches() error {
+	resident.mu.Lock()
+	defer resident.mu.Unlock()
+	if !resident.ldpcMatrixCacheDirty && !resident.permutationCacheDirty &&
+		resident.metadataRowsReady {
+		return nil
+	}
+	recorder, err := resident.device.NewRecorder()
+	if err != nil {
+		return fmt.Errorf("jabcode: create GPU replay cache recorder: %w", err)
+	}
+	defer recorder.Close()
+	if resident.ldpcMatrixCacheDirty {
+		if err := recorder.Fill(resident.ldpcMatrixCache, 0, gpuLDPCMatrixCacheWords*4, 0); err != nil {
+			return fmt.Errorf("jabcode: clear GPU LDPC matrix cache: %w", err)
+		}
+	}
+	if resident.permutationCacheDirty {
+		if err := recorder.Fill(
+			resident.payloadPermutationCache, 0, gpuPayloadPermutationCacheWords*4, 0,
+		); err != nil {
+			return fmt.Errorf("jabcode: clear GPU permutation cache: %w", err)
+		}
+	}
+	if err := recorder.Barrier(resident.ldpcMatrixCache, resident.payloadPermutationCache); err != nil {
+		return fmt.Errorf("jabcode: synchronize GPU replay caches: %w", err)
+	}
+	if err := resident.recordMetadataRows(recorder); err != nil {
+		return err
+	}
+	if err := submitAndWait(recorder); err != nil {
+		return fmt.Errorf("jabcode: settle GPU replay caches: %w", err)
+	}
+	resident.ldpcMatrixCacheDirty = false
+	resident.permutationCacheDirty = false
+	resident.metadataRowsReady = true
+	return nil
 }
 
 // closeReplays releases every recorded level, with its pinned context.
