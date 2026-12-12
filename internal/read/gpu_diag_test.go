@@ -261,11 +261,11 @@ func bentSymbol(t *testing.T, payload []byte, version image.Point, bend float64)
 }
 
 // TestGPUDiagnosticReportsTheDeviceAlignmentSearch holds a diagnosed read
-// whose direct sample fails and whose alignment retry decodes to the staged
-// route's report of the same fallback: the direct sample as the attempt's
-// sample, then the alignment search the device ran, with its pattern grid,
-// the patterns it found, the rectangles its blocks came from and its
-// resample, drawn on the device, and the walk of the resample admitted.
+// whose direct sample fails and whose alignment retry decodes to the whole
+// report of that fallback: the direct sample as the attempt's sample, then the
+// alignment search the device ran, with its pattern grid, the patterns it
+// found, the rectangles its blocks came from and its resample, drawn on the
+// device, and the walk of the resample admitted.
 func TestGPUDiagnosticReportsTheDeviceAlignmentSearch(t *testing.T) {
 	payload := bytes.Repeat([]byte("bent rows need the alignment patterns "), 10)
 	img := bentSymbol(t, payload, image.Pt(17, 17), 0.65)
@@ -488,9 +488,9 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 					}
 				}
 			}
-			// The device's own sample of the decoding quad, walked as the staged
-			// route walked it, down to an admitted primary: the text of the report,
-			// which every selection keeps.
+			// The device's own sample of the decoding quad, walked down to an
+			// admitted primary: the text of the report, which every selection
+			// keeps.
 			if decoded.Sampled == nil || !decoded.Sampled.HasPixels() || decoded.Sampled.Width != decoded.Side.X {
 				t.Fatalf("sampled grid %v for side %v", decoded.Sampled, decoded.Side)
 			}

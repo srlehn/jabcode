@@ -10,12 +10,10 @@ import (
 	"math"
 	"sync"
 
-	"github.com/srlehn/jabcode/internal/core"
-	"github.com/srlehn/jabcode/internal/palette"
-	"github.com/srlehn/jabcode/internal/phaseprobe"
-	"github.com/srlehn/jabcode/internal/spec"
-
 	"github.com/srlehn/vulki"
+
+	"github.com/srlehn/jabcode/internal/core"
+	"github.com/srlehn/jabcode/internal/phaseprobe"
 )
 
 //go:embed shaders/finder_row_scan.wgsl
@@ -169,22 +167,6 @@ func gpuFinderChainBufferSize(capacity int) int {
 	return capacity * gpuFinderChainOutcomeWords * 4
 }
 
-// gpuFinderScanGrowthBytes returns the retained device bytes an overflow
-// growth from the old to the new record capacity adds: the record buffer
-// plus the chain outcome buffer.
-func gpuFinderScanGrowthBytes(oldCapacity, newCapacity int) uint64 {
-	return uint64(gpuFinderScanBufferSize(newCapacity)-gpuFinderScanBufferSize(oldCapacity)) +
-		uint64(gpuFinderChainBufferSize(newCapacity)-gpuFinderChainBufferSize(oldCapacity))
-}
-
-// gpuFinderScanMaxCapacity bounds overflow growth to one record per eight
-// pixels. The run-length machine consumes at least seven pixels per raw hit,
-// so a canvas beyond this bound is pathological noise; its pass keeps the
-// bit-identical CPU row walk instead of growing further.
-func gpuFinderScanMaxCapacity(width, height int) int {
-	return max(gpuFinderScanCapacity, width*height/8)
-}
-
 type gpuBinarizerStage struct {
 	kernel   *vulki.Kernel
 	bindings *vulki.BindingSet
@@ -239,36 +221,28 @@ type gpuBinarizer struct {
 	// dirSummary holds the counters and module histogram the chain folds every
 	// hit into, so a direction reads back one small block instead of one record
 	// per hit.
-	dirSummary       *vulki.Buffer
-	dirChainParams   *vulki.Buffer
-	dirChainBindings *vulki.BindingSet
-	// dirChainBSIBindings is the BSI-era family's view of the same chain state.
-	// Nil in a build that compiles no BSI family.
-	dirChainBSIBindings *vulki.BindingSet
+	dirSummary     *vulki.Buffer
+	dirChainParams *vulki.Buffer
 	// dirArgs is the chain's indirect dispatch command, written on the device
 	// from the scan's own counter so that count never comes back to the host.
-	dirArgs         *vulki.Buffer
-	dirArgsBindings *vulki.BindingSet
+	dirArgs *vulki.Buffer
 
-	scanRecords     *vulki.Buffer
-	scanParams      *vulki.Buffer
-	hostScanRecords []byte
-	scanCapacity    int
+	scanRecords  *vulki.Buffer
+	scanParams   *vulki.Buffer
+	scanCapacity int
 
-	// onRetainedAllocation reports lazy allocation and retained device-buffer
-	// growth beyond the context's admitted base, in bytes. The route context
+	// onRetainedAllocation reports lazy allocation beyond the context's
+	// admitted base, in bytes. The route context
 	// pool charges it to its memory budget. Called under this binarizer's mutex,
 	// so the hook must not wait on locks this binarizer's callers hold.
 	onRetainedAllocation func(delta uint64)
 
-	chainOutcomes     *vulki.Buffer
-	chainParams       *vulki.Buffer
-	hostChainOutcomes []byte
+	chainOutcomes *vulki.Buffer
+	chainParams   *vulki.Buffer
 
-	// rowSummary folds every hit's counters and module size per scan channel,
-	// and rowCompacted holds only the candidates the consumer can act on, so a
-	// pass reads a short list instead of every raw record and every outcome.
-	preservedMasks   *vulki.Buffer
+	// rowSummary folds every hit's counters per scan channel, and rowCompacted
+	// holds only the candidates the finder fold can act on. dirBatchSummary and
+	// dirBatchOutcomes keep the same two for each swept direction of a pass.
 	dirBatchSummary  *vulki.Buffer
 	dirBatchOutcomes *vulki.Buffer
 	rowSummary       *vulki.Buffer
@@ -283,30 +257,8 @@ type gpuBinarizer struct {
 	// not a distribution: the retry schedule is derived from it, so one family's
 	// seeds shifting the other's descreen and print pitch would let a locate
 	// this build only compiles in decide the other's passes.
-	seedHistogram    *vulki.Buffer
-	hostRowSummary   []byte
-	hostRowCompacted []byte
-	// rowSummaryValid marks the channels whose downloaded fold is complete, so
-	// a consumer knows when the raw records were never read.
-	rowSummaryValid        uint32
-	chainStageErr          error
-	directionalPrintLevels bool
-
-	// scanOnly keeps the optional device replay tiers - the per-hit
-	// cross-check chains here and the preparer's resident pitch fold - off
-	// the device, leaving the bit-identical CPU twins to classify the row
-	// hits the scan seeds. It exists to exercise those twins deterministically;
-	// ordinary contexts replay on the device.
-	//
-	// Replay used to be the exception, on a measurement that turned out to
-	// have the wrong sign. What actually drives the cost is how many candidate
-	// hits the row scan produces, and scan-only pays for every rejected one on
-	// the CPU: small modules make the scan fire freely, so an in-process arm
-	// comparison found scan-only nearly four times slower on a 3-pixel-module
-	// symbol and around a quarter slower on full-resolution captures. Replay
-	// loses only on a small symbol with large modules, where it costs under a
-	// millisecond on a read that takes three.
-	scanOnly bool
+	seedHistogram *vulki.Buffer
+	chainStageErr error
 
 	classify gpuBinarizerStage
 	filter   gpuBinarizerStage
@@ -396,15 +348,6 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU packed masks: %w", err)
 	}
-	// preservedMasks holds one located pass's packed words on the device so a
-	// consumer that turns up later still reads that pass's masks after a
-	// following pass overwrote packedMasks. Preserving on the device rather
-	// than on the host is what keeps a located pass from paying a transfer for
-	// readers it usually does not have.
-	b.preservedMasks, err = b.device.NewBuffer(packedWords * 4)
-	if err != nil {
-		return fmt.Errorf("jabcode: allocate GPU preserved masks: %w", err)
-	}
 	b.hostMasks = make([]byte, packedWords*4)
 	b.params, err = b.device.NewBuffer(gpuBinarizerParamsSize)
 	if err != nil {
@@ -449,7 +392,6 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder scan records: %w", err)
 	}
-	b.hostScanRecords = make([]byte, gpuFinderScanBufferSize(b.scanCapacity))
 	b.scanParams, err = b.device.NewBuffer(gpuFinderScanParamsSize)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder scan parameters: %w", err)
@@ -467,7 +409,6 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder chain outcomes: %w", err)
 	}
-	b.hostChainOutcomes = make([]byte, gpuFinderChainBufferSize(b.scanCapacity))
 	b.chainParams, err = b.device.NewBuffer(gpuFinderChainParamsSize)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder chain parameters: %w", err)
@@ -476,7 +417,6 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder chain summary: %w", err)
 	}
-	b.hostRowSummary = make([]byte, gpuRowSummaryBytes)
 	b.seedHistogram, err = b.device.NewBuffer(moduleSeedsBuckets * moduleSeedsChannels * 4)
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU seed histogram: %w", err)
@@ -485,7 +425,6 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 	if err != nil {
 		return fmt.Errorf("jabcode: allocate GPU finder chain compacted list: %w", err)
 	}
-	b.hostRowCompacted = make([]byte, gpuRowCompactBytes)
 	// The chain stages bind lazily in chainChannels once the shared kernels
 	// finish their background compilation.
 	return nil
@@ -493,14 +432,10 @@ func (b *gpuBinarizer) initialize(hostInput bool) error {
 
 // chainChannels reports which requested channels get device chain outcomes
 // this pass, binding the chain stages on first use after the shared kernels
-// finish compiling. A scan-only pass keeps the bit-identical CPU per-hit
-// chain in the consumer: that is what scanOnly selects permanently (see the
-// field), and it is also the transitional mode everywhere else until the
-// chain kernels finish compiling, which is what makes replay safe to enable
-// by default. A failed stage bind latches chain use off rather than retrying
-// every pass.
+// finish compiling. A failed stage bind latches chain use off rather than
+// retrying every pass.
 func (b *gpuBinarizer) chainChannels(channelMask uint32) uint32 {
-	if b.scanOnly || channelMask == 0 || b.chainStageErr != nil ||
+	if channelMask == 0 || b.chainStageErr != nil ||
 		!b.kernels.finderChainsReady() {
 		return 0
 	}
@@ -553,448 +488,6 @@ func (b *gpuBinarizer) chainChannels(channelMask uint32) uint32 {
 		available |= channelMask & (1 << 0)
 	}
 	return available
-}
-
-// recordFinderScan appends the packed-mask row scan for the requested channel
-// mask to a recording whose mask packer already ran and chains each available
-// family's per-hit cross-check kernel over the raw records in the same
-// submission. It returns the channel mask whose chain outcomes are
-// device-computed this pass; after the submission completes the caller reads
-// the buffers back with downloadFinderScan, sized to the actual record count.
-func (b *gpuBinarizer) recordFinderScan(
-	recorder *vulki.Recorder,
-	width, height int,
-	channelMask uint32,
-	printLevels bool,
-	rowStride int,
-	controlReady bool,
-) (uint32, error) {
-	b.directionalPrintLevels = printLevels
-	if !controlReady {
-		var params [gpuFinderScanParamsSize]byte
-		binary.LittleEndian.PutUint32(params[0:], uint32(width))
-		binary.LittleEndian.PutUint32(params[4:], uint32(height))
-		binary.LittleEndian.PutUint32(params[8:], channelMask)
-		binary.LittleEndian.PutUint32(params[12:], uint32(b.scanCapacity))
-		if err := recordGPUUpdate(
-			recorder, "upload.row_scan_params", b.scanParams, 0, params[:],
-		); err != nil {
-			return 0, fmt.Errorf("jabcode: update GPU finder scan parameters: %w", err)
-		}
-	}
-	chainChannels := b.chainChannels(channelMask)
-	if chainChannels != 0 {
-		if !controlReady {
-			chainParams := gpuFinderChainParams(width, height, b.scanCapacity, printLevels)
-			flags := binary.LittleEndian.Uint32(chainParams[12:])
-			if b.colorSource != nil {
-				flags |= gpuFinderChainFlagColorSource
-			}
-			// The consumer walks rows at this stride, so the fold has to skip the
-			// same rows or its counters describe a scan nobody ran.
-			flags |= uint32(max(rowStride, 1)) << gpuChainFlagStrideShift
-			binary.LittleEndian.PutUint32(chainParams[12:], flags)
-			binary.LittleEndian.PutUint32(chainParams[28:], uint32(gpuRowCompactCapacity))
-			if err := recordGPUUpdate(
-				recorder, "upload.row_chain_params", b.chainParams, 0, chainParams[:],
-			); err != nil {
-				return 0, fmt.Errorf("jabcode: update GPU finder chain parameters: %w", err)
-			}
-		}
-		// Every counter in the fold accumulates, so the block starts clear for
-		// this pass rather than carrying the last one's totals.
-		if err := recorder.Fill(b.rowSummary, 0, gpuRowSummaryBytes, 0); err != nil {
-			return 0, fmt.Errorf("jabcode: clear GPU finder chain summary: %w", err)
-		}
-		if err := recorder.Barrier(b.rowSummary); err != nil {
-			return 0, fmt.Errorf("jabcode: synchronize GPU finder chain summary reset: %w", err)
-		}
-	}
-	if err := recorder.Fill(b.scanRecords, 0, gpuFinderScanHeaderBytes, 0); err != nil {
-		return 0, fmt.Errorf("jabcode: clear GPU finder scan counter: %w", err)
-	}
-	if err := recorder.Barrier(b.packedMasks); err != nil {
-		return 0, fmt.Errorf("jabcode: synchronize GPU packed masks for the finder scan: %w", err)
-	}
-	groups := vulki.Workgroups{
-		X: uint32((height + gpuFinderScanWorkgroupSize - 1) / gpuFinderScanWorkgroupSize),
-		Y: 1,
-		Z: 1,
-	}
-	if err := recorder.Dispatch(b.scan.kernel, b.scan.bindings, groups); err != nil {
-		return 0, fmt.Errorf("jabcode: dispatch GPU finder row scan: %w", err)
-	}
-	if err := recorder.Barrier(b.scanRecords); err != nil {
-		return 0, fmt.Errorf("jabcode: synchronize GPU finder scan records: %w", err)
-	}
-	if chainChannels != 0 {
-		chainGroups := vulki.Workgroups{
-			X: uint32((b.scanCapacity + gpuFinderChainWorkgroupSize - 1) / gpuFinderChainWorkgroupSize),
-			Y: 1,
-			Z: 1,
-		}
-		// Each family kernel writes only its own channel's outcome slots, so
-		// the dispatches are independent.
-		if chainChannels&(1<<1) != 0 {
-			if err := recorder.Dispatch(b.chain.kernel, b.chain.bindings, chainGroups); err != nil {
-				return 0, fmt.Errorf("jabcode: dispatch GPU finder chain: %w", err)
-			}
-		}
-		if chainChannels&(1<<0) != 0 {
-			if err := recorder.Dispatch(b.chainBSI.kernel, b.chainBSI.bindings, chainGroups); err != nil {
-				return 0, fmt.Errorf("jabcode: dispatch GPU BSI finder chain: %w", err)
-			}
-		}
-		if err := recorder.Barrier(
-			b.chainOutcomes, b.rowSummary, b.rowCompacted, b.seedHistogram,
-		); err != nil {
-			return 0, fmt.Errorf("jabcode: synchronize GPU finder chain outcomes: %w", err)
-		}
-	}
-	// A fully chained pass carries overflow in its resident summary, so its
-	// header is needed only if that summary declines. An unchained family still
-	// sizes a host record read and keeps the header in this submission.
-	if chainChannels&channelMask != channelMask {
-		phaseprobe.Count("download.row_scan_header", gpuFinderScanHeaderBytes)
-		if err := recorder.Download(b.scanRecords, 0, b.hostScanRecords[:gpuFinderScanHeaderBytes]); err != nil {
-			return 0, fmt.Errorf("jabcode: record GPU finder scan counter download: %w", err)
-		}
-	}
-	return chainChannels, nil
-}
-
-// downloadFinderScanHeader materializes the raw count only after a resident
-// summary reported overflow. The successful chained path never calls it.
-func (b *gpuBinarizer) downloadFinderScanHeader() bool {
-	recorder, err := b.device.NewRecorder()
-	if err != nil {
-		return false
-	}
-	defer recorder.Close()
-	phaseprobe.Count("download.row_scan_header", gpuFinderScanHeaderBytes)
-	if err := recorder.Download(
-		b.scanRecords, 0, b.hostScanRecords[:gpuFinderScanHeaderBytes],
-	); err != nil {
-		return false
-	}
-	return submitAndWait(recorder) == nil
-}
-
-// downloadFinderScan reads the submitted pass's scan records and chain
-// outcomes back, sized to the actual record count instead of the buffer
-// capacity. An overflowed scan retries once over the still resident packed
-// masks with buffers grown to the reported count. Every failure path leaves
-// the host records parsing as overflowed, so the consumer runs the
-// bit-identical CPU row walk and the readback risks throughput, never
-// correctness.
-func (b *gpuBinarizer) downloadFinderScan(
-	width, height int,
-	channelMask, chainChannels uint32,
-	printLevels bool,
-	rowStride int,
-) uint32 {
-	if channelMask == 0 {
-		return chainChannels
-	}
-	poison := func() {
-		binary.LittleEndian.PutUint32(b.hostScanRecords, math.MaxUint32)
-	}
-	// The fold belongs to one pass; a later pass that never reads it must not
-	// inherit the last one's coverage.
-	b.rowSummaryValid = 0
-	fullyChained := chainChannels != 0 && chainChannels&channelMask == channelMask
-	summaryTried := false
-	if fullyChained {
-		summaryTried = true
-		summarized, err := b.downloadRowSummary(chainChannels)
-		if err == nil && summarized&channelMask == channelMask {
-			return chainChannels
-		}
-		if err != nil {
-			b.rowSummaryValid = 0
-		}
-		if !b.downloadFinderScanHeader() {
-			poison()
-			return 0
-		}
-	}
-	count := b.scanRecordCount()
-	if count > b.scanCapacity {
-		if count > gpuFinderScanMaxCapacity(width, height) {
-			return chainChannels
-		}
-		if err := b.growFinderScan(count); err != nil {
-			return chainChannels
-		}
-		rescanned, err := b.rescanFinderScan(width, height, channelMask, printLevels, rowStride)
-		if err != nil {
-			return chainChannels
-		}
-		chainChannels = rescanned
-		if chainChannels != 0 && chainChannels&channelMask == channelMask {
-			summaryTried = true
-			summarized, err := b.downloadRowSummary(chainChannels)
-			if err == nil && summarized&channelMask == channelMask {
-				return chainChannels
-			}
-			if err != nil {
-				b.rowSummaryValid = 0
-			}
-			if !b.downloadFinderScanHeader() {
-				poison()
-				return 0
-			}
-		}
-		count = b.scanRecordCount()
-		if count > b.scanCapacity {
-			return chainChannels
-		}
-	}
-	if count == 0 {
-		return chainChannels
-	}
-	// A chained channel comes back as a summary and a short candidate list, so
-	// its raw records and its per-hit outcomes never cross the bus. Only a
-	// channel the chain did not cover still needs its records, and a chained
-	// channel whose candidates outgrew their region falls back to the same
-	// reading rather than acting on a prefix.
-	if chainChannels != 0 && !summaryTried {
-		summarized, err := b.downloadRowSummary(chainChannels)
-		if err == nil && summarized&channelMask == channelMask {
-			return chainChannels
-		}
-		if err != nil {
-			b.rowSummaryValid = 0
-		}
-	}
-	prefix := gpuFinderScanHeaderBytes + count*gpuFinderScanRecordWords*4
-	recorder, err := b.device.NewRecorder()
-	if err != nil {
-		poison()
-		return chainChannels
-	}
-	defer recorder.Close()
-	phaseprobe.Count("download.row_scan_records", prefix)
-	if err := recorder.Download(b.scanRecords, 0, b.hostScanRecords[:prefix]); err != nil {
-		poison()
-		return chainChannels
-	}
-	if chainChannels != 0 {
-		phaseprobe.Count("download.row_chain_outcomes", count*gpuFinderChainOutcomeWords*4)
-		if err := recorder.Download(b.chainOutcomes, 0, b.hostChainOutcomes[:count*gpuFinderChainOutcomeWords*4]); err != nil {
-			// Neither recorded download has run yet, so poison the raw
-			// records too and let the consumer repeat the row walk.
-			poison()
-			return 0
-		}
-	}
-	if err := submitAndWait(recorder); err != nil {
-		poison()
-		return 0
-	}
-	return chainChannels
-}
-
-// downloadRowSummary reads the fold and reports which channels it fully covers.
-// A channel whose region overflowed is left out, so the caller reads that pass's
-// raw records instead.
-//
-// The compacted candidates stay where the chain wrote them. A pass that folds on
-// the device never needs them on this side at all, and the counters that decide
-// whether it can are in the summary, so fetching them here would pay for the
-// common case in order to serve the rare one.
-func (b *gpuBinarizer) downloadRowSummary(chainChannels uint32) (uint32, error) {
-	recorder, err := b.device.NewRecorder()
-	if err != nil {
-		return 0, err
-	}
-	defer recorder.Close()
-	phaseprobe.Count("download.row_summary", len(b.hostRowSummary))
-	if err := recorder.Download(b.rowSummary, 0, b.hostRowSummary); err != nil {
-		return 0, err
-	}
-	if err := submitAndWait(recorder); err != nil {
-		return 0, err
-	}
-	// Only a channel whose chain actually ran has a fold to read; a scanned
-	// channel without one still needs its raw records, and claiming coverage
-	// for it would hand the consumer an empty list instead.
-	covered := chainChannels
-	for channel := range gpuRowSummaryChannels {
-		if covered&(1<<channel) == 0 {
-			continue
-		}
-		block := channel * gpuRowSummaryWords
-		overflow := binary.LittleEndian.Uint32(
-			b.hostRowSummary[(block+gpuRowSummaryOverflow)*4:],
-		)
-		if overflow != 0 {
-			covered &^= 1 << channel
-		}
-	}
-	b.rowSummaryValid = covered
-	return covered, nil
-}
-
-// downloadRowCompacted fetches one channel's compacted candidates for a host arm
-// that has to read them. Each channel owns a fixed region, so the used prefix is
-// read on its own rather than as one span reaching across the gaps between the
-// regions, which would be the whole buffer whatever the counts.
-func (b *gpuBinarizer) downloadRowCompacted(channel, count int) bool {
-	if b == nil || b.device == nil || b.rowCompacted == nil ||
-		channel < 0 || channel >= gpuRowSummaryChannels ||
-		count <= 0 || count > gpuRowCompactCapacity ||
-		b.rowSummaryValid&(1<<channel) == 0 {
-		return false
-	}
-	recorder, err := b.device.NewRecorder()
-	if err != nil {
-		return false
-	}
-	defer recorder.Close()
-	start := channel * gpuRowCompactCapacity * gpuRowCompactWords * 4
-	length := count * gpuRowCompactWords * 4
-	phaseprobe.Count("download.row_compacted", length)
-	if err := recorder.Download(
-		b.rowCompacted, uint64(start), b.hostRowCompacted[start:start+length],
-	); err != nil {
-		return false
-	}
-	return submitAndWait(recorder) == nil
-}
-
-// scanRecordCount reads the record counter of the last downloaded finder
-// scan. The scan kernel counts every hit even past the buffer capacity, so a
-// value above the capacity is the exact size an overflow retry needs.
-func (b *gpuBinarizer) scanRecordCount() int {
-	return int(binary.LittleEndian.Uint32(b.hostScanRecords))
-}
-
-// growFinderScan reallocates the finder-scan record and chain-outcome buffers
-// for at least capacity records and rebinds the stages that reference them.
-// The route admission budget covers only the initial capacity, so growth is
-// opportunistic: a failed allocation leaves the old state intact and the
-// caller keeps the bit-identical CPU row walk for the overflowed pass. The
-// retained growth is reported through onRetainedAllocation so the pool charges it
-// once the context returns to its free list.
-func (b *gpuBinarizer) growFinderScan(capacity int) error {
-	if capacity <= b.scanCapacity {
-		return nil
-	}
-	records, err := b.device.NewBuffer(uint64(gpuFinderScanBufferSize(capacity)))
-	if err != nil {
-		return fmt.Errorf("jabcode: grow GPU finder scan records: %w", err)
-	}
-	outcomes, err := b.device.NewBuffer(uint64(gpuFinderChainBufferSize(capacity)))
-	if err != nil {
-		_ = records.Close()
-		return fmt.Errorf("jabcode: grow GPU finder chain outcomes: %w", err)
-	}
-	scan, err := b.newStage(
-		b.kernels.finderRowScan,
-		vulki.BindBuffer(0, b.packedMasks),
-		vulki.BindBuffer(1, records),
-		vulki.BindBuffer(2, b.scanParams),
-	)
-	if err != nil {
-		_ = outcomes.Close()
-		_ = records.Close()
-		return fmt.Errorf("jabcode: rebind GPU finder row scan: %w", err)
-	}
-	// The swap is committed; displaced resources close best-effort because
-	// the new state is already live and correct. The chain stages rebind
-	// lazily in chainChannels against the new buffers.
-	if b.scan.bindings != nil {
-		_ = b.scan.bindings.Close()
-	}
-	if b.chain.bindings != nil {
-		_ = b.chain.bindings.Close()
-		b.chain = gpuBinarizerStage{}
-	}
-	if b.chainBSI.bindings != nil {
-		_ = b.chainBSI.bindings.Close()
-		b.chainBSI = gpuBinarizerStage{}
-	}
-	_ = b.scanRecords.Close()
-	_ = b.chainOutcomes.Close()
-	if b.onRetainedAllocation != nil {
-		b.onRetainedAllocation(gpuFinderScanGrowthBytes(b.scanCapacity, capacity))
-	}
-	b.scan = scan
-	b.scanRecords = records
-	b.chainOutcomes = outcomes
-	b.scanCapacity = capacity
-	b.hostScanRecords = make([]byte, gpuFinderScanBufferSize(capacity))
-	// Until a download overwrites it, the fresh host buffer must still parse
-	// as overflowed so a failed retry keeps the CPU row walk.
-	binary.LittleEndian.PutUint32(b.hostScanRecords, math.MaxUint32)
-	b.hostChainOutcomes = make([]byte, gpuFinderChainBufferSize(capacity))
-	return nil
-}
-
-// rescanFinderScan reruns the finder row scan and chain kernels over the
-// still resident packed masks in a submission of their own. It is the second
-// half of an overflow retry after growFinderScan; the caller downloads the
-// refreshed records afterward.
-func (b *gpuBinarizer) rescanFinderScan(
-	width, height int,
-	channelMask uint32,
-	printLevels bool,
-	rowStride int,
-) (uint32, error) {
-	recorder, err := b.device.NewRecorder()
-	if err != nil {
-		return 0, fmt.Errorf("jabcode: create GPU finder rescan recorder: %w", err)
-	}
-	defer recorder.Close()
-	chainChannels, err := b.recordFinderScan(
-		recorder, width, height, channelMask, printLevels, rowStride, false,
-	)
-	if err != nil {
-		return 0, err
-	}
-	if err := submitAndWait(recorder); err != nil {
-		return 0, fmt.Errorf("jabcode: run GPU finder rescan: %w", err)
-	}
-	return chainChannels, nil
-}
-
-// gpuFinderChainParams packs the finder chain kernel's parameters: the image
-// shape, the print-slack flag and the palette classification bits, which stay
-// authoritative on the host.
-func gpuFinderChainParams(width, height, capacity int, printLevels bool) [gpuFinderChainParamsSize]byte {
-	var params [gpuFinderChainParamsSize]byte
-	binary.LittleEndian.PutUint32(params[0:], uint32(width))
-	binary.LittleEndian.PutUint32(params[4:], uint32(height))
-	binary.LittleEndian.PutUint32(params[8:], uint32(capacity))
-	flags := uint32(0)
-	if printLevels {
-		flags |= 1
-	}
-	binary.LittleEndian.PutUint32(params[12:], flags)
-	var classifyCurrent, classifyBSI, crossBits uint32
-	for t := range 4 {
-		coreIdx := fpCoreColorIndex(t)
-		bsiIdx := bsiFamilyFinderCoreColors[t]
-		for c := range 3 {
-			if palette.Default[coreIdx*3+c] > 0 {
-				classifyCurrent |= 1 << (t*3 + c)
-			}
-			if palette.Default[bsiIdx*3+c] > 0 {
-				classifyBSI |= 1 << (t*3 + c)
-			}
-		}
-	}
-	if palette.Default[spec.FP3CoreColor*3] > 0 {
-		crossBits |= 1
-	}
-	if palette.Default[spec.FP2CoreColor*3+2] > 0 {
-		crossBits |= 2
-	}
-	binary.LittleEndian.PutUint32(params[16:], classifyCurrent)
-	binary.LittleEndian.PutUint32(params[20:], classifyBSI)
-	binary.LittleEndian.PutUint32(params[24:], crossBits)
-	return params
 }
 
 func (b *gpuBinarizer) newStage(
@@ -1216,11 +709,9 @@ func (b *gpuBinarizer) recordComputeWithClassifierIndirect(
 func (b *gpuBinarizer) recordFinderScanIndirect(
 	recorder *vulki.Recorder,
 	channelMask uint32,
-	printLevels bool,
 	indirect *vulki.Buffer,
 	offsets gpuBinarizerIndirectOffsets,
 ) (uint32, error) {
-	b.directionalPrintLevels = printLevels
 	chainChannels := b.chainChannels(channelMask)
 	if chainChannels&channelMask != channelMask {
 		return 0, fmt.Errorf("jabcode: resident GPU retry finder chain is unavailable")
@@ -1326,7 +817,7 @@ func (b *gpuBinarizer) closeResources() error {
 	}
 	for _, buffer := range []*vulki.Buffer{
 		b.chainParams, b.chainOutcomes, b.scanParams, b.scanRecords,
-		b.params, b.dirBatchOutcomes, b.dirBatchSummary, b.preservedMasks, b.packedMasks, b.finalMasks, b.rawMasks, b.thresholds, b.input,
+		b.params, b.dirBatchOutcomes, b.dirBatchSummary, b.packedMasks, b.finalMasks, b.rawMasks, b.thresholds, b.input,
 		b.rowSummary, b.rowCompacted,
 	} {
 		if buffer != nil {
@@ -1335,14 +826,10 @@ func (b *gpuBinarizer) closeResources() error {
 	}
 	b.chainParams = nil
 	b.chainOutcomes = nil
-	b.hostChainOutcomes = nil
 	b.rowSummary = nil
 	b.rowCompacted = nil
-	b.hostRowSummary = nil
-	b.hostRowCompacted = nil
 	b.scanParams = nil
 	b.scanRecords = nil
-	b.hostScanRecords = nil
 	b.params = nil
 	b.packedMasks = nil
 	b.finalMasks = nil

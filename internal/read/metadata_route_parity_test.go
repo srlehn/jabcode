@@ -96,8 +96,8 @@ func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding)
 				t.Fatal("the GPU decode did not take the device route")
 			}
 			// A read the GPU decodes crosses one upload and one download. A
-			// device that refused the reading would send the level to the
-			// staged locate, whose per-step transfers show here.
+			// device that refused the reading would leave the level to the
+			// host, whose transfers show here.
 			if gpuErr == nil {
 				for label, count := range after {
 					ops := count.Ops - before[label].Ops

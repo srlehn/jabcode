@@ -14,14 +14,9 @@ import (
 func TestGPUFinderChainBSIParity(t *testing.T) {
 	chainParitySession(t, func(t *testing.T, pass chainParityPass) {
 		ch, hits := pass.ch, pass.hits
-		if !hits.chained(0) {
-			t.Fatal("device pass ran without the BSI chain")
-		}
 		d := &PrimaryDetector{printPass: pass.printLevels}
 		survivors, diverged := 0, 0
-		// The compacted candidates stay on the device for a consumer that folds
-		// them there, so this comparison fetches them the way a host arm does.
-		channelHits := hits.hitsFor(0)
+		channelHits := hits.channels[bsiFamilySeekChannel]
 		for _, hit := range channelHits {
 			flags, fp := cpuChainBSIHit(ch, d, hit.y, hit.center(), hit.moduleSize())
 			outcome := hits.outcomes[hit.rec]

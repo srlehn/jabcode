@@ -12,9 +12,9 @@ import (
 // TestBatchSampleReportsTheAlignmentRetryThatDecoded holds the report to the
 // attempt the read published. An alignment retry shares its failed direct
 // partner's finder centres, slot and geometry, so only its identity tells the
-// two samples apart. The report lays them out as the staged route did: the
-// direct sample as the attempt's sample, and a published retry's resample as
-// the matrix of the alignment search beside it.
+// two samples apart. The report shows the direct sample as the attempt's
+// sample, and a published retry's resample as the matrix of the alignment
+// search beside it.
 func TestBatchSampleReportsTheAlignmentRetryThatDecoded(t *testing.T) {
 	side := image.Pt(21, 21)
 	var patterns [4]detect.FinderPattern

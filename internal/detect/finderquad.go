@@ -31,7 +31,7 @@ const (
 // normal path fails to yield a valid side size, so clean decodes are untouched.
 func (d *PrimaryDetector) SelectFinderQuadByGeometry() ([4]FinderPattern, bool) {
 	var g [4][]FinderPattern
-	for _, c := range d.candidateUnion() {
+	for _, c := range d.Candidates {
 		if c.Typ >= 0 && c.Typ < 4 {
 			g[c.Typ] = append(g[c.Typ], c)
 		}
@@ -170,14 +170,13 @@ func (index finderCandidateIndex) xRange(minX, maxX float64) []indexedFinderPatt
 // selection is already rejected as inconsistent, so a clean selection is never
 // disturbed; a wrong grid it might still assemble is caught downstream by the
 // palette-coherence admission gate. The interpolation seek averages a bounded
-// window of the balanced image, so this needs the bitmap but never the mask
-// pixels, and a deferred GPU snapshot stays packed across the whole search.
+// window of the balanced image, so this needs the bitmap.
 func (d *PrimaryDetector) SelectFinderQuadByInterpolatedTriple() ([4]FinderPattern, bool) {
-	if !d.ensureBitmap() {
+	if !d.EnsureBalanced() {
 		return [4]FinderPattern{}, false
 	}
 	var g [4][]FinderPattern
-	for _, c := range d.candidateUnion() {
+	for _, c := range d.Candidates {
 		if c.Typ >= 0 && c.Typ < 4 {
 			g[c.Typ] = append(g[c.Typ], c)
 		}
@@ -277,14 +276,7 @@ func (d *PrimaryDetector) accumulateFamilyCandidates(family FinderFamily, candid
 	if family >= finderFamilyCount {
 		return
 	}
-	d.consensusCandidates = nil
-	d.consensusCandidatesReady = false
-	d.familyPassCandidates[family] = mergeFamilyCandidates(
-		d.familyPassCandidates[family], candidates,
-	)
-}
-
-func mergeFamilyCandidates(dst []FinderPattern, candidates []FinderPattern) []FinderPattern {
+	dst := d.familyPassCandidates[family]
 	for _, c := range candidates {
 		merged := false
 		for i := range dst {
@@ -304,7 +296,7 @@ func mergeFamilyCandidates(dst []FinderPattern, candidates []FinderPattern) []Fi
 			dst = append(dst, c)
 		}
 	}
-	return dst
+	d.familyPassCandidates[family] = dst
 }
 
 // SelectConsensusQuad assembles a finder quad from the cross-pass candidate

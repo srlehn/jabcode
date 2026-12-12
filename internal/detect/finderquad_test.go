@@ -136,47 +136,6 @@ func TestFinderQuadConsensusCounters(t *testing.T) {
 	}
 }
 
-func TestCandidateUnionMergesHostAndDeviceShares(t *testing.T) {
-	host := FinderPattern{
-		Typ: 0, Center: core.PointF{X: 20, Y: 20}, ModuleSize: 4, FoundCount: 2,
-	}
-	device := FinderPattern{
-		Typ: 1, Center: core.PointF{X: 80, Y: 20}, ModuleSize: 4, FoundCount: 3,
-	}
-	fetches := 0
-	d := &PrimaryDetector{
-		Candidates:      []FinderPattern{host},
-		activeFamily:    FinderFamilyCurrent,
-		hasActiveFamily: true,
-		finderPool: func() ([]FinderPattern, bool) {
-			fetches++
-			return []FinderPattern{device}, true
-		},
-	}
-	d.familyPassCandidates[FinderFamilyCurrent] = append([]FinderPattern(nil), host)
-
-	got := d.candidateUnion()
-	if len(got) != 2 {
-		t.Fatalf("candidate union has %d entries, want host and device shares", len(got))
-	}
-	if got[0].Center != host.Center || got[1].Center != device.Center {
-		t.Fatalf("candidate union centers = %v, %v; want %v, %v",
-			got[0].Center, got[1].Center, host.Center, device.Center)
-	}
-	if len(d.Candidates) != 1 || d.Candidates[0].Center != host.Center {
-		t.Fatalf("candidate union mutated published candidates: %v", d.Candidates)
-	}
-	if held := d.familyPassCandidates[FinderFamilyCurrent]; len(held) != 1 || held[0].Center != host.Center {
-		t.Fatalf("candidate union mutated host accumulation: %v", held)
-	}
-	if got = d.candidateUnion(); len(got) != 2 {
-		t.Fatalf("second candidate union has %d entries, want idempotent merge", len(got))
-	}
-	if fetches != 1 {
-		t.Fatalf("finder pool fetched %d times, want cached union", fetches)
-	}
-}
-
 func TestFinderQuadConsensusEqualScoreKeepsDetectorOrder(t *testing.T) {
 	const edge = 100.0
 	moduleSize := edge / float64(spec.VersionToSize(17)-7)
@@ -219,7 +178,7 @@ func TestFinderQuadConsensusEqualScoreKeepsDetectorOrder(t *testing.T) {
 // so expanding the masks there would pay for every mask pixel on exactly the
 // captures that already cost the most. The interpolation seek averages a
 // bounded window of the balanced image and the search only ever needs frame
-// dimensions, so a deferred GPU snapshot must survive the whole call packed.
+// dimensions, so a device batch's masks must survive the whole call packed.
 func TestInterpolatedTripleKeepsMasksPacked(t *testing.T) {
 	candidates := quadFromCenters(
 		[4][2]float64{{100, 100}, {900, 100}, {900, 900}, {100, 900}},
@@ -244,9 +203,6 @@ func TestInterpolatedTripleKeepsMasksPacked(t *testing.T) {
 	}
 	if got := d.Stats.Consensus.InterpolatedSeeks; got == 0 {
 		t.Fatal("no interpolation seek ran, so the test never reached the mask-reading candidate")
-	}
-	if got := d.ChannelExpansionCount(); got != 0 {
-		t.Fatalf("interpolated-triple consensus expanded channels %d times, want 0", got)
 	}
 	for channel, ch := range d.Ch {
 		if ch.Pix != nil {

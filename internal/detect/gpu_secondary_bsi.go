@@ -519,7 +519,7 @@ func (resident *gpuResidentBinarizer) recordSecondaryQueue(
 			return fmt.Errorf("jabcode: synchronize resident GPU BSI secondary payload control: %w", err)
 		}
 		if err := resident.recordPayloadCorrection(
-			recorder, nil, resident.secondaryIndirect, false,
+			recorder, resident.secondaryIndirect, false,
 		); err != nil {
 			return err
 		}

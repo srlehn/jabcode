@@ -19,7 +19,6 @@ import (
 	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/encode"
 	"github.com/srlehn/jabcode/internal/ldpccatalog"
-	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -83,7 +82,7 @@ const gpuPayloadTestMargin = 2 * gpuPayloadTestModule
 
 func TestGPUPrimaryPayloadResult(t *testing.T) {
 	want := []byte{1, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 1}
-	out := make([]byte, gpuPrimaryResultBytes(image.Pt(21, 21)))
+	out := make([]byte, gpuPrimaryResultWords*4)
 	put := func(index int, value uint32) {
 		binary.LittleEndian.PutUint32(out[index*4:], value)
 	}
@@ -109,7 +108,7 @@ func TestGPUPrimaryPayloadResult(t *testing.T) {
 }
 
 func TestGPUPrimaryMetadataResult(t *testing.T) {
-	out := make([]byte, gpuPrimaryResultBytes(image.Pt(21, 21)))
+	out := make([]byte, gpuPrimaryResultWords*4)
 	put := func(index int, value uint32) {
 		binary.LittleEndian.PutUint32(out[index*4:], value)
 	}
@@ -138,7 +137,7 @@ func TestGPUPrimaryMetadataResult(t *testing.T) {
 }
 
 func TestGPUPrimaryEvidenceResult(t *testing.T) {
-	out := make([]byte, gpuPrimaryResultBytes(image.Pt(21, 21)))
+	out := make([]byte, gpuPrimaryResultWords*4)
 	put := func(index int, value uint32) {
 		binary.LittleEndian.PutUint32(out[index*4:], value)
 	}
@@ -332,92 +331,6 @@ func TestGPUPayloadSoftFixtureHasAmbiguousSpread(t *testing.T) {
 	fixture := gpuPayloadRender(t, 8, 10, bytes.Repeat([]byte("device soft retry "), 4))
 	if corrupted := gpuPayloadAmbiguousModules(t, &fixture); corrupted < 40 {
 		t.Fatalf("soft retry fixture corrupted only %d modules", corrupted)
-	}
-}
-
-// TestGPUPayloadShapeAdmitsLargestColourDepth guards the allocation bound at
-// the place that used to retain the eight-colour limit. High-colour symbols
-// need up to eight bits per module even though the module map still has one
-// entry per module.
-func TestGPUPayloadShapeAdmitsLargestColourDepth(t *testing.T) {
-	const dataModules = 19980
-	matrix := &core.Bitmap{Width: gpuSampleMaxSide, Height: gpuSampleMaxSide}
-	symbol := &core.DecodedSymbol{
-		WireVariant: wire.ISOHighColor,
-		SideSize:    image.Pt(gpuSampleMaxSide, gpuSampleMaxSide),
-		Meta: core.Metadata{
-			NC:  7,
-			ECL: image.Pt(3, 6),
-		},
-		Palette: make([]byte, gpuPayloadMaxColors*3*spec.PaletteCopies(gpuPayloadMaxColors)),
-	}
-	shape, err := gpuPayloadShapeOf(core.PayloadRequest{
-		Matrix:            matrix,
-		Symbol:            symbol,
-		DataModules:       dataModules,
-		NormalizedPalette: make([]float64, gpuPayloadMaxColors*4*spec.PaletteCopies(gpuPayloadMaxColors)),
-		PaletteThresholds: make([]float64, 3*spec.ColorPaletteNumber),
-	})
-	if err != nil {
-		t.Fatalf("largest colour depth declined: %v", err)
-	}
-	if shape.gross <= gpuPayloadMapWords*3 {
-		t.Fatalf("fixture gross length %d does not cross the former three-bit bound", shape.gross)
-	}
-}
-
-// TestGPUPayloadControlMatchesHardBlockSplit pins the resident control words to
-// the one host definition of the codeword split. The data-map shader writes the
-// same fields after counting its map, so a future metadata-to-payload fusion can
-// stop supplying them without changing what the corrector consumes.
-func TestGPUPayloadControlMatchesHardBlockSplit(t *testing.T) {
-	const dataModules = 1400
-	for _, colors := range []int{4, 8, 16, 32, 64, 128, 256} {
-		for _, ecl := range []image.Point{image.Pt(3, 4), image.Pt(7, 11)} {
-			copies := spec.PaletteCopies(colors)
-			symbol := &core.DecodedSymbol{
-				WireVariant: wire.ISOHighColor,
-				SideSize:    image.Pt(41, 41),
-				Meta: core.Metadata{
-					NC:  bits.Len(uint(colors)) - 2,
-					ECL: ecl,
-				},
-				Palette: make([]byte, colors*3*copies),
-			}
-			shape, err := gpuPayloadShapeOf(core.PayloadRequest{
-				Matrix:            &core.Bitmap{Width: 41, Height: 41},
-				Symbol:            symbol,
-				DataModules:       dataModules,
-				NormalizedPalette: make([]float64, colors*4*copies),
-				PaletteThresholds: make([]float64, 3*spec.ColorPaletteNumber),
-			})
-			if err != nil {
-				t.Fatalf("colors %d ecl %v: shape: %v", colors, ecl, err)
-			}
-			word := func(index int) int {
-				return int(binary.LittleEndian.Uint32(shape.params[index*4:]))
-			}
-			layout := ecc.HardBlockSplit(dataModules*(bits.Len(uint(colors))-1), ecl.X, ecl.Y)
-			if word(gpuPayloadParamDataModules) != dataModules ||
-				word(gpuPayloadParamGrossBits) != layout.Pg ||
-				word(gpuPayloadParamNetBits) != layout.Pn ||
-				word(gpuPayloadParamWC) != ecl.X || word(gpuPayloadParamWR) != ecl.Y {
-				t.Fatalf("colors %d ecl %v: resident control disagrees with split %+v", colors, ecl, layout)
-			}
-			if shape.ldpc.length != layout.GrossSub || shape.ldpc.net != layout.NetSub ||
-				shape.ldpc.blocks != layout.Blocks {
-				t.Fatalf("colors %d ecl %v: correction plan %+v disagrees with split %+v",
-					colors, ecl, shape.ldpc, layout)
-			}
-			if len(shape.ldpc.rows) != 0 || len(shape.ldpc.tailRows) != 0 {
-				t.Fatalf("colors %d ecl %v: host materialized %d+%d payload row words",
-					colors, ecl, len(shape.ldpc.rows), len(shape.ldpc.tailRows))
-			}
-			if !layout.Uniform && shape.ldpc.tailLength != layout.TrailingGrossSub() {
-				t.Fatalf("colors %d ecl %v: tail %d, want %d",
-					colors, ecl, shape.ldpc.tailLength, layout.TrailingGrossSub())
-			}
-		}
 	}
 }
 
@@ -812,11 +725,6 @@ func TestGPUPayloadChainMatchesHost(t *testing.T) {
 			if matrix == nil {
 				t.Fatal("GPU sampler rejected the fixture geometry")
 			}
-			// The device chain reads the resident grid; the host chain it is
-			// being compared against reads modules, so they come across here.
-			if !resident.MaterializeGrid(matrix, gridReasonParitySeam) {
-				t.Fatal("could not materialize the sampled grid for the host chain")
-			}
 
 			hostSymbol := &core.DecodedSymbol{WireVariant: gpuPayloadVariant(fixture.colors)}
 			hostObs, ret := decode.ObservePrimary(matrix, hostSymbol)
@@ -835,29 +743,9 @@ func TestGPUPayloadChainMatchesHost(t *testing.T) {
 			}
 
 			deviceSymbol := &core.DecodedSymbol{WireVariant: gpuPayloadVariant(fixture.colors)}
-			// A completed cache update proves the device chain ran: a decline to
-			// the host leaves this dirty and would make the comparison vacuous.
-			resident.permutationCacheDirty = true
-			phaseprobe.Enable()
-			ret, handled := decode.DecodePrimaryOnDevice(resident, matrix, deviceSymbol)
-			counts := phaseprobe.SnapshotCounts()
-			phaseprobe.Disable()
-			if !handled || ret != core.Success {
-				t.Fatalf("fused device primary decode failed: ret=%d handled=%v", ret, handled)
-			}
-			if resident.permutationCacheDirty {
-				t.Fatal("the device payload chain declined; the comparison would be vacuous")
-			}
-			for label, count := range counts {
-				if count.Ops == 0 || label == "download.primary_result" {
-					continue
-				}
-				if len(label) >= len("download.") && label[:len("download.")] == "download." {
-					t.Fatalf("fused primary stage retained transfer %s: %+v", label, count)
-				}
-			}
-			if got := counts["download.primary_result"].Ops; got != 1 {
-				t.Fatalf("fused primary result downloads = %d, want 1", got)
+			ret, handled, err := resident.DecodePrimary(matrix, deviceSymbol)
+			if err != nil || !handled || ret != core.Success {
+				t.Fatalf("device primary decode failed: ret=%d handled=%v: %v", ret, handled, err)
 			}
 
 			if !bytes.Equal(deviceSymbol.Data, hostSymbol.Data) {

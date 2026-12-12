@@ -33,10 +33,10 @@ func dockedBSIPair(t *testing.T) (image.Image, string) {
 }
 
 // TestGPUDiagnosticReportsTheHistoricalSecondary holds a diagnosed read of a
-// docked BSI pair on the batched route, whose device queue reads the
-// secondary, to the staged report of it: the secondary's line with its
-// metadata strip, its full grid read on the host into its symbol and
-// classification, and the device-drawn finder and grid images. A report that
+// docked BSI pair, whose device queue reads the secondary, to a whole report
+// of it: the secondary's line with its metadata strip, its full grid read on
+// the host into its symbol and classification, and the device-drawn finder
+// and grid images. A report that
 // writes none of the grids' images takes the line from the queue's records
 // alone and leaves the grids on the device.
 func TestGPUDiagnosticReportsTheHistoricalSecondary(t *testing.T) {
@@ -108,7 +108,7 @@ func TestGPUDiagnosticReportsTheHistoricalSecondary(t *testing.T) {
 // before the full grid; cropped by less than the finders' distance from the
 // edge, it samples a grid the sampler rejects for modules outside the frame.
 // The report ends the tree with that secondary failed, its strip kept and no
-// grid, as the staged walk ended it.
+// grid.
 func TestGPUDiagnosticReportsTheHistoricalSecondaryGivenUp(t *testing.T) {
 	img, _ := dockedBSIPair(t)
 	bounds := img.Bounds()
@@ -150,10 +150,10 @@ func TestGPUDiagnosticReportsTheHistoricalSecondaryGivenUp(t *testing.T) {
 }
 
 // TestGPUDiagnosticReportsTheHistoricalSample holds a diagnosed read of a BSI
-// symbol on the batched route to the staged report of the historical family:
-// the attempt carries the module grid the device sampled at the BSI quad, a
-// grid the host's own BSI reading turns into the payload, and no traced walk,
-// which the staged route never made of these families.
+// symbol to the historical families' report: the attempt carries the module
+// grid the device sampled at the BSI quad, a grid the host's own BSI reading
+// turns into the payload, and no traced walk, which only the current family
+// has.
 func TestGPUDiagnosticReportsTheHistoricalSample(t *testing.T) {
 	const payload = "the historical family's sample"
 	img, err := encode.Run(encode.Config{

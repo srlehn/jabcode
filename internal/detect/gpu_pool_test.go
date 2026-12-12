@@ -265,18 +265,10 @@ func TestGPURouteContextPoolHostBudgetRecyclesIdleScratch(t *testing.T) {
 }
 
 // TestGPURouteContextPoolChargesRetainedGrowth pins the growth accounting:
-// overflow growth accumulated during a lease is folded into the context's
-// budgeted bytes and the pool's planned total when the context returns to
-// the free list, and the growth arithmetic matches the buffer sizes.
+// what a context allocated lazily during a lease is folded into its budgeted
+// bytes and the pool's planned total when it returns to the free list.
 func TestGPURouteContextPoolChargesRetainedGrowth(t *testing.T) {
-	wantGrowth := uint64(gpuFinderScanBufferSize(2*gpuFinderScanCapacity)-
-		gpuFinderScanBufferSize(gpuFinderScanCapacity)) +
-		uint64(gpuFinderChainBufferSize(2*gpuFinderScanCapacity)-
-			gpuFinderChainBufferSize(gpuFinderScanCapacity))
-	if got := gpuFinderScanGrowthBytes(gpuFinderScanCapacity, 2*gpuFinderScanCapacity); got != wantGrowth {
-		t.Fatalf("gpuFinderScanGrowthBytes = %d, want %d", got, wantGrowth)
-	}
-
+	const wantGrowth = 1 << 20
 	pool := newGPURouteContextPool(nil, nil, nil)
 	base := gpuRouteContextDeviceBytes(256, 256)
 	ctx := &gpuRouteContext{capWidth: 256, capHeight: 256, deviceBytes: base}
@@ -354,8 +346,8 @@ func vulkiBufferAllocationStats(borrowed []*vulki.Buffer, values ...any) (uint64
 // TestGPURouteContextDeviceBytesCoversAllocations pins the admission
 // estimate against reality: a fully materialized route context - descreen
 // and pitch-lag chains included, route canvas allocated - must fit inside
-// gpuRouteContextDeviceBytes, and retained overflow growth must be reported
-// through the growth hook with its exact byte cost.
+// gpuRouteContextDeviceBytes, and the lazy directional buffers must be reported
+// through the growth hook with their exact byte cost.
 func TestGPURouteContextDeviceBytesCoversAllocations(t *testing.T) {
 	device, err := vulki.Open()
 	if err != nil {
@@ -384,7 +376,7 @@ func TestGPURouteContextDeviceBytesCoversAllocations(t *testing.T) {
 			_ = workspace.Close()
 			t.Fatalf("compile pitch-lag kernels: %v", err)
 		}
-		ctx, err := newGPURouteContext(device, kernels, workspace.ladder, capSize.X, capSize.Y, false)
+		ctx, err := newGPURouteContext(device, kernels, workspace.ladder, capSize.X, capSize.Y)
 		if err != nil {
 			_ = workspace.Close()
 			t.Fatalf("new %v budget context: %v", capSize, err)
@@ -415,28 +407,15 @@ func TestGPURouteContextDeviceBytesCoversAllocations(t *testing.T) {
 		if ctx.resident.binarizer.onRetainedAllocation == nil {
 			t.Fatal("route context binarizer has no growth hook")
 		}
-		grownCapacity := 2 * gpuFinderScanCapacity
-		if err := ctx.resident.binarizer.growFinderScan(grownCapacity); err != nil {
-			t.Fatalf("grow %v finder scan: %v", capSize, err)
+		charged := ctx.retainedExtraBytes.Load()
+		if err := ctx.resident.ensureFinderDirectionalControlLocked(); err != nil {
+			t.Fatalf("materialize %v directional buffers: %v", capSize, err)
 		}
-		wantGrowth := gpuFinderScanGrowthBytes(gpuFinderScanCapacity, grownCapacity)
-		if got := ctx.retainedExtraBytes.Load(); got != wantGrowth {
-			t.Fatalf("growth hook charged %d bytes, want %d", got, wantGrowth)
-		}
-		grownTotal, grownAllocationCount := vulkiBufferAllocationStats(
+		grown, _ := vulkiBufferAllocationStats(
 			borrowed, ctx.resident, ctx.resident.binarizer, ctx.preparer,
 		)
-		if grownAllocationCount != gpuRouteContextBufferCount {
-			t.Fatalf(
-				"grown %v context owns %d device buffers, accounting allows %d",
-				capSize, grownAllocationCount, gpuRouteContextBufferCount,
-			)
-		}
-		if grownTotal > budget+wantGrowth {
-			t.Fatalf(
-				"grown %v context allocates %d device bytes, budget plus growth %d is short",
-				capSize, grownTotal, budget+wantGrowth,
-			)
+		if got, want := ctx.retainedExtraBytes.Load()-charged, grown-allocated; got != want || want == 0 {
+			t.Fatalf("growth hook charged %d bytes for %d allocated", got, want)
 		}
 		if err := ctx.Close(); err != nil {
 			t.Errorf("close %v budget context: %v", capSize, err)

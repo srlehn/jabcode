@@ -3,17 +3,14 @@
 package detect
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"sync"
 
 	"github.com/srlehn/vulki"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/phaseprobe"
-	"github.com/srlehn/jabcode/internal/wire"
 )
 
 const (
@@ -55,18 +52,13 @@ type gpuResidentBinarizer struct {
 	// shared packed-mask host buffer after a later pass overwrote it.
 	generation uint64
 
-	// lazyChannels identifies the latest pass's shape-only channel bitmaps,
-	// so a mask snapshot can prove it copies the packed words of the pass it
-	// was asked about rather than a later pass's silently different masks.
-	lazyChannels [3]*core.Bitmap
-
 	// masksOnHost says the current pass's packed words have already been
 	// fetched, so a second host consumer reuses them instead of transferring
 	// the same masks again.
 	masksOnHost bool
 
-	// rowStride mirrors the consumer's finder walk spacing so the chain fold
-	// skips exactly the rows the walk would.
+	// rowStride is the finder walk's row spacing, which the batch requires to be
+	// every row.
 	rowStride int
 
 	device      *vulki.Device
@@ -81,7 +73,6 @@ type gpuResidentBinarizer struct {
 	sampleResult      *vulki.Buffer
 	sampleParams      *vulki.Buffer
 	moduleCountResult *vulki.Buffer
-	moduleCountParams *vulki.Buffer
 	alignCells        *vulki.Buffer
 	alignParams       *vulki.Buffer
 	alignTiles        *vulki.Buffer
@@ -121,12 +112,6 @@ type gpuResidentBinarizer struct {
 	offsetScores *vulki.Buffer
 	offsetParams *vulki.Buffer
 
-	// offsetTable is the last channel-offset search's scores, kept for the
-	// parity test: what the device stage produces is the table, and comparing
-	// it directly is stronger than comparing the offsets the shared selection
-	// then derives from it.
-	offsetTable []float64
-
 	foldParams     *vulki.Buffer
 	foldCandidates *vulki.Buffer
 	foldPatterns   *vulki.Buffer
@@ -157,56 +142,12 @@ type gpuResidentBinarizer struct {
 	finderFoldCursor        *vulki.Buffer
 	finderGeometryIndirect  *vulki.Buffer
 
-	// sampledGrid is the module grid the sampler most recently produced. The
-	// payload chain reads that grid where it lies, so a correction asked about
-	// any other sample - a cached alignment resample, another route's symbol -
-	// must be declined rather than answered from the wrong modules.
-	sampledGrid *core.Bitmap
-
-	// sampleRetain holds the grids an later sample displaced, so a host stage
-	// can still read one it was handed earlier. The chain always works on
-	// sampleResult; these slots only preserve what that buffer used to hold, and
-	// each one is matched by grid identity exactly as the current sample is.
-	sampleRetain     [gpuSampleRetainSlots]*vulki.Buffer
-	sampleRetained   [gpuSampleRetainSlots]*core.Bitmap
-	sampleRetainNext int
-
-	// sampleDisplaced counts grids the ring dropped because every slot still
-	// held an unread one. The capacity below is derived from what a route can
-	// hold at once rather than proven, so this is what would show the
-	// derivation to be wrong instead of a decode quietly losing a fallback.
-	sampleDisplaced int
-
-	// metadataFetchDerived brings the record's derived region back as well.
-	// Only the cross-check that compares the device's normalized palette and
-	// thresholds with the host's sets it; a decode rederives both and would
-	// discard them.
-	metadataFetchDerived bool
-
 	// A failed submission can leave either cache partly written. The next
 	// recorder clears its validity rather than trusting device work that did not
 	// complete.
 	permutationCacheDirty bool
 	ldpcMatrixCacheDirty  bool
 	metadataRowsReady     bool
-	payloadControlReady   bool
-	payloadControlVariant wire.Variant
-
-	// finderPoolMirror is the family candidate union as the host last saw it.
-	// It is fetched only when a fallback asks and dropped whenever a fold or a
-	// reset moves the device pool underneath it.
-	finderPoolMirror   []FinderPattern
-	finderPoolMirrored bool
-	// finderPoolShares fails closed if a future retry exceeds the allocation's
-	// complete-locate proof. It resets with the pool records.
-	finderPoolShares int
-
-	// poolsStale says the unions still hold a previous locate's candidates
-	// because no reset has succeeded since. A fold declines while it is set:
-	// the corner completion searches the pool, and a corner drawn from a symbol
-	// this locate never saw is exactly the substitution nothing downstream can
-	// report.
-	poolsStale bool
 
 	// foldTemporaries releases the per-call binding sets of a fold recorded into
 	// a caller's recorder. They cannot close while that recording is alive, so
@@ -218,7 +159,6 @@ type gpuResidentBinarizer struct {
 	balanceKernel              *vulki.Kernel
 	blocksKernel               *vulki.Kernel
 	sampleKernel               *vulki.Kernel
-	moduleCountKernel          *vulki.Kernel
 	moduleCountResidentKernel  *vulki.Kernel
 	finderGeometryKernel       *vulki.Kernel
 	offsetKernel               *vulki.Kernel
@@ -282,7 +222,6 @@ type gpuResidentBinarizer struct {
 	secondaryBSIFinalizeBindings *vulki.BindingSet
 	historicalCompactBindings    *vulki.BindingSet
 	sampleBindings               *vulki.BindingSet
-	moduleCountBindings          *vulki.BindingSet
 	moduleCountResidentBindings  *vulki.BindingSet
 	finderGeometryBindings       *vulki.BindingSet
 	binarizerPrimaryBindings     *vulki.BindingSet
@@ -540,18 +479,6 @@ func (resident *gpuResidentBinarizer) releaseInputBindings(input *vulki.Buffer) 
 	return errors.Join(bindings.balance.Close(), bindings.histogram.Close())
 }
 
-func (resident *gpuResidentBinarizer) Binarize(
-	input *vulki.Buffer,
-	width, height int,
-	blkThs []float32,
-	printLevels bool,
-	scanChannels uint32,
-) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
-	return resident.binarize(
-		input, width, height, blkThs, printLevels, scanChannels, false, nil, false, nil,
-	)
-}
-
 func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 	recorder *vulki.Recorder,
 	width, height, scanCapacity int,
@@ -647,6 +574,9 @@ func (resident *gpuResidentBinarizer) recordPrimaryBinarizerControlLocked(
 // so the pyramid can record a level's binarize and fold together while the
 // previous level runs. The caller then owns submission: nothing the binarize
 // writes is valid before it, and into must be discarded on an error.
+//
+// The masks come back as shape-only bitmaps with the materializer that fills
+// them, as lazyChannelsLocked describes.
 func (resident *gpuResidentBinarizer) BinarizePrimaryBatch(
 	input *vulki.Buffer,
 	width, height int,
@@ -654,261 +584,126 @@ func (resident *gpuResidentBinarizer) BinarizePrimaryBatch(
 	pyramidSuccess *vulki.Buffer,
 	resetSuccess bool,
 	into *vulki.Recorder,
-) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
-	return resident.binarize(
-		input, width, height, nil, false, scanChannels, true,
-		pyramidSuccess, resetSuccess, into,
-	)
-}
-
-func (resident *gpuResidentBinarizer) binarize(
-	input *vulki.Buffer,
-	width, height int,
-	blkThs []float32,
-	printLevels bool,
-	scanChannels uint32,
-	primaryControl bool,
-	pyramidSuccess *vulki.Buffer,
-	resetSuccess bool,
-	into *vulki.Recorder,
-) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
+) ([3]*core.Bitmap, func() error, error) {
 	var empty [3]*core.Bitmap
 	if resident == nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
+		return empty, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
 	}
 	resident.mu.Lock()
 	defer resident.mu.Unlock()
 	if resident.closed || resident.device == nil || resident.device.Closed() || resident.binarizer == nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
+		return empty, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
 	}
-	pixelCount, err := resident.validateBinarizationLocked(width, height, blkThs)
-	if err != nil {
-		return empty, nil, nil, err
+	if width <= 0 || height <= 0 || width > resident.binarizer.maxWidth || height > resident.binarizer.maxHeight {
+		return empty, nil, fmt.Errorf(
+			"jabcode: resident GPU image %dx%d exceeds configured maximum %dx%d",
+			width, height, resident.binarizer.maxWidth, resident.binarizer.maxHeight,
+		)
 	}
-	if input == nil || input.Size() < uint64(pixelCount)*4 {
-		return empty, nil, nil, fmt.Errorf("jabcode: resident GPU input buffer is too small")
+	if input == nil || input.Size() < uint64(width*height)*4 {
+		return empty, nil, fmt.Errorf("jabcode: resident GPU input buffer is too small")
+	}
+	if scanChannels == 0 ||
+		scanChannels&^finderScanChannelMask(true, bsiFamilyFinderEnabled) != 0 ||
+		resident.rowStride != 1 {
+		return empty, nil, fmt.Errorf(
+			"jabcode: resident GPU primary control requires the ordinary batch pass",
+		)
 	}
 	bindings, err := resident.bindingsFor(input)
 	if err != nil {
-		return empty, nil, nil, err
+		return empty, nil, err
 	}
-	params, blocksX, blocksY := gpuResidentBinarizerParams(
-		width, height, blkThs, printLevels, resident.rowStride,
-	)
-	binary.LittleEndian.PutUint32(
-		params[gpuBinarizerScanChannelsOffset:], scanChannels,
-	)
 	preparedBindings, err := resident.preparedBindingsFor(resident.balanced)
 	if err != nil {
-		return empty, nil, nil, err
+		return empty, nil, err
 	}
 	recorder := into
 	if recorder == nil {
 		recorder, err = resident.device.NewRecorder()
 		if err != nil {
-			return empty, nil, nil, fmt.Errorf("jabcode: create resident GPU binarizer recorder: %w", err)
+			return empty, nil, fmt.Errorf("jabcode: create resident GPU binarizer recorder: %w", err)
 		}
 		defer recorder.Close()
 	}
 	if err := recorder.Fill(resident.histogram, 0, gpuRGBHistogramBytes, 0); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: clear resident GPU RGB histogram: %w", err)
+		return empty, nil, fmt.Errorf("jabcode: clear resident GPU RGB histogram: %w", err)
 	}
-	if primaryControl {
-		// The row chain below begins this locate's module-size distribution.
-		// Clearing at the later fold boundary would erase precisely the initial
-		// evidence the resident retry scheduler needs.
-		if err := recorder.Fill(
-			resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*moduleSeedsChannels*4, 0,
-		); err != nil {
-			return empty, nil, nil, fmt.Errorf("jabcode: clear resident GPU seed histogram: %w", err)
-		}
-		if err := recorder.Barrier(resident.binarizer.seedHistogram); err != nil {
-			return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU seed histogram reset: %w", err)
-		}
-		if blkThs != nil || printLevels || scanChannels == 0 ||
-			scanChannels&^finderScanChannelMask(true, bsiFamilyFinderEnabled) != 0 ||
-			resident.rowStride != 1 {
-			return empty, nil, nil, fmt.Errorf(
-				"jabcode: resident GPU primary control requires the ordinary batch pass",
-			)
-		}
-		if err := resident.recordPrimaryBinarizerControlLocked(
-			recorder, width, height, resident.binarizer.scanCapacity,
-			scanChannels,
-			pyramidSuccess, resetSuccess,
-		); err != nil {
-			return empty, nil, nil, err
-		}
-	} else if err := recordGPUUpdate(
-		recorder, "upload.binarizer_params", resident.binarizer.params, 0, params[:],
+	// The row chain below begins this locate's module-size distribution.
+	// Clearing at the later fold boundary would erase precisely the initial
+	// evidence the resident retry scheduler needs.
+	if err := recorder.Fill(
+		resident.binarizer.seedHistogram, 0, moduleSeedsBuckets*moduleSeedsChannels*4, 0,
 	); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: update resident GPU binarizer parameters: %w", err)
+		return empty, nil, fmt.Errorf("jabcode: clear resident GPU seed histogram: %w", err)
 	}
-	pixelGroups := gpuCanvasWorkgroups(width, height)
-	var dispatchHistogram error
-	if primaryControl {
-		dispatchHistogram = recorder.DispatchIndirect(
-			resident.histogramKernel, bindings.histogram,
-			resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectCanvas,
-		)
-	} else {
-		dispatchHistogram = recorder.Dispatch(
-			resident.histogramKernel, bindings.histogram, pixelGroups,
-		)
+	if err := recorder.Barrier(resident.binarizer.seedHistogram); err != nil {
+		return empty, nil, fmt.Errorf("jabcode: synchronize resident GPU seed histogram reset: %w", err)
 	}
-	if err := dispatchHistogram; err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: dispatch resident GPU RGB histogram: %w", err)
+	if err := resident.recordPrimaryBinarizerControlLocked(
+		recorder, width, height, resident.binarizer.scanCapacity,
+		scanChannels,
+		pyramidSuccess, resetSuccess,
+	); err != nil {
+		return empty, nil, err
+	}
+	if err := recorder.DispatchIndirect(
+		resident.histogramKernel, bindings.histogram,
+		resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectCanvas,
+	); err != nil {
+		return empty, nil, fmt.Errorf("jabcode: dispatch resident GPU RGB histogram: %w", err)
 	}
 	if err := recorder.Barrier(resident.histogram); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU RGB histogram: %w", err)
+		return empty, nil, fmt.Errorf("jabcode: synchronize resident GPU RGB histogram: %w", err)
 	}
-	var dispatchBounds error
-	if primaryControl {
-		dispatchBounds = recorder.DispatchIndirect(
-			resident.boundsKernel, resident.boundsBindings,
-			resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectBounds,
-		)
-	} else {
-		dispatchBounds = recorder.Dispatch(
-			resident.boundsKernel,
-			resident.boundsBindings,
-			vulki.Workgroups{X: 1, Y: 1, Z: 1},
-		)
-	}
-	if err := dispatchBounds; err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: dispatch resident GPU histogram bounds: %w", err)
+	if err := recorder.DispatchIndirect(
+		resident.boundsKernel, resident.boundsBindings,
+		resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectBounds,
+	); err != nil {
+		return empty, nil, fmt.Errorf("jabcode: dispatch resident GPU histogram bounds: %w", err)
 	}
 	if err := recorder.Barrier(resident.bounds); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU histogram bounds: %w", err)
+		return empty, nil, fmt.Errorf("jabcode: synchronize resident GPU histogram bounds: %w", err)
 	}
-	var dispatchBalance error
-	if primaryControl {
-		dispatchBalance = recorder.DispatchIndirect(
-			resident.balanceKernel, bindings.balance,
-			resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectCanvas,
-		)
-	} else {
-		dispatchBalance = recorder.Dispatch(
-			resident.balanceKernel, bindings.balance, pixelGroups,
-		)
-	}
-	if err := dispatchBalance; err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: dispatch resident GPU RGB balance: %w", err)
+	if err := recorder.DispatchIndirect(
+		resident.balanceKernel, bindings.balance,
+		resident.primaryBinarizerIndirect, gpuPrimaryBinarizerIndirectCanvas,
+	); err != nil {
+		return empty, nil, fmt.Errorf("jabcode: dispatch resident GPU RGB balance: %w", err)
 	}
 	if err := recorder.Barrier(resident.balanced); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: synchronize resident GPU RGB balance: %w", err)
+		return empty, nil, fmt.Errorf("jabcode: synchronize resident GPU RGB balance: %w", err)
 	}
-	var chainChannels uint32
-	if primaryControl {
-		chainChannels, err = resident.recordPreparedBinarizationIndirectLocked(
-			recorder, preparedBindings, scanChannels, printLevels,
-			resident.primaryBinarizerIndirect,
-			gpuBinarizerIndirectOffsets{
-				canvas: gpuPrimaryBinarizerIndirectCanvas,
-				blocks: gpuPrimaryBinarizerIndirectBlocks,
-				pack:   gpuPrimaryBinarizerIndirectPack,
-				scan:   gpuPrimaryBinarizerIndirectScan,
-				chain:  gpuPrimaryBinarizerIndirectChain,
-			},
-			true,
-		)
-	} else {
-		chainChannels, err = resident.recordPreparedBinarizationLocked(
-			recorder, preparedBindings, width, height, blkThs, blocksX, blocksY,
-			scanChannels, printLevels, false,
-		)
-	}
+	chainChannels, err := resident.recordPreparedBinarizationIndirectLocked(
+		recorder, preparedBindings, scanChannels,
+		resident.primaryBinarizerIndirect,
+		gpuBinarizerIndirectOffsets{
+			canvas: gpuPrimaryBinarizerIndirectCanvas,
+			blocks: gpuPrimaryBinarizerIndirectBlocks,
+			pack:   gpuPrimaryBinarizerIndirectPack,
+			scan:   gpuPrimaryBinarizerIndirectScan,
+			chain:  gpuPrimaryBinarizerIndirectChain,
+		},
+		true,
+	)
 	if err != nil {
-		return empty, nil, nil, err
+		return empty, nil, err
 	}
 	// Checked before anything runs: with every scanned channel chained, the
-	// hits below stay resident and need no result from this submission, which
-	// is what lets a caller-owned recording defer it.
-	if primaryControl && chainChannels&scanChannels != scanChannels {
-		return empty, nil, nil, fmt.Errorf(
+	// hits stay resident and need no result from this submission, which is what
+	// lets a caller-owned recording defer it.
+	if chainChannels&scanChannels != scanChannels {
+		return empty, nil, fmt.Errorf(
 			"jabcode: resident GPU primary row chain is unavailable",
 		)
 	}
 	if into == nil {
 		if err := submitAndWait(recorder); err != nil {
-			return empty, nil, nil, fmt.Errorf("jabcode: run resident GPU binarizer: %w", err)
+			return empty, nil, fmt.Errorf("jabcode: run resident GPU binarizer: %w", err)
 		}
 	}
 	channels, materialize := resident.lazyChannelsLocked(width, height)
-	hits := resident.finishScanHitsLocked(
-		width, height, scanChannels, chainChannels, printLevels)
-	return channels, hits, materialize, nil
-}
-
-func (resident *gpuResidentBinarizer) BinarizeBalanced(
-	width, height int,
-	blkThs []float32,
-	printLevels bool,
-	scanChannels uint32,
-) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
-	if resident == nil {
-		return [3]*core.Bitmap{}, nil, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
-	}
-	return resident.BinarizePrepared(resident.balanced, width, height, blkThs, printLevels, scanChannels)
-}
-
-func (resident *gpuResidentBinarizer) BinarizePrepared(
-	input *vulki.Buffer,
-	width, height int,
-	blkThs []float32,
-	printLevels bool,
-	scanChannels uint32,
-) ([3]*core.Bitmap, *finderPassRowHits, func() error, error) {
-	var empty [3]*core.Bitmap
-	if resident == nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
-	}
-	resident.mu.Lock()
-	defer resident.mu.Unlock()
-	if resident.closed || resident.device == nil || resident.device.Closed() || resident.binarizer == nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
-	}
-	pixelCount, err := resident.validateBinarizationLocked(width, height, blkThs)
-	if err != nil {
-		return empty, nil, nil, err
-	}
-	if input == nil || input.Size() < uint64(pixelCount)*4 {
-		return empty, nil, nil, fmt.Errorf("jabcode: resident GPU prepared input buffer is too small")
-	}
-	params, blocksX, blocksY := gpuResidentBinarizerParams(
-		width, height, blkThs, printLevels, resident.rowStride,
-	)
-	binary.LittleEndian.PutUint32(
-		params[gpuBinarizerScanChannelsOffset:], scanChannels,
-	)
-	preparedBindings, err := resident.preparedBindingsFor(input)
-	if err != nil {
-		return empty, nil, nil, err
-	}
-	recorder, err := resident.device.NewRecorder()
-	if err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: create resident GPU rebinarizer recorder: %w", err)
-	}
-	defer recorder.Close()
-	if err := recordGPUUpdate(
-		recorder, "upload.binarizer_params", resident.binarizer.params, 0, params[:],
-	); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: update resident GPU rebinarizer parameters: %w", err)
-	}
-	chainChannels, err := resident.recordPreparedBinarizationLocked(
-		recorder, preparedBindings, width, height, blkThs, blocksX, blocksY,
-		scanChannels, printLevels, false,
-	)
-	if err != nil {
-		return empty, nil, nil, err
-	}
-	if err := submitAndWait(recorder); err != nil {
-		return empty, nil, nil, fmt.Errorf("jabcode: run resident GPU rebinarizer: %w", err)
-	}
-	channels, materialize := resident.lazyChannelsLocked(width, height)
-	hits := resident.finishScanHitsLocked(
-		width, height, scanChannels, chainChannels, printLevels)
-	return channels, hits, materialize, nil
+	return channels, materialize, nil
 }
 
 // lazyChannelsLocked returns the pass's binarized channels as shape-only
@@ -926,7 +721,6 @@ func (resident *gpuResidentBinarizer) lazyChannelsLocked(
 	for c := range channels {
 		channels[c] = &core.Bitmap{Width: width, Height: height, Channels: 1}
 	}
-	resident.lazyChannels = channels
 	materialize := func() error {
 		resident.mu.Lock()
 		defer resident.mu.Unlock()
@@ -977,143 +771,10 @@ func (resident *gpuResidentBinarizer) packedMasksLocked(width, height int) ([]by
 	return packedMasks, nil
 }
 
-// snapshotChannels copies the current pass's downloaded packed mask words so
-// their expansion can outlive the pass and its context lease. channels must
-// be this binarizer's latest lazy pass; the returned materializer fills those
-// bitmaps on first need without touching the binarizer again.
-func (resident *gpuResidentBinarizer) snapshotChannels(channels [3]*core.Bitmap) (func() error, error) {
-	resident.mu.Lock()
-	defer resident.mu.Unlock()
-	if resident.closed || resident.binarizer == nil {
-		return nil, fmt.Errorf("jabcode: resident GPU binarizer is closed")
-	}
-	if channels != resident.lazyChannels {
-		return nil, fmt.Errorf("jabcode: resident GPU mask snapshot requested for a superseded pass")
-	}
-	width, height := channels[0].Width, channels[0].Height
-	size := uint64(((width*height + 7) / 8) * 4)
-	// The words are copied device-side. That is what makes the snapshot free of
-	// host traffic: a later pass may overwrite packedMasks, but this pass's
-	// masks survive in a buffer the route's own lease keeps alive, and they are
-	// fetched only if a reader actually turns up.
-	recorder, err := resident.device.NewRecorder()
-	if err != nil {
-		return nil, fmt.Errorf("jabcode: create GPU mask preserve recorder: %w", err)
-	}
-	defer recorder.Close()
-	if err := recorder.Copy(
-		resident.binarizer.preservedMasks, 0, resident.binarizer.packedMasks, 0, size,
-	); err != nil {
-		return nil, fmt.Errorf("jabcode: record GPU mask preservation: %w", err)
-	}
-	if err := submitAndWait(recorder); err != nil {
-		return nil, fmt.Errorf("jabcode: preserve GPU masks: %w", err)
-	}
-
-	var packed []byte
-	fetch := func() ([]byte, error) {
-		if packed != nil {
-			return packed, nil
-		}
-		out := make([]byte, size)
-		phaseprobe.Count("download.preserved_masks", len(out))
-		if err := resident.binarizer.preservedMasks.Download(out); err != nil {
-			return nil, fmt.Errorf("jabcode: download preserved GPU masks: %w", err)
-		}
-		packed = out
-		return packed, nil
-	}
-	for channel, bitmap := range channels {
-		bitmap.SetPixelReader(func(x, y int) byte {
-			words, err := fetch()
-			if err != nil {
-				return 0
-			}
-			pixel := y*width + x
-			word := binary.LittleEndian.Uint32(words[(pixel/8)*4:])
-			return b2byte(word>>uint((pixel%8)*3+channel)&1 != 0)
-		})
-	}
-	return func() error {
-		words, err := fetch()
-		if err != nil {
-			return err
-		}
-		shape := core.Bitmap{Width: width, Height: height}
-		filled := unpackGPUBinarizerMasks(&shape, words)
-		for c := range channels {
-			channels[c].Pix = filled[c].Pix
-			channels[c].SetPixelReader(nil)
-		}
-		return nil
-	}, nil
-}
-
-func (resident *gpuResidentBinarizer) validateBinarizationLocked(
-	width, height int,
-	blkThs []float32,
-) (int, error) {
-	if width <= 0 || height <= 0 || width > resident.binarizer.maxWidth || height > resident.binarizer.maxHeight {
-		return 0, fmt.Errorf(
-			"jabcode: resident GPU image %dx%d exceeds configured maximum %dx%d",
-			width, height, resident.binarizer.maxWidth, resident.binarizer.maxHeight,
-		)
-	}
-	if blkThs != nil && len(blkThs) < 3 {
-		return 0, fmt.Errorf("jabcode: resident GPU binarizer needs three fixed thresholds")
-	}
-	return width * height, nil
-}
-
-func (resident *gpuResidentBinarizer) recordPreparedBinarizationLocked(
-	recorder *vulki.Recorder,
-	bindings gpuResidentPreparedBindings,
-	width, height int,
-	blkThs []float32,
-	blocksX, blocksY int,
-	scanChannels uint32,
-	printLevels bool,
-	controlReady bool,
-) (uint32, error) {
-	if blkThs == nil {
-		if err := recorder.Dispatch(
-			resident.blocksKernel,
-			bindings.blocks,
-			vulki.Workgroups{X: uint32(blocksX), Y: uint32(blocksY), Z: 1},
-		); err != nil {
-			return 0, fmt.Errorf("jabcode: dispatch resident GPU block thresholds: %w", err)
-		}
-		if err := recorder.Barrier(resident.binarizer.thresholds); err != nil {
-			return 0, fmt.Errorf("jabcode: synchronize resident GPU block thresholds: %w", err)
-		}
-	}
-	if err := resident.binarizer.recordComputeWithClassifier(
-		recorder,
-		bindings.classifier,
-		width,
-		height,
-	); err != nil {
-		return 0, err
-	}
-	var chainChannels uint32
-	if scanChannels != 0 {
-		var err error
-		chainChannels, err = resident.binarizer.recordFinderScan(
-			recorder, width, height, scanChannels, printLevels,
-			resident.rowStride, controlReady,
-		)
-		if err != nil {
-			return 0, err
-		}
-	}
-	return chainChannels, nil
-}
-
 func (resident *gpuResidentBinarizer) recordPreparedBinarizationIndirectLocked(
 	recorder *vulki.Recorder,
 	bindings gpuResidentPreparedBindings,
 	scanChannels uint32,
-	printLevels bool,
 	indirect *vulki.Buffer,
 	offsets gpuBinarizerIndirectOffsets,
 	clearPacked bool,
@@ -1138,7 +799,7 @@ func (resident *gpuResidentBinarizer) recordPreparedBinarizationIndirectLocked(
 		return 0, nil
 	}
 	return resident.binarizer.recordFinderScanIndirect(
-		recorder, scanChannels, printLevels, indirect, offsets,
+		recorder, scanChannels, indirect, offsets,
 	)
 }
 
@@ -1151,136 +812,6 @@ func (resident *gpuResidentBinarizer) SetRowStride(stride int) {
 	resident.mu.Lock()
 	defer resident.mu.Unlock()
 	resident.rowStride = stride
-}
-
-// ScanDirection sweeps one probe direction over the masks the last binarize
-// left resident. A nil result means the caller should sweep on the CPU.
-func (resident *gpuResidentBinarizer) ScanDirection(
-	width, height int,
-	dir scanDirection,
-	step, channel int,
-) (finderDirSweep, error) {
-	if resident == nil {
-		return finderDirSweep{}, nil
-	}
-	resident.mu.Lock()
-	defer resident.mu.Unlock()
-	if resident.closed || resident.device == nil || resident.device.Closed() || resident.binarizer == nil {
-		return finderDirSweep{}, nil
-	}
-	// Every sweep materializes. A resident one had exactly one consumer, the
-	// host-facing fold, and that is gone.
-	return resident.binarizer.scanDirectionHits(width, height, dir, step, channel)
-}
-
-// scanHitsLocked parses the last recorded finder scan's downloaded records
-// and chain outcomes, or returns nil when the pass did not scan.
-// ScanDirectionBatch sweeps several directions over the still resident masks in
-// one submission. A nil result means the caller should sweep them one at a time.
-func (resident *gpuResidentBinarizer) ScanDirectionBatch(
-	width, height int,
-	dirs []scanDirection,
-	step, channel int,
-) ([]finderDirSweep, error) {
-	if resident == nil || len(dirs) == 0 {
-		return nil, nil
-	}
-	resident.mu.Lock()
-	defer resident.mu.Unlock()
-	if resident.closed || resident.device == nil || resident.device.Closed() || resident.binarizer == nil {
-		return nil, nil
-	}
-	return resident.binarizer.scanDirectionBatchHits(width, height, dirs, step, channel)
-}
-
-func (resident *gpuResidentBinarizer) scanHitsLocked(scanChannels, chainChannels uint32) *finderPassRowHits {
-	if scanChannels == 0 {
-		return nil
-	}
-	// A pass whose fold covers every scanned channel never downloaded its raw
-	// records, so its hits are restored from the summary and, only if a host arm
-	// asks for them, from the compacted candidates the chain left on the device.
-	if covered := resident.binarizer.rowSummaryValid; covered&scanChannels == scanChannels {
-		binarizer := resident.binarizer
-		return parseFinderRowSummary(
-			binarizer.hostRowSummary,
-			scanChannels,
-			covered,
-			// The fetch takes the lock the caller of this function already
-			// holds, so it must run after the pass has been handed over and
-			// never from inside a locked section. The consumer reads hits from
-			// the detector, which is exactly that.
-			func(channel, count int) ([]byte, bool) {
-				resident.mu.Lock()
-				defer resident.mu.Unlock()
-				if resident.closed || resident.binarizer != binarizer {
-					return nil, false
-				}
-				if !binarizer.downloadRowCompacted(channel, count) {
-					return nil, false
-				}
-				return binarizer.hostRowCompacted, true
-			},
-		)
-	}
-	chainOutcomes := resident.binarizer.hostChainOutcomes
-	if chainChannels == 0 {
-		chainOutcomes = nil
-	}
-	return parseFinderScanRecords(
-		resident.binarizer.hostScanRecords,
-		chainOutcomes,
-		scanChannels,
-		chainChannels,
-	)
-}
-
-// finishScanHitsLocked leaves a fully chained summary resident for the device
-// fold. Its materializer preserves the CPU fallback: if that fold declines,
-// the consumer fetches the summary and then exactly the compacted or raw records
-// the old eager path would have fetched. The caller holds resident.mu and has
-// already advanced generation for this pass.
-func (resident *gpuResidentBinarizer) finishScanHitsLocked(
-	width, height int,
-	scanChannels, chainChannels uint32,
-	printLevels bool,
-) *finderPassRowHits {
-	if scanChannels == 0 {
-		return nil
-	}
-	if chainChannels == 0 || chainChannels&scanChannels != scanChannels {
-		chainChannels = resident.binarizer.downloadFinderScan(
-			width, height, scanChannels, chainChannels, printLevels, resident.rowStride)
-		return resident.scanHitsLocked(scanChannels, chainChannels)
-	}
-
-	binarizer := resident.binarizer
-	generation := resident.generation
-	rowStride := resident.rowStride
-	hits := &finderPassRowHits{
-		channelMask:     scanChannels,
-		outcomeChannels: chainChannels,
-		outcomes:        []finderChainOutcome{},
-		valid:           true,
-		summaryResident: chainChannels,
-	}
-	hits.materialize = func(target *finderPassRowHits) bool {
-		resident.mu.Lock()
-		defer resident.mu.Unlock()
-		if resident.closed || resident.binarizer != binarizer ||
-			resident.generation != generation {
-			return false
-		}
-		materializedChannels := binarizer.downloadFinderScan(
-			width, height, scanChannels, chainChannels, printLevels, rowStride)
-		materialized := resident.scanHitsLocked(scanChannels, materializedChannels)
-		if materialized == nil {
-			return false
-		}
-		*target = *materialized
-		return target.valid
-	}
-	return hits
 }
 
 func (resident *gpuResidentBinarizer) DownloadBalanced(
@@ -1321,40 +852,6 @@ func (resident *gpuResidentBinarizer) DownloadPrepared(
 	return bm, nil
 }
 
-func gpuResidentBinarizerParams(
-	width, height int,
-	blkThs []float32,
-	printLevels bool,
-	rowStride int,
-) (params [gpuBinarizerParamsSize]byte, blocksX, blocksY int) {
-	binary.LittleEndian.PutUint32(params[0:], uint32(width))
-	binary.LittleEndian.PutUint32(params[4:], uint32(height))
-	flags := uint32(0)
-	if blkThs == nil {
-		blockSize := capInt(min(width, height)/binThresholdDivisor, binMinBlock, binMaxBlock)
-		blocksX = (width + blockSize - 1) / blockSize
-		blocksY = (height + blockSize - 1) / blockSize
-		binary.LittleEndian.PutUint32(params[8:], uint32(blockSize))
-		binary.LittleEndian.PutUint32(params[12:], uint32(blocksX))
-		binary.LittleEndian.PutUint32(params[16:], uint32(blocksY))
-	} else {
-		flags |= 1
-		blocksX, blocksY = 1, 1
-		binary.LittleEndian.PutUint32(params[8:], 1)
-		binary.LittleEndian.PutUint32(params[12:], 1)
-		binary.LittleEndian.PutUint32(params[16:], 1)
-		binary.LittleEndian.PutUint32(params[24:], math.Float32bits(blkThs[0]))
-		binary.LittleEndian.PutUint32(params[28:], math.Float32bits(blkThs[1]))
-		binary.LittleEndian.PutUint32(params[32:], math.Float32bits(blkThs[2]))
-	}
-	if printLevels {
-		flags |= 2
-	}
-	binary.LittleEndian.PutUint32(params[20:], flags)
-	binary.LittleEndian.PutUint32(params[36:], uint32(max(rowStride, 1)))
-	return params, blocksX, blocksY
-}
-
 func (resident *gpuResidentBinarizer) Close() error {
 	if resident == nil {
 		return nil
@@ -1388,7 +885,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		delete(resident.inputBindings, input)
 	}
 	for _, bindings := range []*vulki.BindingSet{
-		resident.boundsBindings, resident.sampleBindings, resident.moduleCountBindings,
+		resident.boundsBindings, resident.sampleBindings,
 		resident.offsetBindings, resident.offsetSelectBindings,
 		resident.alignBindings, resident.alignPrepareBindings,
 		resident.alignConfirmBindings,
@@ -1425,7 +922,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	}
 	resident.boundsBindings = nil
 	resident.sampleBindings = nil
-	resident.moduleCountBindings = nil
 	resident.offsetBindings = nil
 	resident.offsetSelectBindings = nil
 	resident.alignBindings = nil
@@ -1509,7 +1005,6 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.payloadBitsKernel = nil
 	resident.payloadReliabilityKernel = nil
 	resident.admissionFixedKernel = nil
-	resident.moduleCountKernel = nil
 	resident.sampleKernel = nil
 	resident.blocksKernel = nil
 	resident.balanceKernel = nil
@@ -1521,10 +1016,10 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		closeErrors = append(closeErrors, resident.binarizer.Close())
 		resident.binarizer = nil
 	}
-	for _, buffer := range append([]*vulki.Buffer{
+	for _, buffer := range []*vulki.Buffer{
 		resident.balanced, resident.bounds, resident.histogram,
 		resident.sampleResult, resident.sampleParams,
-		resident.moduleCountResult, resident.moduleCountParams,
+		resident.moduleCountResult,
 		resident.alignCells, resident.alignParams, resident.alignTiles,
 		resident.alignRects, resident.alignIndirect,
 		resident.ldpcRows, resident.ldpcBits, resident.ldpcReliability,
@@ -1551,20 +1046,17 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 		resident.finderRowIndirect, resident.finderDirectionalCursor,
 		resident.finderFoldCursor, resident.finderFamilySelect,
 		resident.finderGeometryIndirect,
-	}, resident.sampleRetain[:]...) {
+	} {
 		if buffer != nil {
 			closeErrors = append(closeErrors, buffer.Close())
 		}
 	}
-	clear(resident.sampleRetain[:])
-	clear(resident.sampleRetained[:])
 	resident.balanced = nil
 	resident.bounds = nil
 	resident.histogram = nil
 	resident.sampleResult = nil
 	resident.sampleParams = nil
 	resident.moduleCountResult = nil
-	resident.moduleCountParams = nil
 	resident.offsetScores = nil
 	resident.offsetParams = nil
 	resident.alignCells = nil
@@ -1628,10 +1120,8 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 	resident.finderFoldCursor = nil
 	resident.finderFamilySelect = nil
 	resident.finderGeometryIndirect = nil
-	resident.sampledGrid = nil
 	resident.permutationCacheDirty = false
 	resident.ldpcMatrixCacheDirty = false
-	resident.payloadControlReady = false
 	if resident.ownsKernels {
 		closeErrors = append(closeErrors, resident.kernels.Close())
 	}

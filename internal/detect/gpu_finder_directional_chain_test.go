@@ -10,14 +10,11 @@ import (
 	"testing"
 
 	"github.com/srlehn/vulki"
-
-	"github.com/srlehn/jabcode/internal/core"
 )
 
 // TestGPUFinderDirectionalChainParity drives the production window and chain
-// kernels, then compares their ordered replay with the serial host chain over
-// the same raw records. It includes the host-only source-color signal, so the
-// gate covers the actual split rather than only the mask kernel.
+// kernels, then compares the candidates, counters and seeds they leave with the
+// serial host chain over the same raw records, source-colour signal included.
 func TestGPUFinderDirectionalChainParity(t *testing.T) {
 	const width, height = 360, 300
 	device, err := vulki.Open()
@@ -71,36 +68,23 @@ func TestGPUFinderDirectionalChainParity(t *testing.T) {
 		}
 		for _, degrees := range []float64{15, 45, 75} {
 			direction := newScanDirection(degrees)
-			// The reference arm needs the hits themselves, which only the
-			// scan-only sweep returns: with the chain engaged the device keeps
-			// them and hands back the candidates it kept plus their counters.
-			resident.binarizer.scanOnly = true
+			// The host arm needs the raw hits, which the chain folds away.
 			rawSweep, err := resident.binarizer.scanDirectionHits(
-				width, height, direction, 3, currentFamilySeekChannel,
+				width, height, direction, 3, currentFamilySeekChannel, printLevels, false,
 			)
-			resident.binarizer.scanOnly = false
 			if err != nil {
 				t.Fatalf("scan directional raw at %.0f degrees: %v", degrees, err)
 			}
 			if len(rawSweep.hits) == 0 {
 				t.Fatalf("directional raw scan at %.0f degrees produced no hits", degrees)
 			}
-			if rawSweep.summarized {
-				t.Fatal("scan-only sweep reported a device summary")
+			// The seed histogram accumulates across every scan, so it is emptied
+			// here to leave the chained sweep below as its only contributor.
+			if err := resident.ResetFinderPools(); err != nil {
+				t.Fatalf("reset the seed histogram: %v", err)
 			}
-			// The seed histogram is shared and accumulates across every scan of
-			// a locate, so it is taken and discarded here - the fetch clears it
-			// - leaving the chained sweep below as the only contributor the
-			// comparison sees. Without this the row chain's own share would
-			// arrive on the device arm and on neither host one.
-			resident.MaterializeSeedHistogram()
-			// The single-direction chained sweep is what this compares. The
-			// exported entry point routes the current family through the
-			// resident batch instead, which deliberately keeps its candidates
-			// and summary on the device for the assembly stage, so asking it
-			// here would compare a host arm against nothing.
 			sweep, err := resident.binarizer.scanDirectionHits(
-				width, height, direction, 3, currentFamilySeekChannel,
+				width, height, direction, 3, currentFamilySeekChannel, printLevels, true,
 			)
 			hits := sweep.hits
 			if err != nil {
@@ -108,9 +92,6 @@ func TestGPUFinderDirectionalChainParity(t *testing.T) {
 			}
 			if len(hits) == 0 {
 				t.Fatalf("directional chain at %.0f degrees produced no candidates", degrees)
-			}
-			if !hits[0].chained || !sweep.summarized {
-				t.Fatal("directional scan returned without a device-summarized chain")
 			}
 			if sweep.summary.rawHits != len(rawSweep.hits) {
 				t.Fatalf("summary counted %d raw hits, the sweep produced %d",
@@ -128,66 +109,48 @@ func TestGPUFinderDirectionalChainParity(t *testing.T) {
 					t.Fatalf("directional buffers charged %d bytes, want %d", got, want)
 				}
 			}
-			sortDirHits := func(list []finderDirHit) {
-				slices.SortFunc(list, func(a, b finderDirHit) int {
-					if order := cmp.Compare(a.centre.Y, b.centre.Y); order != 0 {
-						return order
-					}
-					if order := cmp.Compare(a.centre.X, b.centre.X); order != 0 {
-						return order
-					}
-					return cmp.Compare(a.module, b.module)
-				})
+			outcomes := make([]finderChainOutcome, len(hits))
+			for index, hit := range hits {
+				outcomes[index] = hit.outcome
 			}
-			sortDirHits(hits)
-			sortDirHits(rawSweep.hits)
+			got, survivors := hostConsumeOutcomes(outcomes)
+			var gotStats FinderPassStats
+			gotStats.RawHits = sweep.summary.rawHits
+			gotStats.BranchBlue, gotStats.BranchRed = sweep.summary.branchBlue, sweep.summary.branchRed
+			gotStats.RedColor, gotStats.RedClassified = sweep.summary.redColor, sweep.summary.redClassified
+			gotStats.CrossSurvivors = survivors
+			histogram, err := resident.SeedHistogram()
+			if err != nil {
+				t.Fatalf("read the seed histogram: %v", err)
+			}
+			seeds := 0
+			for _, count := range histogram[currentFamilySeekChannel*moduleSeedsBuckets:][:moduleSeedsBuckets] {
+				seeds += int(count)
+			}
 
-			run := func(chained bool) (*PrimaryDetector, primaryFamilyScan) {
-				chainChannels := channels
-				if chained {
-					for index, channel := range channels {
-						chainChannels[index] = &core.Bitmap{
-							Width: channel.Width, Height: channel.Height, Channels: channel.Channels,
-						}
-					}
+			slices.SortFunc(rawSweep.hits, func(a, b finderDirHit) int {
+				return cmp.Or(
+					cmp.Compare(a.centre.Y, b.centre.Y),
+					cmp.Compare(a.centre.X, b.centre.X),
+					cmp.Compare(a.module, b.module),
+				)
+			})
+			d := &PrimaryDetector{BM: bm, Ch: channels, Mode: normalDetect, printPass: printLevels}
+			d.Stats.Passes = append(d.Stats.Passes, FinderPassStats{})
+			want := newPrimaryFamilyScan()
+			for _, hit := range rawSweep.hits {
+				d.processDirectionalFamilyHit(direction, hit.centre, hit.module, &want)
+				if want.done {
+					break
 				}
-				d := &PrimaryDetector{BM: bm, Ch: chainChannels, Mode: normalDetect, printPass: printLevels}
-				d.Stats.Passes = append(d.Stats.Passes, FinderPassStats{})
-				state := newPrimaryFamilyScan()
-				if chained {
-					d.applyDirectionalSummary(sweep.summary)
-					// The module-size distribution no longer rides the summary;
-					// it reaches the host the way production reads it, from the
-					// shared histogram at the one decision that wants it.
-					d.seedHistogram = resident.MaterializeSeedHistogram
-					d.mergeDeviceSeedModules()
-					d.processDirectionalFamilyHits(direction, hits, &state)
-				} else {
-					for _, hit := range rawSweep.hits {
-						d.processDirectionalFamilyHit(direction, hit.centre, hit.module, &state)
-						if state.done {
-							break
-						}
-					}
-				}
-				return d, state
 			}
-			gotDetector, got := run(true)
-			wantDetector, want := run(false)
-			if gotDetector.directionalDeviceChainHits == 0 {
-				t.Fatal("production replay did not count any directional device-chain hits")
-			}
-			if gotDetector.channelExpansions != 0 {
-				t.Fatalf("device chain expanded host mask channels %d times", gotDetector.channelExpansions)
-			}
-			seedDrift := math.Abs(float64(gotDetector.seedModules.len() - wantDetector.seedModules.len()))
-			if !chainCountersAgree(gotDetector.Stats.Passes[0], wantDetector.Stats.Passes[0]) ||
-				seedDrift > chainDecisionDriftRate*float64(wantDetector.seedModules.len()) ||
+			seedDrift := math.Abs(float64(seeds - d.seedModules.len()))
+			if !chainCountersAgree(gotStats, d.Stats.Passes[0]) ||
+				seedDrift > chainDecisionDriftRate*float64(d.seedModules.len()) ||
 				!finderPatternsAgree(got.fps[:got.total], want.fps[:want.total]) ||
 				!finderPatternsNearlyAgree(got.weak, want.weak) {
-				t.Fatalf("directional chain differs at %.0f degrees, print=%t\nchain stats: %#v\nhost stats:  %#v\nchain fps: %#v\nhost fps:  %#v\nchain weak: %#v\nhost weak:  %#v",
-					degrees, printLevels,
-					gotDetector.Stats.Passes[0], wantDetector.Stats.Passes[0],
+				t.Fatalf("directional chain differs at %.0f degrees, print=%t\nchain stats: %#v\nhost stats:  %#v\nchain seeds: %d\nhost seeds:  %d\nchain fps: %#v\nhost fps:  %#v\nchain weak: %#v\nhost weak:  %#v",
+					degrees, printLevels, gotStats, d.Stats.Passes[0], seeds, d.seedModules.len(),
 					got.fps[:got.total], want.fps[:want.total], got.weak, want.weak)
 			}
 		}

@@ -105,7 +105,6 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "payload_bits", source: payloadBitsWGSL},
 		{name: "payload_reliability", source: payloadReliabilityWGSL},
 		{name: "admission_fixed", source: admissionFixedWGSL},
-		{name: "local_module_count", source: localModuleCountWGSL},
 		{name: "resident_local_module_count", source: residentLocalModuleCountWGSL},
 		{name: "pitch_samples", source: pitchSamplesWGSL},
 		{name: "pitch_line_sums", source: pitchLineSumsWGSL},

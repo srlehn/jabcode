@@ -101,9 +101,9 @@ type BatchImages struct {
 	Pictures *DiagPictures
 }
 
-// BatchPass is one finder pass a diagnosed level batch weighed: its label, as
-// the staged route names the same pass, its finder counters, and any pictures
-// requested by BatchImages, prepared on the device as they are written.
+// BatchPass is one finder pass a diagnosed level batch weighed: its label, its
+// finder counters, and any pictures requested by BatchImages, prepared on the
+// device as they are written.
 type BatchPass struct {
 	Stats      FinderPassStats
 	Trace      FinderPassTrace
@@ -613,12 +613,6 @@ type PrimaryDetector struct {
 	// stay observation-only. Reset per detection in locateInitialFinderFamilies.
 	familyPassCandidates [finderFamilyCount][]FinderPattern
 
-	// consensusCandidates caches the merged host and resident shares without
-	// changing the published pass candidates. A rare fallback must not make the
-	// detector's observable candidate list depend on whether that fallback ran.
-	consensusCandidates      []FinderPattern
-	consensusCandidatesReady bool
-
 	// contextualCandidates retains current-family finder groups that repeated
 	// within one scan direction after branch and colour classification, but failed
 	// the standalone cross-check chain. A later direction may locate the other
@@ -662,22 +656,12 @@ type PrimaryDetector struct {
 	// off and let one prepared frame answer every direction.
 	AxisAlignedScan bool
 
-	// materializeBitmap supplies balanced RGBA pixels only when a compact-mask
-	// finder pass proves they are needed for missing-finder confirmation,
-	// geometry or sampling. CPU detectors already carry pixels and leave it nil.
-	materializeBitmap func() error
-	materializeErr    error
-
-	// sampleGrid reads the module grid where the balanced pixels already are.
-	// A device-backed detector sets it so sampling costs the grid rather than
-	// the frame; CPU detectors leave it nil and SampleGrid falls back to the
-	// host sampler over BM.
-	sampleGrid func(core.Perspective, image.Point, [3]core.PointF) (*core.Bitmap, error)
-
-	// sampleBlocks assembles an alignment resample where the balanced pixels
-	// already are, scattering every block into one resident grid. Set alongside
-	// sampleGrid; nil means SampleBlocks assembles over BM on the host.
-	sampleBlocks func(image.Point, []AlignmentBlock) (*core.Bitmap, error)
+	// materializeBitmap and materializeChannels fill the balanced pixels and
+	// the binarized masks a device batch kept resident, when the host's docked
+	// walk reads them. Each runs at most once, while the batch's context is
+	// still leased. A host detector already carries both and leaves them nil.
+	materializeBitmap   func() error
+	materializeChannels func() error
 
 	// drawOverlay paints diagnostic segments over the prepared frame where it
 	// already is. Device-backed detectors set it; a host detector draws on BM.
@@ -685,118 +669,6 @@ type PrimaryDetector struct {
 	// downloaded pictures.
 	drawOverlay  func([]OverlaySegment) (*image.NRGBA, error)
 	diagPictures *DiagPictures
-
-	// correctPayload runs classification through error correction where the
-	// module grid already is, so a decode that sampled on the device never
-	// sends the grid back to be classified. Device-backed detectors set it;
-	// nil means PayloadDevice reports none and the host chain answers.
-	correctPayload core.PayloadDevice
-
-	// walkMetadata interprets the primary metadata strip where the module grid
-	// already is, so a device-route read never sends the grid back to be
-	// walked. Set alongside correctPayload; nil means MetadataDevice reports
-	// none and the host walks it.
-	walkMetadata core.MetadataDevice
-
-	// decodePrimary fuses the untraced metadata and payload stages into one
-	// resident submission and compact result. The staged devices above remain
-	// the evidence and fallback path.
-	decodePrimary core.PrimaryDevice
-
-	// materializeGrid fills a sampled grid's module data for the host stages
-	// that read modules. Set alongside sampleGrid; nil means the sampler's own
-	// bitmap already carries them, which is what a host sample produces.
-	materializeGrid core.GridDevice
-
-	// finderPool fetches the current family's candidate union from the device
-	// that accumulated it. Set alongside materializeGrid; nil means every
-	// direction folded on the host and familyPassCandidates already holds it.
-	finderPool func() ([]FinderPattern, bool)
-
-	// resetFinderPools empties the device's candidate unions and its seed
-	// histogram where the host lists empty. Set alongside finderPool.
-	resetFinderPools func()
-
-	// seedHistogram fetches the module-size distribution the device chains
-	// folded, for the one decision that reads it. Set alongside finderPool.
-	seedHistogram func() ([]uint32, bool)
-
-	// searchChannelOffsets scores the print plane displacements where the
-	// balanced pixels are. It is the stage that used to pull the whole frame
-	// across on every print-level detection.
-	searchChannelOffsets func(core.Perspective, image.Point) ([3]core.PointF, error)
-
-	// walkModuleCounts runs the local-sampling edge walk where the pixels are.
-	// Set alongside sampleGrid by device-backed detectors; nil means SideSize
-	// walks the edges on the host over BM.
-	walkModuleCounts func([]FinderPattern) ([4]int, error)
-
-	// materializeChannels fills the current pass's binarized channel bitmaps
-	// from the downloaded packed mask words. A pass whose families all replay
-	// device chain outcomes never reads mask pixels, so the expansion runs
-	// only for the CPU walk and chain fallbacks, the vertical scans, trace
-	// recording and a located success whose downstream geometry and sampling
-	// consume the channels. CPU preparers return full bitmaps and leave it
-	// nil. Single-shot per pass, like the pass's row hits.
-	materializeChannels func() error
-	channelExpansions   int
-	materializeChanErr  error
-
-	// searchAlignment locates a whole alignment grid on the device that already
-	// holds the masks. It is nil on a CPU detector, and then the host walks the
-	// grid cell by cell against d.Ch instead.
-	searchAlignment alignmentLocator
-
-	// searchAlignmentPositions answers the side-version walk's predicted
-	// positions on the device. Without it that walk is the one stage that still
-	// reads mask pixels on an otherwise device-resident read, and reading one
-	// pixel fetches the whole preserved snapshot.
-	searchAlignmentPositions alignmentPositionLocator
-
-	// detachChannels snapshots the current pass's downloaded packed mask
-	// words so the deferred expansion survives the GPU route's context
-	// lease. Set only by GPU-built detectors; the locate boundary invokes it
-	// through detachLocatedChannels on success, while the lease is held.
-	detachChannels func() error
-
-	// dirScanner is the current locate's preparer, kept so the directional
-	// retry can reach it without a device session of its own. Nil outside
-	// locateFinderFamilies, and on every entry point that has no preparer,
-	// which is what makes the CPU sweep the default rather than a fallback.
-	dirScanner finderPassPreparer
-	// parallelDirectionalBatches makes the production wiring observable to
-	// focused gates. It records batches that actually entered the parallel host
-	// chain, not device scans that fell back to serial processing.
-	parallelDirectionalBatches int
-	// directionalDeviceChainHits is emitted only at the coarse locate boundary
-	// under --timing, proving a target run exercised the new device stage without
-	// putting timestamps or logging locks inside the directional loop.
-	directionalDeviceChainHits int
-	// directionalDeviceSweeps counts directions the device answered at all.
-	// Without it a zero chain-hit run cannot be told apart from one where the
-	// device scan never produced a candidate, which have opposite fixes: a
-	// pipeline that was not ready in time against a device route that is not
-	// being reached.
-	directionalDeviceSweeps int
-	// directionalSweepNanos and directionalHostNanos split the directional
-	// retry between waiting for the device and working on the host. The split
-	// is what tells a slow device chain apart from a host consumer that lost
-	// its parallelism, and those have opposite fixes. Both are collected only
-	// while phase timing is enabled.
-	directionalSweepNanos int64
-	directionalHostNanos  int64
-
-	// dirScanErr keeps the first directional device failure of this locate.
-	// A device that fails silently is indistinguishable from one that is
-	// absent, so the failure is retained rather than swallowed; see
-	// DirectionalScanError.
-	dirScanErr error
-
-	// rowHits carries the device row scan's raw hits for the next
-	// findPrimaryFamilies call, which consumes them instead of walking the
-	// binarized rows itself; the hits are bit-identical to that walk. Nil or
-	// invalid (overflowed) hits keep the CPU walk. Single-shot per pass.
-	rowHits *finderPassRowHits
 }
 
 type finderFamilyResult struct {
@@ -812,50 +684,17 @@ type finderFamilyResult struct {
 	scan int
 }
 
-type preparedFinderPass struct {
-	average     [3]float32
-	input       *core.Bitmap
-	channels    [3]*core.Bitmap
-	rowHits     *finderPassRowHits
-	materialize func() error
-}
-
+// finderPassPreparer builds the images a locate's retry passes search, so the
+// pass ladder is one implementation whether the host or a browser device
+// filters and binarizes them.
 type finderPassPreparer interface {
 	averagePixelValue([]FinderPattern) ([3]float32, error)
 	estimatePitch() (int, int, error)
 	// prepare builds one retry pass's input and binarized channels.
-	// scanChannels selects the channels whose finder row scan should run
-	// where the masks live; a preparer without a device scan returns nil
-	// hits and the detector walks the rows itself. A non-nil materialize
-	// result means the channel bitmaps are shape-only until it runs; it is
-	// valid until the preparer's next pass.
-	prepare(rx, ry int, thresholds []float32, printLevels bool, scanChannels uint32) (*core.Bitmap, [3]*core.Bitmap, *finderPassRowHits, func() error, error)
-	// scanDirection sweeps one probe direction over the pass's masks where
-	// they already live, replacing seekPatternAlong for that direction and
-	// attaching device-chain outcomes when the shared chain is ready. Nil hits
-	// mean no device sweep ran - no session, no kernel, or a sweep whose record
-	// buffer overflowed - and the caller walks the direction itself.
-	//
-	// It is called per direction inside the retry rather than once per pass so
-	// a pass whose row walk settles pays for no sweeps at all. How often that
-	// happens is not counted anywhere, so this is a shape argument and not a
-	// measured one: five eager sweeps would be work discarded whenever the
-	// walk settles, however often that is.
-	scanDirection(dir scanDirection, step, channel int) (finderDirSweep, error)
+	prepare(rx, ry int, thresholds []float32, printLevels bool) (*core.Bitmap, [3]*core.Bitmap, error)
 }
 
-// finderAveragePassPreparer is the device specialization that can feed its
-// average reduction directly into retry binarization. Other preparers retain
-// the ordinary average-then-prepare contract.
-type finderAveragePassPreparer interface {
-	prepareAverage([]FinderPattern, uint32) (preparedFinderPass, error)
-}
-
-type finderResidentRetryPreparer interface {
-	residentRetriesReady() bool
-	prepareResidentRetry(int, uint32) (preparedFinderPass, error)
-}
-
+// The retry passes a device batch can record after its average-RGB pass.
 const (
 	finderRetryDescreenFirst = iota
 	finderRetryDescreenSecond
@@ -876,55 +715,28 @@ func (preparer cpuFinderPassPreparer) averagePixelValue(fps []FinderPattern) ([3
 	return averagePixelValue(preparer.bm, fps), nil
 }
 
-func prepareFinderAveragePass(
-	preparer finderPassPreparer,
-	fps []FinderPattern,
-	scanChannels uint32,
-) (preparedFinderPass, error) {
-	if fused, ok := preparer.(finderAveragePassPreparer); ok {
-		return fused.prepareAverage(fps, scanChannels)
-	}
-	average, err := preparer.averagePixelValue(fps)
-	if err != nil {
-		return preparedFinderPass{}, err
-	}
-	input, channels, rowHits, materialize, err := preparer.prepare(
-		0, 0, average[:], false, scanChannels)
-	return preparedFinderPass{
-		average: average, input: input, channels: channels,
-		rowHits: rowHits, materialize: materialize,
-	}, err
-}
-
 func (preparer cpuFinderPassPreparer) estimatePitch() (int, int, error) {
 	px, py := EstimatePitch(preparer.bm)
 	return px, py, nil
-}
-
-// scanDirection reports no device sweep: a CPU preparer has no masks anywhere
-// but the host, so the caller's own walk is the only implementation.
-func (cpuFinderPassPreparer) scanDirection(scanDirection, int, int) (finderDirSweep, error) {
-	return finderDirSweep{}, nil
 }
 
 func (preparer cpuFinderPassPreparer) prepare(
 	rx, ry int,
 	thresholds []float32,
 	printLevels bool,
-	scanChannels uint32,
-) (*core.Bitmap, [3]*core.Bitmap, *finderPassRowHits, func() error, error) {
+) (*core.Bitmap, [3]*core.Bitmap, error) {
 	input := preparer.bm
 	if rx > 0 || ry > 0 {
 		input = descreen(input, rx, ry, preparer.quit)
 		if input == nil {
-			return nil, [3]*core.Bitmap{}, nil, nil, nil
+			return nil, [3]*core.Bitmap{}, nil
 		}
 	}
 	ch, ok := binarizeRGB(input, thresholds, printLevels, preparer.quit)
 	if !ok {
-		return nil, [3]*core.Bitmap{}, nil, nil, nil
+		return nil, [3]*core.Bitmap{}, nil
 	}
-	return input, ch, nil, nil, nil
+	return input, ch, nil
 }
 
 // SelectFinderFamily selects one located signature as the detector's active
@@ -934,8 +746,6 @@ func (d *PrimaryDetector) SelectFinderFamily(family FinderFamily) bool {
 	if family >= finderFamilyCount {
 		return false
 	}
-	d.consensusCandidates = nil
-	d.consensusCandidatesReady = false
 	result := &d.familyResults[family]
 	d.FPs = result.fps
 	d.Candidates = d.familyPassCandidates[family]
@@ -945,67 +755,6 @@ func (d *PrimaryDetector) SelectFinderFamily(family FinderFamily) bool {
 		d.printDetected = result.printDetected
 	}
 	return result.status == core.Success
-}
-
-// mergeDeviceSeedModules folds the device's seed module-size histogram into the
-// host accumulators. Both arms contribute to the same distribution - the device
-// chains from their scans, the host walks from theirs - so this adds rather
-// than replaces, and it is idempotent per locate because the fetch is what
-// clears the device side's claim on those counts.
-//
-// The device keeps one block per seek channel, matching the per-signature
-// accumulators here: the two families' module distributions drive different
-// retry decisions and were never one distribution.
-func (d *PrimaryDetector) mergeDeviceSeedModules() {
-	if d.seedHistogram == nil {
-		return
-	}
-	buckets, ok := d.seedHistogram()
-	if !ok || len(buckets) < moduleSeedsBuckets*moduleSeedsChannels {
-		return
-	}
-	for bucket, count := range buckets[currentFamilySeekChannel*moduleSeedsBuckets:][:moduleSeedsBuckets] {
-		d.seedModules.addBucket(bucket, int(count))
-	}
-	for bucket, count := range buckets[bsiFamilySeekChannel*moduleSeedsBuckets:][:moduleSeedsBuckets] {
-		d.bsiFamilySeedModules.addBucket(bucket, int(count))
-	}
-}
-
-// candidateUnion is every candidate the active family accumulated, wherever it
-// was accumulated. Device folds union their share on the device and host
-// replays union theirs in Candidates, so the two consensus searches - the only
-// things that read the whole union rather than the four selected patterns -
-// fetch and merge both shares here.
-//
-// It is deliberately not what SelectFinderFamily assigns. The union is most of
-// a megabyte and the searches that want it run only after the per-type
-// selection has already failed on every direction, so fetching it on every
-// selection would pay for it on the reads that never look.
-//
-// Without this the searches would run over an empty set and report an ordinary
-// miss, which is indistinguishable from having searched and found nothing.
-func (d *PrimaryDetector) candidateUnion() []FinderPattern {
-	host := d.Candidates
-	if !d.hasActiveFamily || d.activeFamily != FinderFamilyCurrent || d.finderPool == nil {
-		return host
-	}
-	if d.consensusCandidatesReady {
-		return d.consensusCandidates
-	}
-	pool, ok := d.finderPool()
-	if !ok {
-		return host
-	}
-	// A declined device fold is replayed on the host, but folds accepted before
-	// it remain resident. Merge both shares here so a rare consensus search sees
-	// the same cross-direction union as an entirely host-side locate. The copy
-	// keeps the fallback from changing Candidates or familyPassCandidates.
-	d.consensusCandidates = mergeFamilyCandidates(
-		append([]FinderPattern(nil), host...), pool,
-	)
-	d.consensusCandidatesReady = true
-	return d.consensusCandidates
 }
 
 // FinderQuadHypotheses returns the located quad and any contextual alternatives
@@ -1090,8 +839,6 @@ func (d *PrimaryDetector) recordTracePass(input *core.Bitmap) {
 	if d.Trace == nil {
 		return
 	}
-	// Diagnostics keep every pass's channels, so a traced pass materializes.
-	d.ensureChannels()
 	d.Trace.PassInputs = append(d.Trace.PassInputs, input)
 	d.Trace.PassChannels = append(d.Trace.PassChannels, d.Ch)
 	pass := FinderPassTrace{Families: d.passFamilies, Scans: d.scanTraces}
@@ -1105,73 +852,11 @@ func (d *PrimaryDetector) recordTracePass(input *core.Bitmap) {
 	d.Trace.FinderPasses = append(d.Trace.FinderPasses, pass)
 }
 
-// EnsureChannels fills the located pass's channel bitmaps with mask pixels
-// on first need and reports whether channel pixels are available. CPU-built
-// detectors always carry full channels; a GPU-located detector expands its
-// packed snapshot only when a consumer actually reads mask pixels, such as
-// alignment resampling, the docked traversal or a historical wire route.
-func (d *PrimaryDetector) EnsureChannels() bool { return d.ensureChannels() }
-
-// ChannelExpansionCount reports how many times deferred mask channels have
-// been materialized for this detector. It makes residency tests distinguish a
-// bounded Pixel read from a full-mask expansion.
-func (d *PrimaryDetector) ChannelExpansionCount() int {
-	if d == nil {
-		return 0
-	}
-	return d.channelExpansions
-}
-
-// detachLocatedChannels makes a located GPU pass's deferred mask expansion
-// outlive its route: the packed words are snapshotted now, while the route
-// still holds its device lease, and the expansion stays deferred until a
-// downstream consumer reads mask pixels. Materialized passes and CPU
-// detectors no-op.
-func (d *PrimaryDetector) detachLocatedChannels() error {
-	if d.materializeChannels == nil || d.detachChannels == nil {
-		return nil
-	}
-	return d.detachChannels()
-}
-
-// SampleByAlignment resamples the symbol from its alignment grid, locating the
-// grid on the device when this detector has one. The device path never touches
-// d.Ch, so a route that located, sampled and decoded on the device never has a
-// reason to bring the binarized masks back at all.
-func (d *PrimaryDetector) SampleByAlignment(
-	sample BlockSampler,
-	symbol *core.DecodedSymbol,
-	fps []FinderPattern,
-	trace *AlignmentTrace,
-) *core.Bitmap {
-	if d == nil {
-		return nil
-	}
-	// d.Ch is passed as it stands rather than materialized first: a deferred
-	// pass answers the host walk's reads through its pixel reader, and the
-	// device path does not touch the channels at all.
-	return sampleSymbolByAlignmentPattern(
-		sample,
-		alignmentSearches{grid: d.searchAlignment, positions: d.searchAlignmentPositions},
-		d.Ch, symbol, fps, trace,
-	)
-}
-
-// DirectionalScanError reports the first directional device sweep failure of
-// the last locate, or nil if none failed. A fallback that reports nothing is
-// indistinguishable from a machine without a GPU, which makes a kernel
-// regression invisible for as long as it takes someone to notice the speed.
-func (d *PrimaryDetector) DirectionalScanError() error {
-	if d == nil {
-		return nil
-	}
-	return d.dirScanErr
-}
-
-// ensureChannels fills the current pass's shape-only channel bitmaps with
-// mask pixels on first need. It reports false only when materialization
-// failed, in which case the pass deterministically fails detection.
-func (d *PrimaryDetector) ensureChannels() bool {
+// EnsureChannels fills a device batch's shape-only channel bitmaps with mask
+// pixels on first need and reports whether channel pixels are available. The
+// host's docked walk is the consumer. Host-built detectors always carry full
+// channels.
+func (d *PrimaryDetector) EnsureChannels() bool {
 	if d == nil || d.Ch[0] == nil {
 		return false
 	}
@@ -1180,15 +865,26 @@ func (d *PrimaryDetector) ensureChannels() bool {
 	}
 	materialize := d.materializeChannels
 	d.materializeChannels = nil
-	d.channelExpansions++
-	if err := materialize(); err != nil {
-		d.materializeChanErr = err
-		return false
-	}
-	return d.Ch[0].Pix != nil
+	return materialize() == nil && d.Ch[0].Pix != nil
 }
 
-func (d *PrimaryDetector) ensureBitmap() bool {
+// SampleByAlignment resamples the symbol from its alignment grid.
+func (d *PrimaryDetector) SampleByAlignment(
+	symbol *core.DecodedSymbol,
+	fps []FinderPattern,
+	trace *AlignmentTrace,
+) *core.Bitmap {
+	if d == nil {
+		return nil
+	}
+	return SampleSymbolByAlignmentPattern(d.SampleBlocks, d.Ch, symbol, fps, trace)
+}
+
+// EnsureBalanced materializes the balanced image and reports whether BM now
+// holds pixels. A device batch keeps them resident until the host's docked walk
+// reads one, and that materialization is only possible while the route lease is
+// held, so a caller that lets BM outlive the lease must ask for them first.
+func (d *PrimaryDetector) EnsureBalanced() bool {
 	if d == nil || d.BM == nil {
 		return false
 	}
@@ -1201,186 +897,58 @@ func (d *PrimaryDetector) ensureBitmap() bool {
 	}
 	materialize := d.materializeBitmap
 	d.materializeBitmap = nil
-	if err := materialize(); err != nil {
-		d.materializeErr = err
-		return false
-	}
-	return len(d.BM.Pix) >= want
-}
-
-// EnsureBalanced materializes the balanced image and reports whether BM now
-// holds pixels. A device-backed detector keeps them resident until a host stage
-// reads one, and that materialization is only possible while the route lease is
-// held, so a caller that lets BM outlive the lease must ask for them first.
-func (d *PrimaryDetector) EnsureBalanced() bool {
-	return d.ensureBitmap()
+	return materialize() == nil && len(d.BM.Pix) >= want
 }
 
 // Balanced materializes the balanced image for a stage that will read pixels,
 // and reports nil rather than failing outright when it cannot. It is the
-// on-demand form every remaining whole-frame consumer takes, so a read that
-// never reaches one never pays for the download.
+// on-demand form every whole-frame consumer takes, so a read that never reaches
+// one never pays for the download.
 func (d *PrimaryDetector) Balanced() *core.Bitmap {
-	if !d.ensureBitmap() {
+	if !d.EnsureBalanced() {
 		return nil
 	}
 	return d.BM
 }
 
-// SideSize derives the symbol's side size in modules from a located quad,
-// walking the four finder-to-finder edges on the device when the pixels are
-// still resident there. The walk reads only small windows along four lines, so
-// running it where the image already is keeps a whole-frame download from being
-// the price of a few hundred of them.
 // ChannelOffsets searches the per-channel plane displacement a print capture
-// needs, on the device when the balanced pixels are still resident there and on
-// the host otherwise.
-//
-// The host search reads every module's footprint on all three channels for a
-// few hundred candidates, so running it here means downloading the whole
-// balanced frame - by far the largest transfer a print read makes. Scoring
-// where the pixels already are leaves only the score table to cross.
+// needs.
 func (d *PrimaryDetector) ChannelOffsets(pt core.Perspective, side image.Point) [3]core.PointF {
-	if d == nil {
-		return [3]core.PointF{}
-	}
-	if d.searchChannelOffsets != nil {
-		delta, err := d.searchChannelOffsets(pt, side)
-		if err == nil {
-			return delta
-		}
-		d.searchChannelOffsets = nil
-	}
-	if !d.ensureBitmap() {
+	if !d.EnsureBalanced() {
 		return [3]core.PointF{}
 	}
 	return SearchChannelOffsets(d.BM, pt, side)
 }
 
+// SideSize derives the symbol's side size in modules from a located quad. A
+// detector without pixels falls back to the finder-distance estimate alone,
+// which is less accurate on large and rectangular symbols but a real answer
+// rather than a lost read.
 func (d *PrimaryDetector) SideSize(fps []FinderPattern) image.Point {
 	if d == nil {
 		return image.Pt(-1, -1)
 	}
-	if d.walkModuleCounts != nil {
-		counts, err := d.walkModuleCounts(fps)
-		if err == nil {
-			return CalculateSideSizeWalked(counts, fps)
-		}
-		d.walkModuleCounts = nil
-	}
-	if !d.ensureBitmap() {
-		// The finder-distance estimate alone is the documented no-bitmap
-		// behaviour: less accurate on large and rectangular symbols, but a
-		// real answer rather than a lost read.
-		return CalculateSideSize(nil, fps)
-	}
-	return CalculateSideSize(d.BM, fps)
+	return CalculateSideSize(d.Balanced(), fps)
 }
 
-// SampleGrid samples the module grid through the perspective transform, on the
-// device when the balanced pixels are still resident there and on the host
-// otherwise. It returns nil when a module maps too far outside the image, which
-// is a failed sample rather than an error.
-//
-// The distinction matters for the transfer budget: a device sample moves the
-// grid, a host sample moves the frame that produces it, and the two differ by
-// three orders of magnitude on a phone capture.
+// SampleGrid samples the module grid through the perspective transform. It
+// returns nil when a module maps too far outside the image, which is a failed
+// sample rather than an error.
 func (d *PrimaryDetector) SampleGrid(
 	pt core.Perspective, side image.Point, delta [3]core.PointF,
 ) *core.Bitmap {
-	if d == nil {
-		return nil
-	}
-	if d.sampleGrid != nil {
-		matrix, err := d.sampleGrid(pt, side, delta)
-		if err == nil {
-			return matrix
-		}
-
-		// A device sampler that fails has not consumed anything the host path
-		// needs, so the frame download is still available to answer the same
-		// question rather than losing the read outright.
-		d.sampleGrid = nil
-	}
-	if !d.ensureBitmap() {
+	if !d.EnsureBalanced() {
 		return nil
 	}
 	return SampleSymbolOffset(d.BM, pt, side, delta)
 }
 
-// SampleBlocks assembles one alignment resample's module grid, on the device
-// when the balanced pixels are still resident there and on the host otherwise.
-// The whole block set goes in one call so that the device route's assembled
-// grid is the buffer the payload chain already holds, rather than a matrix
-// stitched together out of blocks that each crossed the bus.
+// SampleBlocks assembles one alignment resample's module grid.
 func (d *PrimaryDetector) SampleBlocks(side image.Point, blocks []AlignmentBlock) *core.Bitmap {
-	if d == nil {
-		return nil
-	}
-	if d.sampleBlocks != nil {
-		matrix, err := d.sampleBlocks(side, blocks)
-		if err == nil {
-			return matrix
-		}
-
-		// As in SampleGrid: a device assembler that failed has consumed nothing
-		// the host path needs, so the frame download can still answer.
-		d.sampleBlocks = nil
-	}
-	if !d.ensureBitmap() {
+	if !d.EnsureBalanced() {
 		return nil
 	}
 	return SampleAlignmentBlocks(d.BM, side, blocks)
-}
-
-// PayloadDevice reports the corrector that can interpret a sampled grid where
-// it already lies, or nil when this detector has none and the host chain owns
-// the whole post-sampling stage.
-func (d *PrimaryDetector) PayloadDevice() core.PayloadDevice {
-	if d == nil || d.correctPayload == nil {
-		return nil
-	}
-	return d.correctPayload
-}
-
-// MetadataDevice reports the walker that can interpret a sampled grid's
-// metadata strip where it already lies, or nil when this detector has none and
-// the host walks it.
-func (d *PrimaryDetector) MetadataDevice() core.MetadataDevice {
-	if d == nil || d.walkMetadata == nil {
-		return nil
-	}
-	return d.walkMetadata
-}
-
-// PrimaryDevice reports the fused primary decoder for an ordinary resident
-// sample, or nil when this detector has no device route for the whole stage.
-func (d *PrimaryDetector) PrimaryDevice() core.PrimaryDevice {
-	if d == nil || d.decodePrimary == nil {
-		return nil
-	}
-	return d.decodePrimary
-}
-
-// GridDevice reports what can fill a sampled grid's module data, or nil when
-// this detector's samples already carry theirs.
-func (d *PrimaryDetector) GridDevice() core.GridDevice {
-	if d == nil || d.materializeGrid == nil {
-		return nil
-	}
-	return d.materializeGrid
-}
-
-// MaterializeGrid fills a sampled grid's module data, reporting whether the
-// modules are readable afterwards. A host-sampled grid already carries them.
-func (d *PrimaryDetector) MaterializeGrid(matrix *core.Bitmap, reason core.GridReason) bool {
-	if matrix == nil {
-		return false
-	}
-	if matrix.HasPixels() {
-		return true
-	}
-	return d.GridDevice() != nil && d.materializeGrid.MaterializeGrid(matrix, reason)
 }
 
 // Quitting reports whether an installed Quit hook has cancelled this search.
@@ -1402,15 +970,6 @@ func (d *PrimaryDetector) LocateFinders() bool {
 	return d.LocateFinderFamilies(FinderFamilyCurrent.Mask()).Has(FinderFamilyCurrent)
 }
 
-// LocateInitialFinderFamilies runs only the first balanced-image finder pass.
-// It is the compact-mask boundary used by the automatic GPU path: a successful
-// pass can materialize pixels for geometry and sampling, while a failed pass
-// falls back to the complete CPU retry ladder without changing its behavior.
-func (d *PrimaryDetector) LocateInitialFinderFamilies(wanted FinderFamilySet) FinderFamilySet {
-	found, _, _, _ := d.locateInitialFinderFamilies(wanted)
-	return found
-}
-
 // LocateFinderFamilies runs one finder traversal per prepared image pass and
 // classifies every requested physical signature inside that traversal. The
 // retry re-binarizes d.Ch in place; because the channel array is held by value,
@@ -1425,45 +984,11 @@ func (d *PrimaryDetector) LocateFinderFamilies(wanted FinderFamilySet) FinderFam
 	return found
 }
 
-// locateFinderFamilies runs the pass ladder and fails the locate when the
-// directional device sweep failed inside it. The geometry it would otherwise
-// return is sound - the sweep's fallback walked that direction on the host - but
-// a route that reports success is indistinguishable from one whose kernel still
-// works, so a broken kernel would only ever surface as a machine that got
-// slower. Failing here costs a repeat of the locate on the CPU route, which
-// already handles a device that reports nothing, and never a decode.
+// locateFinderFamilies runs the pass ladder over the images preparer builds.
 func (d *PrimaryDetector) locateFinderFamilies(
 	wanted FinderFamilySet,
 	preparer finderPassPreparer,
 ) (FinderFamilySet, error) {
-	d.dirScanErr = nil
-	d.directionalDeviceChainHits = 0
-	d.directionalDeviceSweeps = 0
-	d.directionalSweepNanos = 0
-	d.directionalHostNanos = 0
-	found, err := d.locateFinderFamilyPasses(wanted, preparer)
-	if err != nil {
-		return found, err
-	}
-	if d.dirScanErr != nil {
-		return 0, d.dirScanErr
-	}
-	return found, nil
-}
-
-func (d *PrimaryDetector) locateFinderFamilyPasses(
-	wanted FinderFamilySet,
-	preparer finderPassPreparer,
-) (FinderFamilySet, error) {
-	// The device sweep has to cover the raw pass as well. Every pass runs the
-	// directional retry when its row walk does not settle, and a capture whose
-	// first retry succeeds returns from the initial pass without ever reaching a
-	// later one - so installing the scanner after that pass left exactly the
-	// rotated reads this route exists for on the host walk. The masks the sweep
-	// reads are the ones the caller's own binarization left resident, which for
-	// the initial pass are the channels it was constructed with.
-	d.dirScanner = preparer
-	defer func() { d.dirScanner = nil }()
 	// Ports the retry orchestration of detectMaster in detector.c.
 	found, wantCurrent, wantBSI, stop := d.locateInitialFinderFamilies(wanted)
 	if stop {
@@ -1471,27 +996,25 @@ func (d *PrimaryDetector) locateFinderFamilyPasses(
 	}
 	maxSurvivors := d.familySurvivors(wantCurrent, wantBSI)
 
-	scanChannels := finderScanChannelMask(wantCurrent, wantBSI)
-
 	// Retry 1: re-binarize using adaptive thresholds from around the found patterns.
-	averagePass, err := prepareFinderAveragePass(preparer,
-		d.retrySeedFinders(wantCurrent, wantBSI), scanChannels)
+	average, err := preparer.averagePixelValue(d.retrySeedFinders(wantCurrent, wantBSI))
 	if err != nil {
 		return 0, err
 	}
-	d.Stats.RGBAvg = averagePass.average
+	d.Stats.RGBAvg = average
+	input, channels, err := preparer.prepare(0, 0, average[:], false)
+	if err != nil {
+		return 0, err
+	}
 	// A pass cancelled inside its own preprocessing returns no channels, so
 	// every prepare is followed by the same poll before anything reads them.
 	if d.Quitting() {
 		return 0, nil
 	}
-	d.Ch[0], d.Ch[1], d.Ch[2] = averagePass.channels[0], averagePass.channels[1], averagePass.channels[2]
-	d.rowHits = averagePass.rowHits
-	d.materializeChannels = averagePass.materialize
-	d.materializeChanErr = nil
+	d.Ch = channels
 	found = d.findPrimaryFamilies(wantCurrent, wantBSI)
 	d.pass().Label = "avg-RGB retry"
-	d.recordTracePass(averagePass.input)
+	d.recordTracePass(input)
 	if found != 0 {
 		d.selectLocatedFinderFamily(found)
 		return found, nil
@@ -1515,105 +1038,36 @@ func (d *PrimaryDetector) locateFinderFamilyPasses(
 	if d.Quitting() {
 		return 0, nil
 	}
-	residentRetry, hasResidentRetry := preparer.(finderResidentRetryPreparer)
-	useResidentRetry := hasResidentRetry && residentRetry.residentRetriesReady() &&
-		wantCurrent && !wantBSI && d.seedModules.len() == 0 && d.bsiFamilySeedModules.len() == 0
-	if useResidentRetry {
-		for retry := finderRetryDescreenFirst; retry <= finderRetryDescreenSecond; retry++ {
-			if d.Quitting() {
-				return 0, nil
-			}
-			pass, err := residentRetry.prepareResidentRetry(retry, scanChannels)
-			if err != nil {
-				return 0, err
-			}
-			if d.Quitting() {
-				return 0, nil
-			}
-			d.Ch = pass.channels
-			d.rowHits = pass.rowHits
-			d.materializeChannels = pass.materialize
-			d.materializeChanErr = nil
-			found = d.findPrimaryFamilies(wantCurrent, false)
-			d.pass().Label = fmt.Sprintf("resident descreen retry %d", retry+1)
-			if found != 0 {
-				d.selectLocatedFinderFamily(found)
-				return found, nil
-			}
-			mergeFamilySurvivors(&maxSurvivors, d.familySurvivors(wantCurrent, false))
+	var schedule [][2]int
+	if moduleScale := descreenSeedModuleScale(&d.seedModules, &d.bsiFamilySeedModules); moduleScale > 0 {
+		px, py, err := preparer.estimatePitch()
+		if err != nil {
+			return 0, err
 		}
-	} else {
-		var schedule [][2]int
-		// A host-driven retry needs the device share before it can derive the
-		// scale. The resident current-family path reduces and consumes that share
-		// in place instead.
-		d.mergeDeviceSeedModules()
-		if moduleScale := descreenSeedModuleScale(&d.seedModules, &d.bsiFamilySeedModules); moduleScale > 0 {
-			px, py, err := preparer.estimatePitch()
-			if err != nil {
-				return 0, err
-			}
-			schedule = descreenSchedule(px, py, moduleScale)
+		schedule = descreenSchedule(px, py, moduleScale)
+	}
+	for _, r := range schedule {
+		if d.Quitting() {
+			return 0, nil
 		}
-		for _, r := range schedule {
-			if d.Quitting() {
-				return 0, nil
-			}
-			filtered, chN, hitsN, materializeN, err := preparer.prepare(r[0], r[1], nil, false, scanChannels)
-			if err != nil {
-				return 0, err
-			}
-			if d.Quitting() {
-				return 0, nil
-			}
-			d.Ch[0], d.Ch[1], d.Ch[2] = chN[0], chN[1], chN[2]
-			d.rowHits = hitsN
-			d.materializeChannels = materializeN
-			d.materializeChanErr = nil
-			found = d.findPrimaryFamilies(wantCurrent, wantBSI)
-			d.pass().Label = fmt.Sprintf("descreen %dx%d", r[0], r[1])
-			d.recordTracePass(filtered)
-			if found != 0 {
-				d.selectLocatedFinderFamily(found)
-				return found, nil
-			}
-			mergeFamilySurvivors(&maxSurvivors, d.familySurvivors(wantCurrent, wantBSI))
+		input, channels, err := preparer.prepare(r[0], r[1], nil, false)
+		if err != nil {
+			return 0, err
 		}
+		if d.Quitting() {
+			return 0, nil
+		}
+		d.Ch = channels
+		found = d.findPrimaryFamilies(wantCurrent, wantBSI)
+		d.pass().Label = fmt.Sprintf("descreen %dx%d", r[0], r[1])
+		d.recordTracePass(input)
+		if found != 0 {
+			d.selectLocatedFinderFamily(found)
+			return found, nil
+		}
+		mergeFamilySurvivors(&maxSurvivors, d.familySurvivors(wantCurrent, wantBSI))
 	}
 
-	if useResidentRetry {
-		currentPrint := wantCurrent && maxSurvivors[FinderFamilyCurrent] <= printRetryMaxSurvivors
-		if currentPrint {
-			d.printPass = true
-			defer func() { d.printPass = false }()
-			for retry := finderRetryPrintFirst; retry <= finderRetryPrintSecond; retry++ {
-				if d.Quitting() {
-					return 0, nil
-				}
-				pass, err := residentRetry.prepareResidentRetry(retry, scanChannels)
-				if err != nil {
-					return 0, err
-				}
-				if d.Quitting() {
-					return 0, nil
-				}
-				d.Ch = pass.channels
-				d.rowHits = pass.rowHits
-				d.materializeChannels = pass.materialize
-				d.materializeChanErr = nil
-				found = d.findPrimaryFamilies(true, false)
-				d.pass().Label = fmt.Sprintf("resident print retry %d", retry-finderRetryPrintFirst+1)
-				if found != 0 {
-					d.selectLocatedFinderFamily(found)
-					return found, nil
-				}
-			}
-		}
-		return 0, nil
-	}
-
-	// The host path has the histogram materialized above, so it retains the
-	// existing print admission and radius construction.
 	currentPrint := wantCurrent && d.seedModules.len() >= printRetryMinSeeds &&
 		maxSurvivors[FinderFamilyCurrent] <= printRetryMaxSurvivors
 	bsiPrint := wantBSI && d.bsiFamilySeedModules.len() >= printRetryMinSeeds &&
@@ -1650,19 +1104,14 @@ func (d *PrimaryDetector) locateFinderFamilyPasses(
 			if d.Quitting() {
 				return 0, nil
 			}
-			input, chP, hitsP, materializeP, err := preparer.prepare(
-				p.rx, p.ry, nil, true, finderScanChannelMask(printCurrent, wantBSI),
-			)
+			input, channels, err := preparer.prepare(p.rx, p.ry, nil, true)
 			if err != nil {
 				return 0, err
 			}
 			if d.Quitting() {
 				return 0, nil
 			}
-			d.Ch[0], d.Ch[1], d.Ch[2] = chP[0], chP[1], chP[2]
-			d.rowHits = hitsP
-			d.materializeChannels = materializeP
-			d.materializeChanErr = nil
+			d.Ch = channels
 			found = d.findPrimaryFamilies(printCurrent, wantBSI)
 			d.pass().Label = p.label
 			d.recordTracePass(input)
@@ -1685,16 +1134,7 @@ func (d *PrimaryDetector) locateInitialFinderFamilies(
 	for i := range d.familyPassCandidates {
 		d.familyPassCandidates[i] = d.familyPassCandidates[i][:0]
 	}
-	d.consensusCandidates = nil
-	d.consensusCandidatesReady = false
 	d.contextualCandidates = d.contextualCandidates[:0]
-	// The device unions its own copies of both of those across the directions
-	// and passes of one locate, so they empty where the host lists do. Clearing
-	// them per direction would leave the missing-corner search with only the
-	// direction that lost the corner.
-	if d.resetFinderPools != nil {
-		d.resetFinderPools()
-	}
 	d.printDetected = false
 	clear(d.familyResults[:])
 	if d.Trace != nil {
@@ -1725,10 +1165,6 @@ func (d *PrimaryDetector) locateInitialFinderFamilies(
 }
 
 func (d *PrimaryDetector) selectLocatedFinderFamily(found FinderFamilySet) {
-	// Downstream geometry, version detection and sampling read the balanced
-	// pixels, not the mask channels, so a located GPU pass keeps its masks
-	// packed here; the locate boundary snapshots them and the few consumers
-	// that do read mask pixels expand them on first need.
 	if found.Has(FinderFamilyCurrent) {
 		d.SelectFinderFamily(FinderFamilyCurrent)
 		return

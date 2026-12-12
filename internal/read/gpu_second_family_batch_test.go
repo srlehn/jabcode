@@ -270,8 +270,8 @@ func TestResidentBatchWeighsTheHistoricalFamilyAlone(t *testing.T) {
 // TestGPUDecodePyramidHistoricalTransferBudget holds the whole pyramid read of
 // a historical symbol. The current pyramid corrects nothing on it, so the
 // historical pass runs over every level and has to answer with its own one
-// result download: no level may fall back to its own staged locate, which
-// crosses per direction, and the payload must be exact.
+// result download: no level may run a batch of its own, and the payload must
+// be exact.
 func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 	const payload = "a historical pyramid read answers in two downloads"
 	v20, v32 := image.Pt(20, 20), image.Pt(32, 32)

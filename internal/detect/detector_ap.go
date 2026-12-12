@@ -474,11 +474,9 @@ func firstAPPos(pos int) int {
 // so a correct sample is confirmed immediately and a near miss is reached before
 // a far one.
 //
-// The order is load-bearing and is why this is separated from the search rather
-// than folded into it. The walk stops at the first candidate that both finds a
-// pattern and passes the position check, so a search that reported its best
-// match instead of the caller's first acceptance would answer a different
-// question.
+// The order is load-bearing: the walk stops at the first candidate that both
+// finds a pattern and passes the position check, and the device's confirmation
+// visits the same order.
 func apWalkVersions(sideVersion int) []int {
 	// Ports the version walk in detectFirstAP in detector.c.
 	versions := make([]int, 0, 5)
@@ -523,16 +521,10 @@ func apWalkCenter(fp1 FinderPattern, alpha float64, sideVersion int) core.PointF
 // detectFirstAP detects the first alignment pattern between two finder patterns,
 // returning its position. b carries the module axes along the searched edge and
 // across it, so the search follows the symbol rather than the image.
-func detectFirstAP(ch [3]*core.Bitmap, sideVersion int, fp1, fp2 FinderPattern, b apBasis, locate alignmentPositionLocator) int {
+func detectFirstAP(ch [3]*core.Bitmap, sideVersion int, fp1, fp2 FinderPattern, b apBasis) int {
 	// Ports detectFirstAP in detector.c.
 	alpha := math.Atan2(fp2.Center.Y-fp1.Center.Y, fp2.Center.X-fp1.Center.X)
-	versions := apWalkVersions(sideVersion)
-	if locate != nil {
-		if pos, ok := detectFirstAPOnDevice(locate, versions, fp1, alpha, b); ok {
-			return pos
-		}
-	}
-	for _, version := range versions {
+	for _, version := range apWalkVersions(sideVersion) {
 		centre := apWalkCenter(fp1, alpha, version)
 		ap := findAlignmentPattern(ch, centre.X, centre.Y, fp1.ModuleSize, apx, b)
 		if ap.FoundCount > 0 {
@@ -542,45 +534,6 @@ func detectFirstAP(ch [3]*core.Bitmap, sideVersion int, fp1, fp2 FinderPattern, 
 		}
 	}
 	return core.Failure
-}
-
-// detectFirstAPOnDevice answers every candidate version in one batch and then
-// applies the walk's own order to the results. It reports false when the device
-// declined, leaving the caller to walk the masks itself.
-func detectFirstAPOnDevice(
-	locate alignmentPositionLocator,
-	versions []int,
-	fp1 FinderPattern,
-	alpha float64,
-	b apBasis,
-) (int, bool) {
-	ux, uy := b.u.unit()
-	vx, vy := b.v.unit()
-	candidates := make([]alignmentCandidate, len(versions))
-	for at, version := range versions {
-		candidates[at] = alignmentCandidate{
-			Center:     apWalkCenter(fp1, alpha, version),
-			ModuleSize: fp1.ModuleSize,
-			// The ceiling the host walk hands its cross-check, so both arms
-			// reject the same over-long core runs.
-			ModuleMax: fp1.ModuleSize * 2,
-			U:         core.Pt(ux, uy),
-			V:         core.Pt(vx, vy),
-		}
-	}
-	found, err := locate(apx, candidates)
-	if err != nil || len(found) != len(candidates) {
-		return 0, false
-	}
-	for _, ap := range found {
-		if ap.FoundCount == 0 {
-			continue
-		}
-		if pos := firstAPPos(4 + CalculateModuleNumber(fp1, ap)); pos > 0 {
-			return pos, true
-		}
-	}
-	return core.Failure, true
 }
 
 // confirmSideVersion confirms a side version from the first AP position.
@@ -613,7 +566,7 @@ func confirmSideVersion(sideVersion, firstAPPos int) int {
 }
 
 // confirmSymbolSize confirms the symbol's side sizes using alignment patterns.
-func confirmSymbolSize(ch [3]*core.Bitmap, fps []FinderPattern, symbol *core.DecodedSymbol, locate alignmentPositionLocator) bool {
+func confirmSymbolSize(ch [3]*core.Bitmap, fps []FinderPattern, symbol *core.DecodedSymbol) bool {
 	// Ports confirmSymbolSize in detector.c.
 	// The quad's own edges are the module axes: fp0 to fp1 runs along x, fp0 to
 	// fp3 along y. They are neither perpendicular nor equally scaled in image
@@ -628,10 +581,10 @@ func confirmSymbolSize(ch [3]*core.Bitmap, fps []FinderPattern, symbol *core.Dec
 	if !okTop || !okBottom {
 		return false
 	}
-	pos := detectFirstAP(ch, symbol.Meta.SideVersion.X, fps[0], fps[1], bTop, locate)
+	pos := detectFirstAP(ch, symbol.Meta.SideVersion.X, fps[0], fps[1], bTop)
 	vx := confirmSideVersion(symbol.Meta.SideVersion.X, pos)
 	if vx == 0 {
-		pos = detectFirstAP(ch, symbol.Meta.SideVersion.X, fps[3], fps[2], bBottom, locate)
+		pos = detectFirstAP(ch, symbol.Meta.SideVersion.X, fps[3], fps[2], bBottom)
 		vx = confirmSideVersion(symbol.Meta.SideVersion.X, pos)
 		if vx == 0 {
 			return false
@@ -648,10 +601,10 @@ func confirmSymbolSize(ch [3]*core.Bitmap, fps []FinderPattern, symbol *core.Dec
 	if !okLeft || !okRight {
 		return false
 	}
-	pos = detectFirstAP(ch, symbol.Meta.SideVersion.Y, fps[0], fps[3], bLeft, locate)
+	pos = detectFirstAP(ch, symbol.Meta.SideVersion.Y, fps[0], fps[3], bLeft)
 	vy := confirmSideVersion(symbol.Meta.SideVersion.Y, pos)
 	if vy == 0 {
-		pos = detectFirstAP(ch, symbol.Meta.SideVersion.Y, fps[1], fps[2], bRight, locate)
+		pos = detectFirstAP(ch, symbol.Meta.SideVersion.Y, fps[1], fps[2], bRight)
 		vy = confirmSideVersion(symbol.Meta.SideVersion.Y, pos)
 		if vy == 0 {
 			return false
@@ -700,13 +653,7 @@ type AlignmentBlock struct {
 // BlockSampler assembles one symbol's module grid from its alignment blocks,
 // returning nil when a block maps outside the image. The alignment resample
 // takes one rather than an image because pattern detection reads the binarized
-// channels while only the block sampling needs source colour, and on a device
-// route that colour never leaves the device.
-//
-// It takes the whole block set at once rather than a block at a time so that a
-// device can scatter each block into the grid it already holds. Handing blocks
-// back one by one made the assembled matrix a host artefact, which the payload
-// chain then had to decline because it had never held that grid.
+// channels while only the block sampling needs source colour.
 type BlockSampler func(side image.Point, blocks []AlignmentBlock) *core.Bitmap
 
 // SampleAlignmentBlocks assembles the module grid on the host, sampling each
@@ -737,62 +684,8 @@ const alignmentBlockChannels = 4
 
 // SampleSymbolByAlignmentPattern detects all alignment patterns, splits the
 // symbol into blocks bounded by four found patterns, and samples each block with
-// its own perspective transform.
-func SampleSymbolByAlignmentPattern(sample BlockSampler, ch [3]*core.Bitmap, symbol *core.DecodedSymbol, fps []FinderPattern) *core.Bitmap {
-	return sampleSymbolByAlignmentPattern(sample, alignmentSearches{}, ch, symbol, fps, nil)
-}
-
-// SampleSymbolByAlignmentPatternTraced is SampleSymbolByAlignmentPattern with
-// detailed observation of the same sampling run.
-func SampleSymbolByAlignmentPatternTraced(sample BlockSampler, ch [3]*core.Bitmap, symbol *core.DecodedSymbol, fps []FinderPattern, trace *AlignmentTrace) *core.Bitmap {
-	return sampleSymbolByAlignmentPattern(sample, alignmentSearches{}, ch, symbol, fps, trace)
-}
-
-// alignmentGrid is one symbol's alignment-pattern search request: the grid
-// shape, the finder quad that seeds its corners and axes, and the tables that
-// place each cell in module coordinates.
-type alignmentGrid struct {
-	nApX, nApY int
-	sideX      int
-	sideY      int
-	apType     int
-	corners    [4]FinderPattern
-	posX       []int
-	posY       []int
-}
-
-// alignmentLocator locates a whole alignment grid at once. The device
-// implementation searches the masks it already holds; a nil locator means the
-// caller has no device and the host walks the grid cell by cell instead.
-type alignmentLocator func(grid alignmentGrid) ([]FinderPattern, error)
-
-// alignmentCandidate is one explicit alignment-pattern search: where the caller
-// predicts the pattern, the module size to size the window by, the two module
-// axes as image vectors of one module each, and the run ceiling above which a
-// core run is a field of colour rather than a pattern core.
-type alignmentCandidate struct {
-	Center     core.PointF
-	ModuleSize float64
-	ModuleMax  float64
-	U, V       core.PointF
-}
-
-// alignmentPositionLocator answers a batch of explicit predictions, returning
-// one entry per candidate in the order given. The side-version walk needs it
-// because its candidates are image positions rather than grid cells, and it
-// needs them answered together because asking per candidate would be a
-// submission per version.
-type alignmentPositionLocator func(apType int, candidates []alignmentCandidate) ([]FinderPattern, error)
-
-// alignmentSearches are the device searches the alignment path uses when the
-// masks are resident. Both are nil on a host route, and then the host reads
-// mask pixels instead.
-type alignmentSearches struct {
-	grid      alignmentLocator
-	positions alignmentPositionLocator
-}
-
-func sampleSymbolByAlignmentPattern(sample BlockSampler, locate alignmentSearches, ch [3]*core.Bitmap, symbol *core.DecodedSymbol, fps []FinderPattern, trace *AlignmentTrace) *core.Bitmap {
+// its own perspective transform. A non-nil trace records that run.
+func SampleSymbolByAlignmentPattern(sample BlockSampler, ch [3]*core.Bitmap, symbol *core.DecodedSymbol, fps []FinderPattern, trace *AlignmentTrace) *core.Bitmap {
 	// Ports sampleSymbolByAlignmentPattern in detector.c.
 	if trace != nil {
 		*trace = AlignmentTrace{Attempted: true}
@@ -811,7 +704,7 @@ func sampleSymbolByAlignmentPattern(sample BlockSampler, locate alignmentSearche
 		return nil
 	}
 	if symbol.Meta.DefaultMode {
-		if !confirmSymbolSize(ch, fps, symbol, locate.positions) {
+		if !confirmSymbolSize(ch, fps, symbol) {
 			if trace != nil {
 				trace.Reason = "default-mode side confirmation failed"
 			}
@@ -829,33 +722,6 @@ func sampleSymbolByAlignmentPattern(sample BlockSampler, locate alignmentSearche
 
 	aps := make([]FinderPattern, nApX*nApY)
 	expected := make([]FinderPattern, len(aps))
-	// A device locator answers for the whole grid without the masks ever
-	// reaching the host, which is the only reason they would be downloaded on a
-	// route that sampled and decoded entirely on the device. It reports the
-	// same per-cell measurements the host walk would, so everything downstream
-	// is unchanged.
-	if locate.grid != nil {
-		grid := alignmentGrid{
-			nApX: nApX, nApY: nApY,
-			sideX: symbol.SideSize.X, sideY: symbol.SideSize.Y,
-			apType: apx,
-			corners: [4]FinderPattern{
-				fps[0], fps[1], fps[2], fps[3],
-			},
-			posX: tables.APPos[vxi][:nApX],
-			posY: tables.APPos[vyi][:nApY],
-		}
-		located, err := locate.grid(grid)
-		if err == nil && len(located) == len(aps) {
-			copy(aps, located)
-			copy(expected, located)
-			if trace != nil {
-				trace.Expected = append([]FinderPattern(nil), expected...)
-				trace.Patterns = append([]FinderPattern(nil), aps...)
-			}
-			return sampleAlignmentRects(sample, aps, expected, symbol, trace, vxi, vyi, nApX, nApY)
-		}
-	}
 	for i := range nApY {
 		for j := range nApX {
 			index := i*nApX + j
@@ -934,9 +800,7 @@ func sampleSymbolByAlignmentPattern(sample BlockSampler, locate alignmentSearche
 }
 
 // sampleAlignmentRects turns a located alignment grid into the sampled module
-// matrix. It is the half of the alignment path that does not care how the
-// patterns were found, so the host walk and the device search share it rather
-// than each carrying a copy of the rectangle selection.
+// matrix.
 func sampleAlignmentRects(
 	sample BlockSampler,
 	aps, expected []FinderPattern,

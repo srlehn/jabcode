@@ -113,7 +113,7 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 	}
 	channels, materialize := resident.LazyChannels(replay.width, replay.height)
 	detector := replay.ctx.newResidentDetector(
-		replay.width, replay.height, mode, nil, nil, channels, nil, materialize,
+		replay.width, replay.height, mode, nil, channels, materialize,
 	)
 	return detector, batch, func() {}, nil
 }

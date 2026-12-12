@@ -53,21 +53,14 @@ func (cache *alignmentSampleCache) add(inputVersion, inputSide image.Point, defa
 	cache.count++
 }
 
+// alignmentSampler resamples a symbol from its alignment grid.
+type alignmentSampler func(symbol *core.DecodedSymbol, fps []detect.FinderPattern, trace *detect.AlignmentTrace) *core.Bitmap
+
 // samplePrimaryByAlignment reuses an actual alignment-pattern sample only
 // when the interpreted input geometry is identical. Different versions or
 // default-mode size confirmation get distinct authoritative samples and trace
 // entries.
-// alignmentSampler resamples a symbol from its alignment grid. A detector with
-// a device supplies its own, which locates the grid without the masks ever
-// reaching the host; a caller holding only host bitmaps supplies the host walk.
-type alignmentSampler func(symbol *core.DecodedSymbol, fps []detect.FinderPattern, trace *detect.AlignmentTrace) *core.Bitmap
-
-// materializer brings a resident sample's modules across so a cached matrix
-// stays readable after the device has moved on to another sample. It is nil
-// for callers that hold host bitmaps, whose samples carry their own modules.
-type materializer func(*core.Bitmap, core.GridReason) bool
-
-func samplePrimaryByAlignment(resample alignmentSampler, keep materializer, symbol *core.DecodedSymbol, fps []detect.FinderPattern, detail *DiagnosticAttempt, cache *alignmentSampleCache) *core.Bitmap {
+func samplePrimaryByAlignment(resample alignmentSampler, symbol *core.DecodedSymbol, fps []detect.FinderPattern, detail *DiagnosticAttempt, cache *alignmentSampleCache) *core.Bitmap {
 	if entry := cache.find(symbol); entry != nil {
 		symbol.Meta.SideVersion = entry.outputVersion
 		symbol.SideSize = entry.outputSide
@@ -86,11 +79,6 @@ func samplePrimaryByAlignment(resample alignmentSampler, keep materializer, symb
 		detail.Alignments = append(detail.Alignments, trace)
 	}
 	matrix := resample(symbol, fps, trace)
-	if cache != nil && keep != nil && !keep(matrix, core.GridReasonAlignmentResample) {
-		// The entry would outlive the sample the device holds, and a later
-		// variant replaying it would read whatever overwrote it.
-		return matrix
-	}
 	cache.add(inputVersion, inputSide, defaultMode, symbol, matrix, trace)
 	return matrix
 }

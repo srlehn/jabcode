@@ -71,8 +71,8 @@ func TestGPUHistoricalPassFailureReturnsItsContexts(t *testing.T) {
 
 	located := make(chan error, 1)
 	go func() {
-		_, _, release, err := session.LocateLevelFamilies(
-			0, FinderFamilyBSI.Mask(), IntensiveDetect, nil, nil,
+		_, _, release, err := session.DecodeLevelCurrentBatch(
+			0, nil, []wire.Variant{wire.BSI}, FinderFamilyBSI.Mask(), IntensiveDetect, nil,
 		)
 		if err == nil {
 			release()

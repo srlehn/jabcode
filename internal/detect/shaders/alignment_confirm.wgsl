@@ -179,9 +179,9 @@ fn first_ap_position(first_corner: u32, cell: u32) -> u32 {
     }
     let raw = distance / mean;
     let lower = floor(raw);
-    // The staged path promotes the measured f32 centre and module to f64 before
-    // rounding. Near the half-module boundary f32 cannot prove which integer it
-    // would choose, so decline to that path rather than select another version.
+    // The host rounds in f64. Near the half-module boundary f32 cannot prove
+    // which integer that would choose, so decline rather than select another
+    // version.
     if abs(raw - (lower + 0.5)) <= 0.0001 {
         return AMBIGUOUS_MEASUREMENT;
     }

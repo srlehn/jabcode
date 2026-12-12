@@ -1186,10 +1186,9 @@ func AlignmentImageName(index int) string {
 // attempts, as a host attempt reports its sample: its side and weakest corner,
 // and the module grid the device sampled at its quad with the channel offsets
 // it sampled with. For the current family it adds the host's traced
-// interpretation of that grid under each current variant in turn, the walk
-// the staged route made of the same device sample. A variant whose direct
-// sample does not decode reports the alignment search the device ran for it
-// and walks its resample, as the staged route's fallback did. The walk ends at
+// interpretation of that grid under each current variant in turn. A variant
+// whose direct sample does not decode reports the alignment search the device
+// ran for it and walks its resample. The walk ends at
 // the published message's slot, or covers every variant if the batch found
 // only geometry. It reports whether the channel offsets were measured.
 func recordBatchSample(
@@ -1230,8 +1229,8 @@ func recordBatchSample(
 		return offsets
 	}
 	detail.Sampled = grid
-	// The staged route read the historical families' modules without a trace,
-	// so their report ends at the sample.
+	// The historical families' walks take no trace, so their report ends at the
+	// sample.
 	if published.Family != detect.FinderFamilyCurrent {
 		return offsets
 	}
@@ -1240,7 +1239,6 @@ func recordBatchSample(
 		base.PatternPositions[i] = pattern.Center
 		base.ModuleSize += pattern.ModuleSize / 4
 	}
-	host := &detect.PrimaryDetector{}
 	variants, count := currentObservationVariants(capabilities)
 	for _, variant := range variants[:count] {
 		direct := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
@@ -1252,12 +1250,12 @@ func recordBatchSample(
 		traceStart := primaryTraceCount(detail)
 		symbol := base
 		symbol.WireVariant = variant
-		decoded := decodePrimaryAttempt(host, grid, &symbol, detail, nil) == core.Success
+		decoded := decodePrimaryAttempt(grid, &symbol, detail, nil) == core.Success
 		slot := attempts[direct].Slot
 		winner := f.payload != nil && slot == published.Slot
 		publishedRetry := winner && published.AlignmentRetry
 		if !decoded || publishedRetry {
-			walkBatchAlignment(host, detail, &symbol, attempts, diagnostics, slot, publishedRetry)
+			walkBatchAlignment(detail, &symbol, attempts, diagnostics, slot, publishedRetry)
 		}
 		normalizeCurrentVariant(&symbol, detail, capabilities, traceStart)
 		if winner {
@@ -1273,7 +1271,6 @@ func recordBatchSample(
 // produced one. The resample the read published is reported whatever the
 // host read.
 func walkBatchAlignment(
-	host *detect.PrimaryDetector,
 	detail *DiagnosticAttempt,
 	symbol *core.DecodedSymbol,
 	attempts []detect.PrimaryBatchAttempt,
@@ -1315,7 +1312,7 @@ func walkBatchAlignment(
 	side := attempts[retry].Side
 	symbol.SideSize = side
 	symbol.Meta.SideVersion = image.Pt(spec.SizeToVersion(side.X), spec.SizeToVersion(side.Y))
-	decodePrimaryAttempt(host, trace.Matrix, symbol, detail, nil)
+	decodePrimaryAttempt(trace.Matrix, symbol, detail, nil)
 }
 
 type gpuPrimaryMessageCandidate struct {
@@ -1499,8 +1496,8 @@ func decodeGPUPrimaryMessageAttemptTraced(
 	}
 	symbols := make([]core.DecodedSymbol, maxSymbolNumber)
 	symbols[0] = symbol
-	// Locating a secondary walks the masks, so the deferred channels have to
-	// be materialized here too, not just the balanced image.
+	// Locating a secondary on the host walks the masks as well as the balanced
+	// image, and both are still on the device.
 	if symbol.Meta.DockedPosition != 0 && (!d.EnsureBalanced() || !d.EnsureChannels()) {
 		return gpuPrimaryMessageCandidate{}, false
 	}
@@ -1641,22 +1638,6 @@ func selectGPUPrimaryMessage(candidates []gpuPrimaryMessageCandidate) (winner in
 		return -1, true
 	}
 	return winner, false
-}
-
-func decodeGPUDetectorCapabilities(
-	d *detect.PrimaryDetector,
-	foundFinders detect.FinderFamilySet,
-	f *finding,
-	detail *DiagnosticAttempt,
-	capabilities wire.Capabilities,
-) (data *Message, stage readStage, evidence bool) {
-	if detail != nil {
-		detail.Balanced = d.BM
-		if len(detail.DetectorTrace.PassChannels) > 0 {
-			detail.InitialChannels = detail.DetectorTrace.PassChannels[0]
-		}
-	}
-	return decodeLocatedDetector(d, foundFinders, f, detail, capabilities)
 }
 
 // decodeRouteFindingCapabilities reads one region crop on the CPU. There is no
@@ -2115,13 +2096,9 @@ func finderEvidence(d *detect.PrimaryDetector) bool {
 		if p.RawHits >= minRawHits || bsi.RawHits >= minRawHits {
 			return true
 		}
-		// A raw-hit count is the host walk's own measure of structure, and a
-		// device fold never walks: it selects on the device and publishes the
-		// selection, leaving that counter at zero however much it saw. A
-		// selected finder pattern survived the cross-check, which is stronger
-		// evidence than any number of raw hits, so a published selection counts
-		// on its own. Without this a device-located read reports no evidence and
-		// Decode skips the region search that the same image gets on the host.
+		// A selected finder pattern survived the cross-check, which is stronger
+		// evidence than any number of raw hits, so it counts on its own: a small
+		// symbol can be located on fewer hits than the floor.
 		if selectedFinder(p.Selected) || selectedFinder(bsi.Selected) {
 			return true
 		}
@@ -2159,7 +2136,7 @@ func observePrimaryTraced(d *detect.PrimaryDetector, symbol *core.DecodedSymbol,
 	if stage != readSampled {
 		return nil, stage
 	}
-	obs, _ := observePrimaryMatrix(d, matrix, symbol, detail)
+	obs, _ := observePrimaryMatrix(matrix, symbol, detail)
 	return obs, readSampled
 }
 
@@ -2240,10 +2217,6 @@ func sampleLocatedPrimaryTraced(d *detect.PrimaryDetector, family detect.FinderF
 	// from the finder grid, and the offset search recovers the displacement.
 	var offsets [3]core.PointF
 	if d.PrintDetected() {
-		// The search scores whole candidate grids over the frame, so it runs
-		// where the pixels are: on the device that is the resident balanced
-		// image, and only the score table crosses. A host detector still reads
-		// its own bitmap, which is what the ordinary route always did.
 		offsets = d.ChannelOffsets(pt, sideSize)
 		if detail != nil {
 			detail.ChannelOffsets = offsets
@@ -2254,9 +2227,6 @@ func sampleLocatedPrimaryTraced(d *detect.PrimaryDetector, family detect.FinderF
 		return nil, readNoSample
 	}
 	if detail != nil {
-		// The diagnostics draw the sample, so recording one is itself a reason
-		// to bring a resident grid across.
-		d.MaterializeGrid(matrix, core.GridReasonDiagnosticSample)
 		detail.Sampled = matrix
 	}
 
@@ -2271,40 +2241,18 @@ func sampleLocatedPrimaryTraced(d *detect.PrimaryDetector, family detect.FinderF
 	return matrix, readSampled
 }
 
-// observePrimaryMatrix interprets a sampled matrix's metadata, on the device
-// when the detector holds a walker that owns this sample and on the host
-// otherwise. A device that declines answers nothing, so the host walk that
-// follows sees exactly the inputs it always saw - including the modules, which
-// is why the decline is where a resident grid is materialized.
+// observePrimaryMatrix interprets a sampled matrix's metadata, recording it
+// into detail when one is attached.
 func observePrimaryMatrix(
-	d *detect.PrimaryDetector,
 	matrix *core.Bitmap,
 	symbol *core.DecodedSymbol,
 	detail *DiagnosticAttempt,
 ) (*decode.PrimaryObservation, int) {
-	var trace *decode.PrimaryTrace
-	if detail != nil {
-		detail.Primary = append(detail.Primary, decode.PrimaryTrace{})
-		trace = &detail.Primary[len(detail.Primary)-1]
+	if detail == nil {
+		return decode.ObservePrimary(matrix, symbol)
 	}
-	if device := d.MetadataDevice(); device != nil {
-		if obs, ret, handled := decode.ObservePrimaryOnDevice(device, matrix, symbol, trace); handled {
-			obs.UseGrid(d.GridDevice())
-			return obs, ret
-		}
-	}
-	if !d.MaterializeGrid(matrix, core.GridReasonMetadataDecline) {
-		return nil, core.Failure
-	}
-	var obs *decode.PrimaryObservation
-	var ret int
-	if trace == nil {
-		obs, ret = decode.ObservePrimary(matrix, symbol)
-	} else {
-		obs, ret = decode.ObservePrimaryTraced(matrix, symbol, trace)
-	}
-	obs.UseGrid(d.GridDevice())
-	return obs, ret
+	detail.Primary = append(detail.Primary, decode.PrimaryTrace{})
+	return decode.ObservePrimaryTraced(matrix, symbol, &detail.Primary[len(detail.Primary)-1])
 }
 
 func admitPrimary(obs *decode.PrimaryObservation, detail *DiagnosticAttempt) bool {
@@ -2339,7 +2287,7 @@ func detectPrimaryTraced(d *detect.PrimaryDetector, symbol *core.DecodedSymbol, 
 // decodePrimaryMatrixTraced interprets one shared current-family sample under
 // exactly one wire variant, including its variant-specific alignment fallback.
 func decodePrimaryMatrixTraced(d *detect.PrimaryDetector, matrix *core.Bitmap, symbol *core.DecodedSymbol, detail *DiagnosticAttempt, moduleCache *decode.ModuleEvidenceCache, alignmentCache *alignmentSampleCache) readStage {
-	if decodePrimaryAttempt(d, matrix, symbol, detail, moduleCache) == core.Success {
+	if decodePrimaryAttempt(matrix, symbol, detail, moduleCache) == core.Success {
 		return readDecoded
 	}
 
@@ -2353,44 +2301,26 @@ func decodePrimaryMatrixTraced(d *detect.PrimaryDetector, matrix *core.Bitmap, s
 		return readSampled
 	}
 	symbol.SideSize = image.Pt(spec.VersionToSize(sv.X), spec.VersionToSize(sv.Y))
-	// Both halves stay on whichever side the detector lives: the grid is located
-	// against the masks where they already are, and each block's colour sampling
-	// goes back to wherever the balanced pixels live. A device detector
-	// therefore resamples without moving either.
-	apMatrix := samplePrimaryByAlignment(
-		func(symbol *core.DecodedSymbol, fps []detect.FinderPattern, trace *detect.AlignmentTrace) *core.Bitmap {
-			return d.SampleByAlignment(d.SampleBlocks, symbol, fps, trace)
-		},
-		d.MaterializeGrid, symbol, d.FPs, detail, alignmentCache,
-	)
+	apMatrix := samplePrimaryByAlignment(d.SampleByAlignment, symbol, d.FPs, detail, alignmentCache)
 	if apMatrix == nil {
 		return readSampled
 	}
-	if decodePrimaryAttempt(d, apMatrix, symbol, detail, moduleCache) == core.Success {
+	if decodePrimaryAttempt(apMatrix, symbol, detail, moduleCache) == core.Success {
 		return readDecoded
 	}
 	return readSampled
 }
 
 func decodePrimaryAttempt(
-	d *detect.PrimaryDetector,
 	matrix *core.Bitmap,
 	symbol *core.DecodedSymbol,
 	detail *DiagnosticAttempt,
 	moduleCache *decode.ModuleEvidenceCache,
 ) int {
-	if detail == nil {
-		if device := d.PrimaryDevice(); device != nil {
-			if ret, handled := decode.DecodePrimaryOnDevice(device, matrix, symbol); handled {
-				return ret
-			}
-		}
-	}
-	obs, ret := observePrimaryMatrix(d, matrix, symbol, detail)
+	obs, ret := observePrimaryMatrix(matrix, symbol, detail)
 	if ret != core.Success || obs == nil {
 		return core.Failure
 	}
-	obs.UseDevice(d.PayloadDevice())
 	if admitPrimary(obs, detail) {
 		return correctPrimaryPayload(obs, moduleCache)
 	}

@@ -38,11 +38,11 @@ type ObservationSnapshot struct {
 // computing the admission measurements once. The receiver stays usable; the
 // snapshot shares no memory with it.
 //
-// It returns nil when the sampled modules cannot be produced. A snapshot is
-// entirely for cross-frame evidence, and evidence without modules is not
-// weaker evidence, it is none.
+// It returns nil without sampled modules. A snapshot is entirely for
+// cross-frame evidence, and evidence without modules is not weaker evidence, it
+// is none.
 func (obs *PrimaryObservation) Snapshot() *ObservationSnapshot {
-	matrix := obs.pixels(core.GridReasonCrossFrame)
+	matrix := obs.pixels()
 	if matrix == nil {
 		return nil
 	}

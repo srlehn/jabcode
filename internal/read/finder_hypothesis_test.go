@@ -3,6 +3,7 @@ package read
 import (
 	"testing"
 
+	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -36,5 +37,21 @@ func TestMergeDecodedFinderHypothesisRequiresMessageAgreement(t *testing.T) {
 	conflict.data.ReaderTransmission = []byte("]j1different")
 	if mergeDecodedFinderHypothesis(&winner, conflict) {
 		t.Fatal("conflicting decoded hypotheses were accepted")
+	}
+}
+
+// TestFinderEvidenceCountsASelectedFinder keeps the region search open for a
+// symbol the whole-frame pass located on few raw hits but could not decode.
+func TestFinderEvidenceCountsASelectedFinder(t *testing.T) {
+	pass := detect.FinderPassStats{}
+	pass.RawHits = 12
+	d := &detect.PrimaryDetector{}
+	d.Stats.Passes = []detect.FinderPassStats{pass}
+	if finderEvidence(d) {
+		t.Fatal("a dozen raw hits and no selected finder counted as evidence")
+	}
+	d.Stats.Passes[0].Selected[2] = 1
+	if !finderEvidence(d) {
+		t.Fatal("a selected finder pattern did not count as evidence")
 	}
 }

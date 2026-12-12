@@ -113,15 +113,15 @@ func TestGPUResidentBinarizerParity(t *testing.T) {
 				t.Fatal("resident GPU RGB balance differs from CPU output")
 			}
 			assertGPUResidentMasksEqual(t, got, want)
-			gotRebinarized, _, rebinarizedMaterialize, err := resident.BinarizeBalanced(
+			gotRebinarized, rebinarizedMaterialize, err := resident.BinarizePrepared(
+				resident.balanced,
 				test.width,
 				test.height,
 				test.thresholds,
 				test.printLevels,
-				0,
 			)
 			if err != nil {
-				t.Fatalf("resident GPU BinarizeBalanced: %v", err)
+				t.Fatalf("resident GPU BinarizePrepared: %v", err)
 			}
 			if err := rebinarizedMaterialize(); err != nil {
 				t.Fatalf("materialize resident GPU rebinarized masks: %v", err)

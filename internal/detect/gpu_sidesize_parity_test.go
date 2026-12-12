@@ -85,7 +85,7 @@ func TestGPULocalModuleCountsMatchHost(t *testing.T) {
 				}
 			}
 			want := LocalModuleCounts(balanced, fps)
-			got, err := resident.LocalModuleCounts(width, height, fps)
+			got, err := resident.LocalModuleCounts(fps)
 			if err != nil {
 				t.Fatalf("GPU LocalModuleCounts: %v", err)
 			}
@@ -162,7 +162,7 @@ func TestGPULocalModuleCountsRejectDegenerateEdges(t *testing.T) {
 	if want[0] != -1 || want[2] != -1 {
 		t.Fatalf("host walk did not decline the degenerate edges: %v", want)
 	}
-	got, err := resident.LocalModuleCounts(width, height, fps)
+	got, err := resident.LocalModuleCounts(fps)
 	if err != nil {
 		t.Fatalf("GPU LocalModuleCounts: %v", err)
 	}

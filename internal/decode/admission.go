@@ -17,20 +17,7 @@ import (
 // look like a symbol: coherent, separable embedded palette copies and
 // format-fixed modules classifying above chance.
 func (obs *PrimaryObservation) AdmitPayloadCorrection() bool {
-	obs.deviceFixedAdmissionPending = false
 	if !obs.Symbol.Meta.DefaultMode && obs.PartISyndromeOK && obs.PartIISyndromeOK {
-		return true
-	}
-	// Palette coherence is host arithmetic over bytes the metadata record
-	// already returned. When the payload device can check the format-fixed
-	// modules, evaluate the host-owned half first and defer only the grid read
-	// into the resident correction submission.
-	if obs.trace == nil && obs.device != nil && obs.device.SupportsFixedPatternAdmission() {
-		disagreement, separation := obs.PaletteCoherence()
-		if !core.PaletteAdmitted(disagreement, separation) {
-			return false
-		}
-		obs.deviceFixedAdmissionPending = true
 		return true
 	}
 	agree, checked := obs.FixedPatternAgreement()
@@ -49,7 +36,7 @@ func (obs *PrimaryObservation) AdmitPayloadCorrection() bool {
 // correctly, a phantom or misgridded sample scores near chance (1/colours).
 // The check spends a few dozen classifications and no error correction.
 func (obs *PrimaryObservation) FixedPatternAgreement() (agree, checked int) {
-	m := obs.pixels(core.GridReasonFixedPattern)
+	m := obs.pixels()
 	if m == nil {
 		// No modules to classify is no evidence, and checked below the
 		// admission floor is what refuses the observation.

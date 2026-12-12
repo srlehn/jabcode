@@ -1275,8 +1275,8 @@ func (capture *gpuPassCapture) close() {
 	}
 }
 
-// finderPreparedPassLabel names a batched pass as the staged route names the
-// same pass, so a report reads the same on either route.
+// finderPreparedPassLabel names a batched pass in the report by the retry that
+// prepared its image.
 func finderPreparedPassLabel(pass int) string {
 	switch retry := pass - 2; {
 	case pass == 0:

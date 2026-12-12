@@ -9,13 +9,11 @@ import (
 	"image"
 	"math"
 	"math/bits"
-	"sync/atomic"
 
 	"github.com/srlehn/vulki"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/ecc"
-	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/tables"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -233,21 +231,6 @@ const gpuMetadataMaxPaletteEntries = 256 * 2
 // thousands of words nothing writes.
 const gpuMetadataNormalizedEntries = 8 * spec.ColorPaletteNumber
 
-// gpuMetadataRecordCrossWords is how much of the record crosses to the host on
-// an ordinary walk: the header and a palette of at most eight colours.
-//
-// The rest never crosses. The normalized entries and the black thresholds are
-// derived from the palette, and the host rederives both in its own arithmetic
-// rather than adopting the device's, so shipping them would be paying for bytes
-// that are then discarded.
-//
-// A higher colour mode has a palette longer than this, and fetches the rest in
-// a second pass keyed on the mode the first one reported. Sizing the ordinary
-// download for the largest mode instead would make every four- and
-// eight-colour read pay for a palette no symbol in the corpus has.
-const gpuMetadataRecordCrossWords = gpuMetadataRecordPalette +
-	gpuMetadataNormalizedEntries*3
-
 // Metadata record statuses. Anything other than ok means the walk resolved to
 // something the host has a ladder for rather than that the read failed.
 const (
@@ -450,16 +433,6 @@ func (resident *gpuResidentBinarizer) initializeMetadata() error {
 		return fmt.Errorf("jabcode: bind resident GPU metadata payload control: %w", err)
 	}
 	return nil
-}
-
-// gpuMetadataPartIIPlan is the Part II correction plan. Its wc is the one
-// DecodePrimaryMetadataPartII passes, which the split then rebinds.
-func gpuMetadataPartIIPlan(variant wire.Variant) (gpuLDPCPlan, error) {
-	wc := 3
-	if spec.PrimaryMetadataPart2Length > 36 {
-		wc = 4
-	}
-	return gpuMetadataLDPCPlan(spec.PrimaryMetadataPart2Length, wc, variant)
 }
 
 // recordMetadataRows expands the immutable metadata graphs once per resident
@@ -670,113 +643,6 @@ func gpuMetadataStaticData() []byte {
 	return data
 }
 
-// gpuMetadataLDPCPlan builds the correction plan for one metadata part.
-//
-// The metadata codes take HardBlockSplit's short-code branch, which discards the
-// caller's wc: it sets WC to 2 below a net length of 36, and the host
-// decoder builds its parity-check matrix from that rebound value. A plan built
-// from the wc the caller passed solves a different system and returns a
-// plausible wrong answer with no error to distinguish it.
-func gpuMetadataLDPCPlan(length, wc int, variant wire.Variant) (gpuLDPCPlan, error) {
-	split := ecc.HardBlockSplit(length, wc, 0)
-	rows, ok := ecc.ParityRows(split.WC, 0, split.GrossSub, variant)
-	if !ok {
-		return gpuLDPCPlan{}, fmt.Errorf(
-			"jabcode: no metadata parity rows for wc=%d gross=%d", split.WC, split.GrossSub)
-	}
-	plan := gpuLDPCPlan{
-		rows:      rows.Rows,
-		rowDegree: rows.Degree,
-		length:    split.GrossSub,
-		height:    rows.Height,
-		rank:      rows.Rank,
-		net:       split.NetSub,
-		blocks:    split.Blocks,
-	}
-	if !plan.valid() {
-		return gpuLDPCPlan{}, fmt.Errorf("jabcode: metadata correction plan is out of range")
-	}
-	return plan, nil
-}
-
-// gpuMetadataPartIPlan is the Part I correction plan. Its wc is the one
-// DecodePrimaryMetadataPartI passes, which the split then rebinds.
-func gpuMetadataPartIPlan(variant wire.Variant) (gpuLDPCPlan, error) {
-	wc := 3
-	if spec.PrimaryMetadataPart1Length > 36 {
-		wc = 4
-	}
-	return gpuMetadataLDPCPlan(spec.PrimaryMetadataPart1Length, wc, variant)
-}
-
-// WalkMetadata reads the primary metadata strip off the resident module grid
-// and interprets it where it lies: Part I and its correction, the embedded
-// palette and everything the classifier derives from it, then Part II and the
-// symbol shape it declares.
-//
-// The whole walk is one submission with no host contact between its stages.
-// Each stage depends on the one before through device memory alone - the colour
-// mode Part I resolves is what tells the palette stage how many modules to
-// read, and the palette is what Part II is classified against - so the host
-// learns none of it until the record comes back at the end. The method declines
-// with an error, rather than a failed read, for a grid it does not own.
-func (resident *gpuResidentBinarizer) WalkMetadata(
-	side image.Point,
-	variant wire.Variant,
-) (gpuMetadataWalk, error) {
-	var result gpuMetadataWalk
-	if resident == nil || resident.closed || resident.metadataFinishBindings == nil {
-		return result, fmt.Errorf("jabcode: resident GPU binarizer is closed")
-	}
-	if !spec.ValidSideSize(side.X) || !spec.ValidSideSize(side.Y) ||
-		side.X > gpuSampleMaxSide || side.Y > gpuSampleMaxSide {
-		return result, fmt.Errorf("jabcode: GPU metadata side %dx%d is out of range", side.X, side.Y)
-	}
-	resident.mu.Lock()
-	defer resident.mu.Unlock()
-	resident.payloadControlReady = false
-
-	recorder, err := resident.device.NewRecorder()
-	if err != nil {
-		return result, fmt.Errorf("jabcode: create GPU metadata recorder: %w", err)
-	}
-	defer recorder.Close()
-
-	if err := resident.recordMetadataWalk(recorder, variant); err != nil {
-		return result, err
-	}
-
-	record := make([]byte, resident.metadataRecordFetchWords()*4)
-	phaseprobe.Count("download.metadata_record", len(record))
-	if err := recorder.Download(resident.metadataRecord, 0, record); err != nil {
-		return result, fmt.Errorf("jabcode: record GPU metadata download: %w", err)
-	}
-	if err := submitAndWait(recorder); err != nil {
-		return result, fmt.Errorf("jabcode: run GPU metadata walk: %w", err)
-	}
-	resident.metadataRowsReady = true
-	record, err = resident.fetchMetadataPaletteTail(record, variant)
-	if err != nil {
-		return result, err
-	}
-	result, err = gpuMetadataResult(record, variant, side)
-	if err == nil && !result.Unsupported && !result.Rejected {
-		resident.payloadControlReady = true
-		resident.payloadControlVariant = variant
-	}
-	return result, err
-}
-
-func (resident *gpuResidentBinarizer) recordMetadataWalk(
-	recorder *vulki.Recorder,
-	variant wire.Variant,
-) error {
-	if err := resident.recordMetadataRows(recorder); err != nil {
-		return err
-	}
-	return resident.recordMetadataWalkReady(recorder, variant, 0, false, false, nil)
-}
-
 // recordMetadataWalkReady appends one interpretation after the immutable row
 // graphs have already been recorded. A batch states only its fixed result slot;
 // the sampled shape and every format table remain device-owned.
@@ -962,119 +828,17 @@ func (resident *gpuResidentBinarizer) recordHistoricalMetadataWalkReady(
 	return nil
 }
 
-// fetchMetadataPaletteTail extends a downloaded record when the mode it reports
-// embeds a palette longer than the ordinary download carries.
-//
-// It is a second round trip, and it is deliberately conditional rather than
-// folded into the first: the colour mode is only known once the record is read,
-// and downloading for the largest mode unconditionally would charge every four-
-// and eight-colour symbol for a palette it does not have. A high-colour symbol
-// pays one small extra download here instead of the whole module grid later.
-func (resident *gpuResidentBinarizer) fetchMetadataPaletteTail(
-	record []byte,
-	variant wire.Variant,
-) ([]byte, error) {
-	if len(record) < (gpuMetadataRecordColors+1)*4 {
-		return record, nil
-	}
-	if binary.LittleEndian.Uint32(record[gpuMetadataRecordStatus*4:]) != gpuMetadataStatusOK &&
-		binary.LittleEndian.Uint32(record[gpuMetadataRecordStatus*4:]) != gpuMetadataStatusSizeMismatch &&
-		binary.LittleEndian.Uint32(record[gpuMetadataRecordStatus*4:]) != gpuMetadataStatusECCOrder {
-		return record, nil
-	}
-	colors := int(binary.LittleEndian.Uint32(record[gpuMetadataRecordColors*4:]))
-	if colors <= 0 || colors > 1<<gpuMetadataModeCount {
-		return record, nil
-	}
-	copies := spec.PaletteCopies(colors)
-	if variant == wire.BSI || variant == wire.PreV2C {
-		copies = 2
-	}
-	want := gpuMetadataRecordPalette + colors*copies*3
-	if want*4 <= len(record) {
-		return record, nil
-	}
-	tail := make([]byte, want*4-len(record))
-	phaseprobe.Count("download.metadata_palette_tail", len(tail))
-	if err := resident.metadataRecord.DownloadAt(uint64(len(record)), tail); err != nil {
-		return nil, fmt.Errorf("jabcode: download GPU metadata palette tail: %w", err)
-	}
-	return append(record, tail...), nil
-}
-
-// metadataRecordFetchWords is how much of the record a walk brings back. A
-// decode wants the crossing region alone; the cross-check that holds the
-// device's derived palette to the host's asks for the whole buffer, which is
-// the only thing that ever reads past it.
-func (resident *gpuResidentBinarizer) metadataRecordFetchWords() int {
-	if resident != nil && resident.metadataFetchDerived {
-		return gpuMetadataRecordWords
-	}
-	return gpuMetadataRecordCrossWords
-}
-
-// gpuMetadataWalker holds the resident walk to the route context that produced
-// the grid, so a detector outliving its context declines instead of reading a
-// buffer a later route has overwritten.
-type gpuMetadataWalker struct {
-	resident *gpuResidentBinarizer
-	epoch    *atomic.Uint64
-	lease    uint64
-}
-
-func (walker gpuMetadataWalker) WalkPrimaryMetadata(
-	matrix *core.Bitmap,
-	symbol *core.DecodedSymbol,
-) (core.PrimaryMetadata, error) {
-	if walker.epoch.Load() != walker.lease {
-		return core.PrimaryMetadata{}, fmt.Errorf("jabcode: GPU route context was released before the metadata walk")
-	}
-	return walker.resident.WalkPrimaryMetadata(matrix, symbol)
-}
-
-// WalkPrimaryMetadata answers the host's metadata question off the resident
-// grid. The colour modes the device stages do not implement decline here rather
-// than resolving to something plausible, because the host walk covers them and
-// a wrong colour mode is not a failed read, it is a wrong one.
-func (resident *gpuResidentBinarizer) WalkPrimaryMetadata(
-	matrix *core.Bitmap,
-	symbol *core.DecodedSymbol,
-) (core.PrimaryMetadata, error) {
-	var meta core.PrimaryMetadata
-	if resident == nil || symbol == nil || matrix == nil {
-		return meta, fmt.Errorf("jabcode: GPU metadata request is incomplete")
-	}
-	resident.mu.Lock()
-	owned := matrix == resident.sampledGrid
-	resident.mu.Unlock()
-	if !owned {
-		return meta, fmt.Errorf("jabcode: GPU metadata walk was asked about another sample")
-	}
-
-	walk, err := resident.WalkMetadata(image.Pt(matrix.Width, matrix.Height), symbol.WireVariant)
-	if err != nil {
-		return meta, err
-	}
-	if walk.Unsupported {
-		return meta, fmt.Errorf("jabcode: GPU metadata walk does not cover %d colours", walk.Colors)
-	}
-	return gpuPrimaryMetadata(walk), nil
-}
-
 func gpuPrimaryMetadata(walk gpuMetadataWalk) core.PrimaryMetadata {
 	return core.PrimaryMetadata{
-		Defaulted:        walk.Defaulted,
-		Rejected:         walk.Rejected,
-		NC:               walk.NC,
-		Colors:           walk.Colors,
-		SideVersion:      walk.SideVersion,
-		ECL:              walk.ECL,
-		MaskType:         walk.MaskType,
-		DockedPosition:   walk.DockedPosition,
-		Palette:          walk.Palette,
-		MetadataModules:  walk.ModuleCount,
-		PartISyndromeOK:  walk.PartISyndromeOK,
-		PartIISyndromeOK: walk.PartIISyndromeOK,
+		Defaulted:      walk.Defaulted,
+		Rejected:       walk.Rejected,
+		NC:             walk.NC,
+		Colors:         walk.Colors,
+		SideVersion:    walk.SideVersion,
+		ECL:            walk.ECL,
+		MaskType:       walk.MaskType,
+		DockedPosition: walk.DockedPosition,
+		Palette:        walk.Palette,
 	}
 }
 

@@ -3,8 +3,9 @@
 package detect
 
 import (
-	"github.com/srlehn/jabcode/internal/core"
 	"syscall/js"
+
+	"github.com/srlehn/jabcode/internal/core"
 )
 
 // webgpuFinderPassPreparer keeps retry binarization on the browser device.
@@ -31,33 +32,31 @@ func (preparer webgpuFinderPassPreparer) prepare(
 	rx, ry int,
 	thresholds []float32,
 	printLevels bool,
-	_ uint32,
-) (*core.Bitmap, [3]*core.Bitmap, *finderPassRowHits, func() error, error) {
+) (*core.Bitmap, [3]*core.Bitmap, error) {
 	if rx == 0 && ry == 0 {
 		channels, err := preparer.device.webgpuBinarizeResident(
 			preparer.input, preparer.bm, thresholds, printLevels,
 		)
-		return preparer.bm, channels, nil, nil, err
+		return preparer.bm, channels, err
 	}
 	filtered, err := preparer.device.webgpuDescreenResident(
 		preparer.input, preparer.bm.Width, preparer.bm.Height, rx, ry,
 	)
 	if err != nil {
-		return nil, [3]*core.Bitmap{}, nil, nil, err
+		return nil, [3]*core.Bitmap{}, err
 	}
 	defer filtered.Call("destroy")
 	channels, err := preparer.device.webgpuBinarizeResident(
 		filtered, preparer.bm, thresholds, printLevels,
 	)
 	if err != nil || !preparer.trace {
-		return preparer.bm, channels, nil, nil, err
+		return preparer.bm, channels, err
 	}
-	imageBytes := len(preparer.bm.Pix)
-	data, err := preparer.device.downloadBuffer(filtered, imageBytes)
+	data, err := preparer.device.downloadBuffer(filtered, len(preparer.bm.Pix))
 	if err != nil {
-		return nil, [3]*core.Bitmap{}, nil, nil, err
+		return nil, [3]*core.Bitmap{}, err
 	}
 	input := core.NewBitmap(preparer.bm.Width, preparer.bm.Height, preparer.bm.Channels)
 	copy(input.Pix, data)
-	return input, channels, nil, nil, nil
+	return input, channels, nil
 }

@@ -111,17 +111,14 @@ func chainParityBitmap(width, height int, seed int64, withRings bool) *core.Bitm
 }
 
 // chainParityPass is one fixture's device output: the balanced image and
-// binarized channels the pass produced, its scan output, and the slack mode it
-// ran in. scanOnly re-runs the identical input with the device replay tiers
-// disabled, which is the only way to obtain the degraded pass now that a
-// chained pass folds its counters and discards its raw records on the device.
+// binarized channels the pass produced, its chained scan output, and the slack
+// mode it ran in.
 type chainParityPass struct {
 	fixture     string
 	balanced    *core.Bitmap
 	ch          [3]*core.Bitmap
 	hits        *finderPassRowHits
 	printLevels bool
-	scanOnly    func() *finderPassRowHits
 }
 
 // chainParitySession runs the resident device pipeline over RGBA fixtures and
@@ -166,7 +163,10 @@ func chainParitySession(t *testing.T, verify func(t *testing.T, pass chainParity
 		{name: "rings", bitmap: chainParityBitmap(360, 300, 21, true)},
 		{name: "noise", bitmap: chainParityBitmap(331, 257, 22, false)},
 	}
-	const scanChannels = (1 << 0) | (1 << 1)
+	if err := resident.kernels.compileFinderChains(); err != nil {
+		t.Fatalf("compile finder chains: %v", err)
+	}
+	scanChannels := finderScanChannelMask(true, bsiFamilyFinderEnabled)
 	for _, test := range tests {
 		for _, printLevels := range []bool{false, true} {
 			name := test.name
@@ -178,23 +178,15 @@ func chainParitySession(t *testing.T, verify func(t *testing.T, pass chainParity
 				if err := input.Upload(bm.Pix); err != nil {
 					t.Fatalf("upload GPU chain parity input: %v", err)
 				}
-				binarize := func() (*finderPassRowHits, [3]*core.Bitmap) {
-					t.Helper()
-					channels, hits, materialize, err := resident.Binarize(
-						input, bm.Width, bm.Height, nil, printLevels, scanChannels,
-					)
-					if err != nil {
-						t.Fatalf("binarize with device chain: %v", err)
-					}
-					if err := materialize(); err != nil {
-						t.Fatalf("materialize device chain masks: %v", err)
-					}
-					if hits == nil || !hits.valid {
-						t.Fatal("device scan returned no valid hits")
-					}
-					return hits, channels
+				channels, hits, materialize, err := resident.Binarize(
+					input, bm.Width, bm.Height, nil, printLevels, scanChannels,
+				)
+				if err != nil {
+					t.Fatalf("binarize with device chain: %v", err)
 				}
-				hits, channels := binarize()
+				if err := materialize(); err != nil {
+					t.Fatalf("materialize device chain masks: %v", err)
+				}
 				// The chain decides the source-colour signal on the device, so
 				// a host arm without these pixels would answer a different
 				// question and the two would diverge by construction.
@@ -208,63 +200,10 @@ func chainParitySession(t *testing.T, verify func(t *testing.T, pass chainParity
 					ch:          channels,
 					hits:        hits,
 					printLevels: printLevels,
-					scanOnly: func() *finderPassRowHits {
-						t.Helper()
-						resident.binarizer.scanOnly = true
-						defer func() { resident.binarizer.scanOnly = false }()
-						degraded, _ := binarize()
-						if degraded.chained(1) {
-							t.Fatal("scan-only pass still ran the device chain")
-						}
-						return degraded
-					},
 				})
 			})
 		}
 	}
-}
-
-// TestGPUFinderChainFallbackParity pins the scan-only degraded mode: a pass
-// consumed before the background chain kernels are ready must reach the same
-// finder families and patterns as the outcome replay, so which of the two ran
-// never changes what the pass found.
-func TestGPUFinderChainFallbackParity(t *testing.T) {
-	chainParitySession(t, func(t *testing.T, pass chainParityPass) {
-		if !pass.hits.chained(1) {
-			t.Fatal("device pass ran without the current-family chain")
-		}
-		run := func(rowHits *finderPassRowHits) *PrimaryDetector {
-			d := &PrimaryDetector{
-				BM: pass.balanced, Ch: pass.ch, Mode: normalDetect, printPass: pass.printLevels,
-			}
-			d.rowHits = rowHits
-			d.findPrimaryFamilies(true, false)
-			return d
-		}
-		chained := run(pass.hits)
-		fallback := run(pass.scanOnly())
-		chainedResult := chained.familyResults[FinderFamilyCurrent]
-		fallbackResult := fallback.familyResults[FinderFamilyCurrent]
-		if chainedResult.status != fallbackResult.status ||
-			len(chainedResult.candidates) != len(fallbackResult.candidates) {
-			t.Fatalf("fallback diverged: status %d vs %d, candidates %d vs %d",
-				chainedResult.status, fallbackResult.status,
-				len(chainedResult.candidates), len(fallbackResult.candidates))
-		}
-		if !finderPatternsAgree(chainedResult.candidates, fallbackResult.candidates) {
-			t.Fatalf("fallback candidates diverged: %+v vs %+v",
-				fallbackResult.candidates, chainedResult.candidates)
-		}
-		chainedStats := chained.Stats.Passes[0]
-		fallbackStats := fallback.Stats.Passes[0]
-		if !chainCountersAgree(chainedStats, fallbackStats) {
-			t.Fatalf("fallback pass counters diverged: %+v vs %+v", fallbackStats, chainedStats)
-		}
-		if testing.Verbose() {
-			t.Logf("%s: %d candidates agree across replay and fallback",
-				pass.fixture, len(chainedResult.candidates))
-		}
-	})
 }
 
 // TestGPUFinderChainParity pins the offload contract of the device chain for
@@ -276,9 +215,6 @@ func TestGPUFinderChainFallbackParity(t *testing.T) {
 func TestGPUFinderChainParity(t *testing.T) {
 	chainParitySession(t, func(t *testing.T, pass chainParityPass) {
 		ch, hits := pass.ch, pass.hits
-		if !hits.chained(1) {
-			t.Fatal("device pass ran without the current-family chain")
-		}
 		d := &PrimaryDetector{printPass: pass.printLevels}
 		survivors, diverged := 0, 0
 		// The colour verdict has no counterpart in the mask-only CPU twin, so
@@ -286,9 +222,7 @@ func TestGPUFinderChainParity(t *testing.T) {
 		// into the flag equality.
 		const colorBits = chainFlagColorEvaluated | chainFlagColorOK
 		colorChecked := 0
-		// The compacted candidates stay on the device for a consumer that folds
-		// them there, so this comparison fetches them the way a host arm does.
-		channelHits := hits.hitsFor(1)
+		channelHits := hits.channels[currentFamilySeekChannel]
 		for _, hit := range channelHits {
 			flags, fp := cpuChainCurrentHit(ch, d, hit.y, hit.center(), hit.moduleSize())
 			outcome := hits.outcomes[hit.rec]

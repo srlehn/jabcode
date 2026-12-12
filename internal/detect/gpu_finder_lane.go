@@ -357,17 +357,6 @@ func (resident *gpuResidentBinarizer) ensureFinderLanesLocked(
 	return lanes, nil
 }
 
-// leadLaneLocked is the single-lane wrapper for the materializing routes, which
-// weigh one family and have no lane of their own. Lane zero borrows, so it
-// costs them no allocation.
-func (resident *gpuResidentBinarizer) leadLaneLocked() (*gpuFinderLane, error) {
-	lanes, err := resident.ensureFinderLanesLocked(false)
-	if err != nil {
-		return nil, err
-	}
-	return lanes[0], nil
-}
-
 func (lane *gpuFinderLane) close() {
 	if lane == nil {
 		return

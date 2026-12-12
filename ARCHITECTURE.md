@@ -245,26 +245,19 @@ contracted is the outcome: a tier may not change whether a candidate survives,
 and the acceptance gate is the capture census, not equality with the CPU
 path.
 
-Every route context replays the chains and the fold on the device, falling back
-to the CPU twin only where there is no device or the kernels have not finished
-compiling. What drives the cost of the CPU twin is the number of candidate hits
-the scan produces, because the twin pays for every rejected one. Each finder
-family's chain is its own kernel module, and a family compiled out of the
-decoder embeds no chain module. The chain kernels compile in the background at
-workspace creation to keep the persistent pipeline cache warm; nothing ever
-blocks on their compilation.
-Record readback is sized to the actual hit count, and a pass whose records
-overflow the capacity grows the buffers to the reported count and rescans
-the still resident masks once; only a pathological canvas or a failed
-growth keeps the CPU row walk for that pass. The scan's
-arrival-order records are validated and restored to channel, row and
-sequence order on the host before replay. Each hit retains its original
-record index so device chain outcomes remain mapped to the correct hit.
-Resident geometry, sampling, metadata and payload stages consume their inputs
-where they already are. The descreen tier's lattice-pitch autocorrelation also
-folds on the device, so an estimate returns only line sums and the summed lags;
-until those kernels warm, or on any device failure, the estimate falls back to
-folding the samples on the host.
+A level's batch runs the chains and the fold on the device. The CPU twin reads
+the level instead where there is no device, the kernels have not finished
+compiling, or the batch declines. What drives the cost of the CPU twin is the
+number of candidate hits the scan produces, because the twin pays for every
+rejected one. Each finder family's chain is its own kernel module, and a family
+compiled out of the decoder embeds no chain module. The chain kernels compile in
+the background at workspace creation to keep the persistent pipeline cache warm;
+nothing ever blocks on their compilation.
+Scan records, counts and chain outcomes stay on the device. Their buffers are
+sized for the canvas, and a region that overflows declines the batch. Resident
+geometry, sampling, metadata and payload stages consume their inputs where they
+already are. The descreen tier's lattice-pitch autocorrelation also folds on the
+device, into the schedule its retries read there.
 
 The pyramid first submits only the current physical family. The primary result
 packer publishes a device-only success word when the existing correction path
@@ -307,13 +300,10 @@ a fallback route, a diagnostic route or initialization. One case may add more:
 a read whose whole current pyramid corrected nothing may add the historical
 pass's compact download, plus the whole historical batch of a level whose
 packed section overflowed. **Every other transfer is a violation of the
-contract, not permitted behaviour.** What can still cross, on a route that
-reaches a host stage, is the scan's arrival-order records, the packed binary
-masks, the finder-neighborhood and pitch reductions, and the pixels a host
-fallback or diagnostics materializes after the fact - the packed masks expand
-into byte masks lazily, only when a fallback walk, a vertical scan or
-diagnostics reads mask pixels. Each of these exists because a host stage still
-consumes it, and each disappears when that stage moves onto the device. Treat
+contract, not permitted behaviour.** What can still cross is the balanced
+image and the packed binary masks, when the host walks a docked secondary. The
+masks expand into byte masks only then. Both exist because a host stage still
+consumes them, and both disappear when that stage moves onto the device. Treat
 them as the remaining work, not as design.
 `--diag` on a device level runs the same batched route, with both finder
 families in one batch. Behind `--diag` only, it brings back images
@@ -358,29 +348,24 @@ backpressure. A route that
 encounters a genuine GPU error still falls back to the unchanged CPU route.
 The CPU-side pyramid levels are lazy behind the device ladder: a consumer
 that needs level pixels (ROI proposal, the region reads, the seeded route, CPU
-fallbacks) downloads the retained level or halves the next finer one -
-byte-identical either way - so a decode whose routes stay on the device never
-builds the CPU half-scale chain. CPU sampling and decode after a GPU locate
-overlap the remaining resident operations.
+fallbacks) halves the next finer one, byte-identical to the retained level, so
+a decode whose routes stay on the device never builds the CPU half-scale chain.
 
 Payload classification produces the resident deinterleaved hard codeword and
 hard LDPC corrects all independent sub-blocks in parallel. A one-invocation
 verdict stage emits zero-work indirect dispatches when every syndrome passes.
 For observations whose metadata is not itself enough to admit correction, the
-host first checks coherence of the palette bytes already returned by metadata.
-One resident workgroup then classifies the format-fixed finder and alignment
-modules and gates every payload stage; rejection travels back as failed block
-verdicts in the existing compact result. A device decline before that verdict
-reruns the fixed-pattern check on the host before CPU correction, so deferral
-cannot bypass admission.
+metadata stage checks the coherence of the palette it read. One resident
+workgroup then classifies the format-fixed finder and alignment modules and
+gates every payload stage; rejection travels back as failed block verdicts in
+the existing compact result, with the evidence the host admits the symbol by.
 Only a hard failure launches the soft path: palette entries are reduced in
 parallel into per-bit max-log margins, the reverse Tanner adjacency is built
 and sorted from the parity rows already on the device, and fixed-point min-sum
 retries the failed sub-blocks. Both stages compact into the same message buffer,
 so the only payload readback is the corrected message plus its per-block
-verdicts. An unsupported device shape is a decline that may use the host path;
-a post-retry syndrome failure is an answered failure and does not materialize
-the module grid to repeat the work on the CPU.
+verdicts. An unsupported device shape declines the batch to the CPU route; a
+post-retry syndrome failure is an answered failure the CPU does not repeat.
 
 `Decode` propagates its compiled capability bitmask through every route.
 Within a route, every prepared image pass and row traversal happens once for

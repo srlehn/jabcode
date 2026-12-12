@@ -10,6 +10,31 @@ import (
 	"github.com/srlehn/jabcode/internal/spec"
 )
 
+// finderRowHit is one raw run-length hit of the finder row scan, in the exact
+// integer terms of the five-state machine, so the float centre and module
+// size derive from it with the CPU scan's own float64 expressions. rec indexes
+// the hit's chain outcome where a device chain produced one.
+type finderRowHit struct {
+	y      int
+	seq    int
+	endPos int
+	s2     int
+	s3     int
+	s4     int
+	inside int
+	rec    int
+}
+
+// center is the hit's scanline centre, the seekPatternHorizontal expression.
+func (hit finderRowHit) center() float64 {
+	return float64(hit.endPos-hit.s4-hit.s3) - float64(hit.s2)/2.0
+}
+
+// moduleSize is the hit's layer-size estimate, the checkPatternCross expression.
+func (hit finderRowHit) moduleSize() float64 {
+	return float64(hit.inside) / 3.0
+}
+
 // chainTestRowHits replays the row-scan machine over one binarized channel
 // and returns the raw integer hit records the device scan emits, asserting
 // each derived center and module size against seekPatternHorizontal.

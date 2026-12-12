@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"errors"
 	"math"
-	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -15,9 +14,13 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
-func TestGPUDecodeWorkspaceInitialFinderParity(t *testing.T) {
+// TestGPUFinderPreparationParity holds each retry's preparation stage to the
+// host retry it replaces: the average around the located finders, the masks at
+// fixed and print thresholds, the pitch autocorrelation and the descreen.
+func TestGPUFinderPreparationParity(t *testing.T) {
 	rendered, err := encode.Render(encode.Config{
 		Colors:       8,
 		ModuleSize:   12,
@@ -48,6 +51,12 @@ func TestGPUDecodeWorkspaceInitialFinderParity(t *testing.T) {
 			t.Errorf("close GPU decode device: %v", err)
 		}
 	})
+	if err := kernels.compileFinderChains(); err != nil {
+		t.Fatalf("compile GPU finder chain kernels: %v", err)
+	}
+	if err := kernels.compilePitchLag(); err != nil {
+		t.Fatalf("compile GPU pitch-lag kernels: %v", err)
+	}
 	if err := workspace.ladder.UploadAndBuild(base); err != nil {
 		t.Fatalf("upload GPU decode workspace: %v", err)
 	}
@@ -59,61 +68,38 @@ func TestGPUDecodeWorkspaceInitialFinderParity(t *testing.T) {
 
 	wantBitmap := cloneGPUResidentBitmap(base)
 	BalanceRGB(wantBitmap)
-	wantDetector := &PrimaryDetector{
+	located := &PrimaryDetector{
 		BM: wantBitmap, Ch: BinarizerRGB(wantBitmap, nil), Mode: IntensiveDetect,
 	}
-	wantFound := wantDetector.LocateInitialFinderFamilies(FinderFamilyCurrent.Mask())
-	gotDetector, err := ctx.bufferDetector(
-		workspace.ladder.levels[0].buffer,
-		base.Width,
-		base.Height,
-		IntensiveDetect,
-		FinderFamilyCurrent.Mask(),
-		nil,
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("prepare initial GPU finder detector: %v", err)
-	}
-	gotFound := gotDetector.LocateInitialFinderFamilies(FinderFamilyCurrent.Mask())
-	gotDetector, gotFound, err = finishGPUDetector(gotDetector, gotFound, nil)
-	if err != nil {
-		t.Fatalf("locate initial GPU finder pass: %v", err)
-	}
-	if gotFound != wantFound {
-		t.Fatalf("GPU initial finder families = %#x, want %#x", gotFound, wantFound)
-	}
-	if !gotFound.Has(FinderFamilyCurrent) {
+	if !located.LocateFinderFamilies(FinderFamilyCurrent.Mask()).Has(FinderFamilyCurrent) {
 		t.Fatal("finder parity symbol was not detected")
 	}
-	if !bytes.Equal(gotDetector.BM.Pix, wantBitmap.Pix) {
+	detector, err := ctx.bufferPrimaryBatchDetector(
+		workspace.ladder.levels[0].buffer, base.Width, base.Height,
+		IntensiveDetect, nil, FinderFamilyCurrent.Mask(), nil, false, nil,
+	)
+	if err != nil {
+		t.Fatalf("prepare GPU finder detector: %v", err)
+	}
+	if !detector.EnsureBalanced() || !detector.EnsureChannels() {
+		t.Fatal("the GPU finder detector did not materialize its pixels")
+	}
+	if !bytes.Equal(detector.BM.Pix, wantBitmap.Pix) {
 		t.Fatal("materialized GPU balanced image differs from CPU output")
 	}
-	for index := range 4 {
-		got, want := gotDetector.FPs[index], wantDetector.FPs[index]
-		if got.Center != want.Center || got.ModuleSize != want.ModuleSize || got.Typ != want.Typ {
-			t.Fatalf("GPU finder %d = %+v, want %+v", index, got, want)
-		}
-	}
-	for _, fps := range [][]FinderPattern{
-		wantDetector.FPs,
-		func() []FinderPattern {
-			copy := append([]FinderPattern(nil), wantDetector.FPs...)
-			copy[2].FoundCount = 0
-			return copy
-		}(),
-	} {
+	assertGPUResidentMasksEqual(t, detector.Ch, BinarizerRGB(wantBitmap, nil))
+
+	missing := append([]FinderPattern(nil), located.FPs...)
+	missing[2].FoundCount = 0
+	for _, fps := range [][]FinderPattern{located.FPs, missing} {
 		gotAverage, err := ctx.preparer.averagePixelValue(fps)
 		if err != nil {
 			t.Fatalf("GPU finder average: %v", err)
 		}
 		wantAverage := averagePixelValue(wantBitmap, fps)
-		// The device folds the per-lane partials itself, in f32, where the host
-		// sums them in f64. That is a last-ulp difference on an intensity in
-		// 0..255 and it cannot change a binarization except on an exact tie, so
-		// the equality this used to assert was a property of both arms doing
-		// the same arithmetic rather than a requirement on the value. The
-		// capture census is what holds the threshold to its behaviour.
+		// The device folds the per-lane partials in f32, where the host sums
+		// them in f64. That is a last-ulp difference on an intensity in 0..255
+		// and it cannot change a binarization except on an exact tie.
 		const averageTolerance = 1.0 / 1024
 		for channel := range gotAverage {
 			if math.Abs(float64(gotAverage[channel]-wantAverage[channel])) > averageTolerance {
@@ -121,61 +107,29 @@ func TestGPUDecodeWorkspaceInitialFinderParity(t *testing.T) {
 			}
 		}
 	}
-	thresholds := averagePixelValue(wantBitmap, wantDetector.FPs)
-	averagePass, err := ctx.preparer.prepareAverage(wantDetector.FPs, 0)
-	if err != nil {
-		t.Fatalf("prepare fused GPU finder-average retry: %v", err)
-	}
-	if err := averagePass.materialize(); err != nil {
-		t.Fatalf("materialize fused GPU finder-average retry masks: %v", err)
-	}
-	assertGPUResidentMasksEqual(t, averagePass.channels, BinarizerRGB(wantBitmap, thresholds[:]))
 
-	_, gotRetry, _, materializeRetry, err := ctx.preparer.prepare(0, 0, thresholds[:], false, 0)
-	if err != nil {
-		t.Fatalf("prepare GPU fixed-threshold retry: %v", err)
-	}
-	if err := materializeRetry(); err != nil {
-		t.Fatalf("materialize GPU fixed-threshold retry masks: %v", err)
-	}
-	assertGPUResidentMasksEqual(t, gotRetry, BinarizerRGB(wantBitmap, thresholds[:]))
-	_, gotPrint, _, materializePrint, err := ctx.preparer.prepare(0, 0, nil, true, 0)
-	if err != nil {
-		t.Fatalf("prepare GPU print retry: %v", err)
-	}
-	if err := materializePrint(); err != nil {
-		t.Fatalf("materialize GPU print retry masks: %v", err)
-	}
-	assertGPUResidentMasksEqual(t, gotPrint, BinarizerRGBPrint(wantBitmap))
-	gotPitchX, gotPitchY, err := ctx.preparer.estimatePitch()
-	if err != nil {
-		t.Fatalf("estimate GPU pitch: %v", err)
-	}
-	wantPitchX, wantPitchY := EstimatePitch(wantBitmap)
-	if gotPitchX != wantPitchX || gotPitchY != wantPitchY {
-		t.Fatalf(
-			"GPU pitch = (%d,%d), want (%d,%d)",
-			gotPitchX,
-			gotPitchY,
-			wantPitchX,
-			wantPitchY,
+	masks := func(name string, prepared *vulki.Buffer, thresholds []float32, printLevels bool, want [3]*core.Bitmap) {
+		t.Helper()
+		got, materialize, err := ctx.resident.BinarizePrepared(
+			prepared, base.Width, base.Height, thresholds, printLevels,
 		)
+		if err != nil {
+			t.Fatalf("binarize the %s retry: %v", name, err)
+		}
+		if err := materialize(); err != nil {
+			t.Fatalf("materialize the %s retry masks: %v", name, err)
+		}
+		assertGPUResidentMasksEqual(t, got, want)
 	}
-	if err := kernels.compileFinderChains(); err != nil {
-		t.Fatalf("compile GPU finder chain kernels: %v", err)
-	}
-	if err := kernels.compilePitchLag(); err != nil {
-		t.Fatalf("compile GPU pitch-lag kernels: %v", err)
-	}
-	minDim := min(base.Width, base.Height)
-	gotRows, gotColumns, gotMaxLag, err := ctx.preparer.pitchResidentACF(minDim)
+	thresholds := averagePixelValue(wantBitmap, located.FPs)
+	masks("finder-average", ctx.resident.balanced, thresholds[:], false, BinarizerRGB(wantBitmap, thresholds[:]))
+	masks("print", ctx.resident.balanced, nil, true, BinarizerRGBPrint(wantBitmap))
+
+	gotRows, gotColumns, err := ctx.preparer.pitchACF()
 	if err != nil {
-		t.Fatalf("resident GPU pitch autocorrelation: %v", err)
+		t.Fatalf("GPU pitch autocorrelation: %v", err)
 	}
-	maxLag := max(2, minDim/8)
-	if gotMaxLag != maxLag {
-		t.Fatalf("resident GPU pitch maxLag = %d, want %d", gotMaxLag, maxLag)
-	}
+	maxLag := max(2, min(base.Width, base.Height)/8)
 	wantRows := acfAccumulate(sampleRows(wantBitmap), maxLag)
 	wantColumns := acfAccumulate(sampleCols(wantBitmap), maxLag)
 	// The device folds this in f32 and the host in float64. What the estimate
@@ -187,34 +141,26 @@ func TestGPUDecodeWorkspaceInitialFinderParity(t *testing.T) {
 	}
 	for lag := 0; lag <= maxLag; lag++ {
 		if !close(gotRows[lag], wantRows[lag]) {
-			t.Fatalf("resident GPU row autocorrelation lag %d = %v, want %v",
-				lag, gotRows[lag], wantRows[lag])
+			t.Fatalf("GPU row autocorrelation lag %d = %v, want %v", lag, gotRows[lag], wantRows[lag])
 		}
 		if !close(gotColumns[lag], wantColumns[lag]) {
-			t.Fatalf("resident GPU column autocorrelation lag %d = %v, want %v",
-				lag, gotColumns[lag], wantColumns[lag])
+			t.Fatalf("GPU column autocorrelation lag %d = %v, want %v", lag, gotColumns[lag], wantColumns[lag])
 		}
 	}
-	residentPitchX, residentPitchY, err := ctx.preparer.estimatePitchResident(minDim)
-	if err != nil {
-		t.Fatalf("resident GPU pitch estimate: %v", err)
+	gotPitchX, gotPitchY := dominantLagFromACF(gotRows, maxLag), dominantLagFromACF(gotColumns, maxLag)
+	if wantPitchX, wantPitchY := EstimatePitch(wantBitmap); gotPitchX != wantPitchX || gotPitchY != wantPitchY {
+		t.Fatalf("GPU pitch = (%d,%d), want (%d,%d)", gotPitchX, gotPitchY, wantPitchX, wantPitchY)
 	}
-	if residentPitchX != wantPitchX || residentPitchY != wantPitchY {
-		t.Fatalf(
-			"resident GPU pitch = (%d,%d), want (%d,%d)",
-			residentPitchX,
-			residentPitchY,
-			wantPitchX,
-			wantPitchY,
-		)
+
+	if err := ctx.preparer.descreen(2, 3); err != nil {
+		t.Fatalf("GPU descreen: %v", err)
 	}
-	ctx.preparer.trace = true
-	gotFiltered, gotDescreen, _, materializeDescreen, err := ctx.preparer.prepare(2, 3, nil, false, 0)
-	if err != nil {
-		t.Fatalf("prepare GPU descreen retry: %v", err)
+	gotFiltered := &core.Bitmap{
+		Width: base.Width, Height: base.Height, Channels: 4,
+		Pix: make([]byte, base.Width*base.Height*4),
 	}
-	if err := materializeDescreen(); err != nil {
-		t.Fatalf("materialize GPU descreen retry masks: %v", err)
+	if err := ctx.preparer.descreenFiltered.Download(gotFiltered.Pix); err != nil {
+		t.Fatalf("download the GPU descreened image: %v", err)
 	}
 	wantFiltered := descreen(wantBitmap, 2, 3, nil)
 	differing, maxDelta := gpuCanvasDifference(gotFiltered, wantFiltered)
@@ -222,111 +168,20 @@ func TestGPUDecodeWorkspaceInitialFinderParity(t *testing.T) {
 	if maxDelta > 1 {
 		t.Fatalf("GPU descreen maximum component delta = %d, want at most 1", maxDelta)
 	}
-	assertGPUResidentMasksEqual(t, gotDescreen, BinarizerRGB(wantFiltered, nil))
-
-	// A flat image walks the complete no-finder ladder. It verifies that the GPU
-	// preparation stages preserve one shared detector state instead of starting
-	// a second finder traversal after the raw pass.
-	flat := core.NewBitmap(base.Width, base.Height, 4)
-	for pixel := 0; pixel < flat.Width*flat.Height; pixel++ {
-		flat.Pix[pixel*4+0] = 127
-		flat.Pix[pixel*4+1] = 127
-		flat.Pix[pixel*4+2] = 127
-		flat.Pix[pixel*4+3] = 255
-	}
-	if err := workspace.ladder.UploadAndBuild(flat); err != nil {
-		t.Fatalf("upload flat GPU decode workspace: %v", err)
-	}
-	wantFlat := cloneGPUResidentBitmap(flat)
-	BalanceRGB(wantFlat)
-	wantRetryDetector := &PrimaryDetector{
-		BM: wantFlat, Ch: BinarizerRGB(wantFlat, nil), Mode: IntensiveDetect,
-	}
-	wantRetryFound := wantRetryDetector.LocateFinderFamilies(FinderFamilyCurrent.Mask())
-	gotRetryDetector, err := ctx.bufferDetector(
-		workspace.ladder.levels[0].buffer,
-		flat.Width,
-		flat.Height,
-		IntensiveDetect,
-		FinderFamilyCurrent.Mask(),
-		nil,
-		nil,
-	)
-	if err != nil {
-		t.Fatalf("prepare complete GPU finder detector: %v", err)
-	}
-	gotRetryFound, err := gotRetryDetector.locateFinderFamilies(FinderFamilyCurrent.Mask(), ctx.preparer)
-	if err != nil {
-		t.Fatalf("run complete GPU finder ladder: %v", err)
-	}
-	gotRetryDetector, gotRetryFound, err = finishGPUDetector(gotRetryDetector, gotRetryFound, nil)
-	if err != nil {
-		t.Fatalf("locate complete GPU finder ladder: %v", err)
-	}
-	if gotRetryFound != wantRetryFound {
-		t.Fatalf("complete GPU finder families = %#x, want %#x", gotRetryFound, wantRetryFound)
-	}
-	// The resident retry schedule walks a fixed slot order and keeps admission on
-	// the device, so the GPU ladder records a pass for every slot where the host
-	// ladder records only the retries its own seed evidence admits. Parity is
-	// therefore over the shared passes plus a resident tail that has to be the
-	// bounded slot list with no finders in it.
-	residentRetryLabels := []string{
-		"resident descreen retry 1",
-		"resident descreen retry 2",
-		"resident print retry 1",
-		"resident print retry 2",
-	}
-	shared := len(wantRetryDetector.Stats.Passes)
-	if len(gotRetryDetector.Stats.Passes) != shared+len(residentRetryLabels) {
-		t.Fatalf(
-			"complete GPU finder passes = %d, want %d",
-			len(gotRetryDetector.Stats.Passes),
-			shared+len(residentRetryLabels),
-		)
-	}
-	for index, want := range wantRetryDetector.Stats.Passes {
-		if got := gotRetryDetector.Stats.Passes[index]; !reflect.DeepEqual(got, want) {
-			t.Fatalf("complete GPU finder pass %d = %+v, want %+v", index, got, want)
-		}
-	}
-	// A flat image produces nothing anywhere, so the host's own raw pass is what
-	// an unproductive pass looks like.
-	noFinders := wantRetryDetector.Stats.Passes[0].FinderFamilyPassStats
-	for offset, label := range residentRetryLabels {
-		got := gotRetryDetector.Stats.Passes[shared+offset]
-		if got.Label != label {
-			t.Fatalf("resident GPU retry pass %d = %q, want %q", offset, got.Label, label)
-		}
-		if !reflect.DeepEqual(got.FinderFamilyPassStats, noFinders) {
-			t.Fatalf(
-				"resident GPU retry pass %q = %+v, want %+v",
-				label, got.FinderFamilyPassStats, noFinders,
-			)
-		}
-	}
-	if gotRetryDetector.Stats.RGBAvg != wantRetryDetector.Stats.RGBAvg {
-		t.Fatalf(
-			"complete GPU finder thresholds = %v, want %v",
-			gotRetryDetector.Stats.RGBAvg, wantRetryDetector.Stats.RGBAvg,
-		)
-	}
-	if gotRetryDetector.Stats.Consensus != wantRetryDetector.Stats.Consensus {
-		t.Fatalf(
-			"complete GPU finder consensus = %+v, want %+v",
-			gotRetryDetector.Stats.Consensus, wantRetryDetector.Stats.Consensus,
-		)
-	}
+	masks("descreen", ctx.preparer.descreenFiltered, nil, false, BinarizerRGB(wantFiltered, nil))
 }
 
-func TestGPUMaskSnapshotDeferredExpansion(t *testing.T) {
+// TestGPUBatchLeaseKeepsLazyPixels pins what a docked host walk relies on: the
+// batch hands back shape-only pixels and masks, and the retained lease keeps
+// both downloadable, unchanged, after another level's batch has run.
+func TestGPUBatchLeaseKeepsLazyPixels(t *testing.T) {
 	rendered, err := encode.Render(encode.Config{
 		Colors:       8,
 		ModuleSize:   12,
 		SymbolNumber: 1,
-	}, []byte("deferred mask snapshot"))
+	}, []byte("retained batch lease"))
 	if err != nil {
-		t.Fatalf("encode deferred-snapshot symbol: %v", err)
+		t.Fatalf("encode retained-lease symbol: %v", err)
 	}
 	base := core.BitmapFromImage(rendered.Image)
 	device, err := vulki.Open()
@@ -337,115 +192,54 @@ func TestGPUMaskSnapshotDeferredExpansion(t *testing.T) {
 	session, err := NewGPUDecodeSessionWithDevice(device, base, 2)
 	if err != nil {
 		_ = device.Close()
-		t.Fatalf("new deferred-snapshot GPU decode session: %v", err)
-	}
-	// The assertion below requires the borrowed session's device replay path.
-	// Make its background kernel warmup complete instead of letting a cold
-	// driver cache select the bit-identical CPU replay for the first route.
-	if err := session.workspace.kernels.compileFinderChains(); err != nil {
-		_ = session.Close()
-		_ = device.Close()
-		t.Fatalf("compile deferred-snapshot finder chains: %v", err)
+		t.Fatalf("new retained-lease GPU decode session: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := session.Close(); err != nil {
-			t.Errorf("close deferred-snapshot GPU decode session: %v", err)
+			t.Errorf("close retained-lease GPU decode session: %v", err)
 		}
 		if err := device.Close(); err != nil {
-			t.Errorf("close deferred-snapshot GPU decode device: %v", err)
+			t.Errorf("close retained-lease GPU decode device: %v", err)
 		}
 	})
-
-	detector, found, release, err := session.LocateLevelFamilies(
-		0, FinderFamilyCurrent.Mask(), IntensiveDetect, nil, nil,
-	)
-	if err != nil {
-		t.Fatalf("locate deferred-snapshot route: %v", err)
+	if err := session.WaitReplayKernels(); err != nil {
+		t.Fatalf("compile retained-lease GPU kernels: %v", err)
 	}
-	if !found.Has(FinderFamilyCurrent) {
-		t.Fatal("deferred-snapshot symbol was not detected")
+	decodeLevel := func(level int) (*PrimaryDetector, PrimaryBatch, func()) {
+		t.Helper()
+		detector, batch, release, err := session.DecodeLevelCurrentBatch(
+			level, []wire.Variant{wire.ISO23634}, nil, FinderFamilyCurrent.Mask(), IntensiveDetect, nil,
+		)
+		if err != nil {
+			t.Fatalf("decode level %d: %v", level, err)
+		}
+		return detector, batch, release
 	}
+	detector, batch, release := decodeLevel(0)
 	defer release()
+	if len(batch.Attempts) == 0 {
+		t.Fatal("the batch made no attempt at the symbol")
+	}
+	if detector.BM.HasPixels() {
+		t.Fatal("the batch downloaded balanced pixels nothing asked for")
+	}
 	for channel, ch := range detector.Ch {
 		if ch == nil || ch.Pix != nil {
-			t.Fatalf("located channel %d expanded eagerly; want deferred packed masks", channel)
+			t.Fatalf("the batch expanded channel %d nothing asked for", channel)
 		}
 	}
-	if got := detector.ChannelExpansionCount(); got != 0 {
-		t.Fatalf("located detector expanded channels before a consumer: %d", got)
-	}
+	_, _, overwriting := decodeLevel(1)
+	overwriting()
 
-	// A later route on the same session overwrites the context's shared
-	// packed-mask host buffer; the located detector's snapshot must not care.
-	_, _, overwritingRelease, err := session.LocateLevelFamilies(
-		1, FinderFamilyCurrent.Mask(), IntensiveDetect, nil, nil,
-	)
-	if err != nil {
-		t.Fatalf("locate overwriting route: %v", err)
+	if !detector.EnsureBalanced() || !detector.EnsureChannels() {
+		t.Fatal("the retained lease no longer materializes its pixels")
 	}
-	overwritingRelease()
-	// The retained lease is what keeps the resident pixels reachable, so the
-	// deferred download must still succeed after that second route ran.
-	if !detector.EnsureBalanced() {
-		t.Fatalf("deferred balanced download failed under a retained lease: %v", detector.materializeErr)
+	want := cloneGPUResidentBitmap(base)
+	BalanceRGB(want)
+	if !bytes.Equal(detector.BM.Pix, want.Pix) {
+		t.Fatal("the retained balanced image differs from the host's")
 	}
-	if len(detector.BM.Pix) == 0 {
-		t.Fatal("EnsureBalanced reported success without pixels")
-	}
-	channelWidth := detector.Ch[0].Width
-	channelHeight := detector.Ch[0].Height
-	probes := []int{0, channelWidth / 3, channelWidth * channelHeight / 2, channelWidth*channelHeight - 1}
-	deferredPixels := make([]byte, len(probes))
-	for i, pixel := range probes {
-		deferredPixels[i] = detector.Ch[0].Pixel(pixel%channelWidth, pixel/channelWidth)
-	}
-
-	if !detector.EnsureChannels() {
-		t.Fatal("deferred mask expansion failed after a later route")
-	}
-	if got := detector.ChannelExpansionCount(); got != 1 {
-		t.Fatalf("channel expansion count = %d, want 1", got)
-	}
-	expanded := detector.Ch
-	for channel, ch := range expanded {
-		if ch == nil || len(ch.Pix) == 0 {
-			t.Fatalf("channel %d has no pixels after deferred expansion", channel)
-		}
-	}
-	for i, pixel := range probes {
-		got := expanded[0].Pix[pixel]
-		if got != deferredPixels[i] {
-			t.Fatalf("deferred mask pixel %d (%d,%d) = %d, expanded = %d", pixel, pixel%channelWidth, pixel/channelWidth, deferredPixels[i], got)
-		}
-	}
-	if !detector.EnsureChannels() {
-		t.Fatal("repeated EnsureChannels failed")
-	}
-	if got := detector.ChannelExpansionCount(); got != 1 {
-		t.Fatalf("repeated EnsureChannels changed expansion count to %d", got)
-	}
-
-	// A traced locate expands eagerly through the pass's own materializer;
-	// its channels are the authoritative expansion the snapshot must match.
-	var trace DetectorTrace
-	tracedDetector, tracedFound, tracedRelease, err := session.LocateLevelFamilies(
-		0, FinderFamilyCurrent.Mask(), IntensiveDetect, nil, &trace,
-	)
-	if err != nil {
-		t.Fatalf("locate traced reference route: %v", err)
-	}
-	defer tracedRelease()
-	if tracedFound != found {
-		t.Fatalf("traced reference found %#x, deferred run found %#x", tracedFound, found)
-	}
-	for channel, ch := range tracedDetector.Ch {
-		if ch == nil || len(ch.Pix) == 0 {
-			t.Fatalf("traced reference channel %d was not expanded", channel)
-		}
-		if !bytes.Equal(expanded[channel].Pix, ch.Pix) {
-			t.Fatalf("deferred channel %d differs from the traced eager expansion", channel)
-		}
-	}
+	assertGPUResidentMasksEqual(t, detector.Ch, BinarizerRGB(want, nil))
 }
 
 // TestGPUDecodeSessionCloseWaitsForOperations pins the session operation
@@ -553,6 +347,11 @@ func TestGPUDecodeSessionConcurrentCloseRace(t *testing.T) {
 		if err != nil {
 			t.Fatalf("new close-race session %d: %v", round, err)
 		}
+		// A batch refuses to run while its kernels warm, and a worker stopped by
+		// that would race nothing.
+		if err := session.WaitReplayKernels(); err != nil {
+			t.Fatalf("compile close-race kernels %d: %v", round, err)
+		}
 		var workers sync.WaitGroup
 		for worker := range 2 {
 			workers.Add(1)
@@ -565,11 +364,14 @@ func TestGPUDecodeSessionConcurrentCloseRace(t *testing.T) {
 							return
 						}
 					default:
-						if _, _, _, err := session.LocateLevelFamilies(
-							0, FinderFamilyCurrent.Mask(), IntensiveDetect, nil, nil,
-						); err != nil {
+						_, _, release, err := session.DecodeLevelCurrentBatch(
+							0, []wire.Variant{wire.ISO23634}, nil,
+							FinderFamilyCurrent.Mask(), IntensiveDetect, nil,
+						)
+						if err != nil {
 							return
 						}
+						release()
 					}
 				}
 			}()

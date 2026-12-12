@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/srlehn/vulki"
-
-	"github.com/srlehn/jabcode/internal/core"
 )
 
 // TestGPUFinderBSIFoldMatchesHostSelection asks whether the resident fold graph
@@ -56,35 +54,22 @@ func TestGPUFinderBSIFoldMatchesHostSelection(t *testing.T) {
 	if err := input.Upload(bm.Pix); err != nil {
 		t.Fatalf("upload BSI fold input: %v", err)
 	}
-	_, hits, materialize, err := resident.Binarize(
+	_, hits, _, err := resident.Binarize(
 		input, width, height, nil, false, 1<<bsiFamilySeekChannel,
 	)
 	if err != nil {
 		t.Fatalf("binarize with the BSI chain: %v", err)
 	}
-	if err := materialize(); err != nil {
-		t.Fatalf("materialize device masks: %v", err)
-	}
-	if hits == nil || !hits.valid || !hits.chained(bsiFamilySeekChannel) {
-		t.Fatal("the pass did not run the BSI chain on the device")
-	}
 
-	// The host arm, exactly as processDirectionalBSIFamilyHits and
-	// finishBSIFamilyScan build it from the same outcomes.
+	// The host arm merges the same outcomes in the row walk's order.
 	var state primaryFamilyScan
 	state.fps = make([]FinderPattern, maxFinderPatterns)
-	for _, hit := range hits.hitsFor(bsiFamilySeekChannel) {
+	for _, hit := range hits.channels[bsiFamilySeekChannel] {
 		outcome := hits.outcomes[hit.rec]
 		if outcome.flags&chainFlagSurvivor == 0 {
 			continue
 		}
-		fp := FinderPattern{
-			Typ:        outcome.typ,
-			ModuleSize: outcome.moduleSize,
-			Center:     core.PointF{X: outcome.centerX, Y: outcome.centerY},
-			FoundCount: 1,
-			direction:  outcome.direction,
-		}
+		fp := outcome.pattern()
 		saveFinderPattern(&fp, state.fps, &state.total, state.typeCount[:])
 		if state.total >= maxFinderPatterns-1 {
 			break
@@ -122,7 +107,7 @@ func TestGPUFinderBSIFoldMatchesHostSelection(t *testing.T) {
 		RequiredMax: 0,
 		// The BSI-era signature evaluates no source colour.
 		NoSourceColorVerdict: true,
-	}}, image.Pt(width, height), false, [4]bool{}, false)
+	}}, image.Pt(width, height), false, [4]bool{})
 	if err != nil {
 		t.Fatalf("fold the BSI row pass: %v", err)
 	}

@@ -347,29 +347,6 @@ func NewGPUDecodeSessionWithDevice(
 	base *core.Bitmap,
 	levelCount int,
 ) (*GPUDecodeSession, error) {
-	return newGPUDecodeSessionWithDevice(device, base, levelCount, false)
-}
-
-// NewGPUDecodeSessionWithDeviceScanOnly creates a borrowed-device session whose
-// route contexts never replay on the device, so the bit-identical CPU per-hit
-// chain and pitch fold classify every hit. It exists to exercise those twins
-// deterministically, and as the degraded mode every session already falls back
-// to before the chain kernels finish compiling; it is slower than the default
-// on everything but a small symbol with large modules.
-func NewGPUDecodeSessionWithDeviceScanOnly(
-	device *vulki.Device,
-	base *core.Bitmap,
-	levelCount int,
-) (*GPUDecodeSession, error) {
-	return newGPUDecodeSessionWithDevice(device, base, levelCount, true)
-}
-
-func newGPUDecodeSessionWithDevice(
-	device *vulki.Device,
-	base *core.Bitmap,
-	levelCount int,
-	scanOnly bool,
-) (*GPUDecodeSession, error) {
 	if base == nil {
 		return nil, fmt.Errorf("jabcode: GPU decode base image is nil")
 	}
@@ -381,7 +358,6 @@ func newGPUDecodeSessionWithDevice(
 		return nil, err
 	}
 	workspace.ownsKernels = true
-	workspace.contexts.scanOnly = scanOnly
 	if err := workspace.ladder.UploadAndBuild(base); err != nil {
 		_ = workspace.Close()
 		return nil, err
@@ -512,8 +488,8 @@ type gpuRouteContext struct {
 	// later route may have overwritten.
 	epoch atomic.Uint64
 
-	// retainedExtraBytes accumulates lazy directional allocations and retained
-	// overflow growth since the last release. The route thread adds to it
+	// retainedExtraBytes accumulates the lazy directional and finder-geometry
+	// allocations since the last release. The route thread adds to it
 	// lock-free while holding the resident binarizer lock, which must never wait
 	// on the pool lock; release folds it into deviceBytes and the pool's planned
 	// total so cached buffers stay budgeted.
@@ -524,10 +500,9 @@ type gpuRouteContext struct {
 // context holds: the RGB histogram and bounds reductions, the binarizer,
 // scan, chain, canvas, finder-average and descreen parameter buffers, the
 // pitch schedule controls, the finder-average partials, the pitch line sums, the
-// module grid and its sampler parameters, the edge-walk counts and
-// their parameters, the row chain's per-channel fold and its compacted
-// candidate regions, the alignment cell table, rectangle table, dispatches
-// and search parameters, the preserved masks of a located pass, the alignment
+// module grid and its sampler parameters, the edge-walk counts, the row chain's
+// per-channel fold and its compacted candidate regions, the alignment cell
+// table, rectangle table, dispatches and search parameters, the alignment
 // search's per-tile scratch,
 // the LDPC corrector's parity rows, codeword and output, the payload chain's
 // data map, deinterleaving permutation and parameters, the level-success word
@@ -539,8 +514,8 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 	gpuFinderRetryControlWords*4 + gpuFinderAveragePartialSize + gpuFinderAverageResultSize +
 	gpuDescreenParamsSize + gpuPitchLagLineBytes +
 	(gpuPitchScheduleControlWords+gpuPitchScheduleWords)*4 +
-	(1+gpuSampleRetainSlots)*gpuSampleResultWords*4 + gpuSampleParamWords*4 +
-	gpuModuleCountResultWords*4 + gpuModuleCountParamWords*4 +
+	gpuSampleResultWords*4 + gpuSampleParamWords*4 +
+	gpuModuleCountResultWords*4 +
 	gpuChannelOffsetParamWords*4 + gpuChannelOffsetSlots*4 +
 	gpuAlignMaxCells*gpuAlignCellWords*4 + gpuAlignParamWords*4 +
 	gpuAlignMaxCells*gpuAlignTiles*gpuAlignCellWords*4 +
@@ -561,16 +536,16 @@ const gpuRouteContextFixedBytes = gpuRGBHistogramBytes + gpuRGBBoundsBytes +
 //
 // The pivot catalog is not in this figure: it belongs to the device-wide kernel
 // set and every context binds the same one, so it is borrowed rather than owned.
-const gpuRouteContextBufferCount = 81 + gpuSampleRetainSlots + gpuSecondaryBufferCount
+const gpuRouteContextBufferCount = 79 + gpuSecondaryBufferCount
 
 // gpuRouteContextAllocationAllowance covers per-buffer allocation-alignment
 // rounding in the driver, at the conventional 256-byte storage alignment.
 const gpuRouteContextAllocationAllowance = gpuRouteContextBufferCount * 256
 
 // gpuRouteContextDeviceBytes bounds the device memory one route context of
-// the given capacity can hold before opportunistic directional allocation and
-// overflow growth. It sums every mandatory buffer and the retry chains whose
-// admission must be guaranteed: the balanced image
+// the given capacity can hold before its lazy directional allocation. It sums
+// every mandatory buffer and the retry chains whose admission must be
+// guaranteed: the balanced image
 // (4 B/px), the raw and final masks (4+4), the
 // packed masks (~0.5), the lazy descreen pair (16+4), the block thresholds,
 // the pitch sample and centered-sample buffers, the per-axis autocorrelation
@@ -579,13 +554,12 @@ const gpuRouteContextAllocationAllowance = gpuRouteContextBufferCount * 256
 // allowance.
 // The lazy descreen and pitch-lag chains are budgeted even though they only
 // materialize on their retry tiers, so an admitted context never fails those
-// retries. Directional records and outcomes and overflow growth of the row
-// buffers stay outside this estimate: they are opportunistic and degrade to
-// the CPU walk when the device cannot afford them. Every retained allocation
-// is charged to the pool when the context returns to the free list (see
-// release), so cached buffers cannot silently exceed the pool budget. Update
-// this when a
-// per-context device buffer is added or resized;
+// retries. Directional records and outcomes stay outside this estimate: a
+// context allocates them with its first batch, and a batch that cannot sends
+// its level to the CPU route. Every retained allocation is charged to the pool
+// when the context returns to the free list (see release), so cached buffers
+// cannot silently exceed the pool budget. Update this when a per-context
+// device buffer is added or resized;
 // TestGPURouteContextDeviceBytesCoversAllocations fails when a real context
 // allocates beyond it.
 func gpuRouteContextDeviceBytes(capWidth, capHeight int) uint64 {
@@ -595,9 +569,7 @@ func gpuRouteContextDeviceBytes(capWidth, capHeight int) uint64 {
 	pitchSamples := uint64(gpuPitchSampleCount(capWidth, capHeight))
 	pitchLags := uint64(max(2, min(capWidth, capHeight)/8) + 1)
 	scan := gpuFinderScanInitialCapacity(capWidth, capHeight)
-	// Two packed-mask buffers per context: the pass's own, and the preserved
-	// copy a located pass keeps for a reader that may never come.
-	return 32*area + 2*((area+7)/8*4) +
+	return 32*area + (area+7)/8*4 +
 		uint64(gpuFinderScanBufferSize(scan)+gpuFinderChainBufferSize(scan)) +
 		blocks*gpuThresholdCellSize +
 		pitchSamples*12 +
@@ -610,13 +582,11 @@ func newGPURouteContext(
 	kernels *gpuDecodeKernels,
 	ladder *gpuCanvasLadder,
 	capWidth, capHeight int,
-	scanOnly bool,
 ) (*gpuRouteContext, error) {
 	resident, err := newGPUResidentBinarizerWithKernels(device, kernels, capWidth, capHeight)
 	if err != nil {
 		return nil, err
 	}
-	resident.binarizer.scanOnly = scanOnly
 	preparer, err := newGPUFinderPassPreparer(device, kernels, resident)
 	if err != nil {
 		_ = resident.Close()
@@ -729,13 +699,6 @@ type gpuRouteContextPool struct {
 	// create is the context constructor; tests inject failures through it.
 	create func(capWidth, capHeight int) (*gpuRouteContext, error)
 
-	// scanOnly keeps this pool's contexts out of the device replay tiers,
-	// the per-hit chains and the resident pitch fold, so the CPU twins run
-	// instead (see gpuBinarizer.scanOnly for why that is the exception and
-	// not the rule). Set before the first acquisition, never mutated
-	// afterwards.
-	scanOnly bool
-
 	// budget is the device memory the pool may spend on route contexts when
 	// budgetKnown; admission against it is what keeps the CPU-or-GPU backend
 	// choice deterministic (see acquire). Without the device's memory size
@@ -846,7 +809,7 @@ func (pool *gpuRouteContextPool) newContext(capWidth, capHeight int) (*gpuRouteC
 	if pool.create != nil {
 		return pool.create(capWidth, capHeight)
 	}
-	return newGPURouteContext(pool.device, pool.kernels, pool.ladder, capWidth, capHeight, pool.scanOnly)
+	return newGPURouteContext(pool.device, pool.kernels, pool.ladder, capWidth, capHeight)
 }
 
 func (pool *gpuRouteContextPool) acquire(
@@ -1171,7 +1134,7 @@ func (pool *gpuRouteContextPool) release(ctx *gpuRouteContext) {
 	ctx.epoch.Add(1)
 	pool.mu.Lock()
 	pool.outstanding--
-	// Retained overflow growth becomes budgeted memory once the context is
+	// Retained lazy allocations become budgeted memory once the context is
 	// cached for reuse; folding it here keeps planned equal to the sum of
 	// the live contexts' deviceBytes.
 	if grown := ctx.retainedExtraBytes.Swap(0); grown > 0 {
@@ -1306,21 +1269,15 @@ func (session *GPUDecodeSession) leave() {
 	session.ops.Done()
 }
 
-// WaitReplayKernels blocks until every kernel the replay policy switches on is
-// compiled and usable, or returns the first compilation error.
+// WaitReplayKernels blocks until every kernel a level batch needs before it can
+// start is compiled, or returns the first compilation error.
 //
 // Sessions warm these in a goroutine nothing waits on, because a cold driver
-// pipeline cache can take minutes on the largest modules this package submits.
-// That makes replay a race: a pass that starts before the warm finishes
-// silently takes the CPU twin instead. Anything comparing the two routes has to
-// settle that race first, and by waiting on the compile rather than by
-// sleeping, since a sleep long enough to be safe on a cold cache is one that
-// also hides what it is waiting for.
-//
-// It waits for the pitch-lag kernels as well as the finder chains because
-// scanOnly gates both, and waiting on only one leaves the other free to switch
-// mechanism mid-measurement. Compilation is per-kernel idempotent, so joining
-// the warm costs nothing once it has already run.
+// pipeline cache can take minutes on the largest modules this package submits,
+// and a batch asked for before that reports an error instead. Anything that
+// must run on the device settles that first, by waiting on the compile rather
+// than by sleeping. Compilation is per-kernel idempotent, so joining the warm
+// costs nothing once it has already run.
 func (session *GPUDecodeSession) WaitReplayKernels() error {
 	workspace, err := session.enter()
 	if err != nil {
@@ -2292,99 +2249,6 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 	}, nil
 }
 
-// LocateLevelFamilies runs the complete integrated finder retry ladder on one
-// retained pyramid level. Every retry reuses the leased context's resident
-// balanced pixels and returns only packed masks or compact reductions until
-// pixels are needed downstream.
-//
-// **The returned release must be called when the caller is done with the
-// detector**, and it is never nil once the detector is. The lease used to end
-// here, which forced every level that located anything to download its whole
-// balanced image before returning - tens of megabytes per level, on every
-// level, when only the level that goes on to sample ever reads them. Holding
-// the lease across the caller's decode is what makes that download lazy. It
-// costs no extra contexts: the pool is warmed with one per pyramid level, and a
-// level only ever holds its own.
-func (session *GPUDecodeSession) LocateLevelFamilies(
-	level int,
-	wanted FinderFamilySet,
-	mode int,
-	quit func() bool,
-	trace *DetectorTrace,
-) (detector *PrimaryDetector, found FinderFamilySet, release func(), err error) {
-	phaseprobe.Markf("level.enter", "level=%d", level)
-	workspace, err := session.enter()
-	if err != nil {
-		phaseprobe.Markf("level.return", "level=%d", level)
-		return nil, 0, nil, err
-	}
-	held := false
-	defer func() {
-		if !held {
-			session.leave()
-			phaseprobe.Markf("level.return", "level=%d", level)
-		}
-	}()
-	if level < 0 || level >= len(workspace.ladder.levels) {
-		return nil, 0, nil, fmt.Errorf("jabcode: invalid GPU decode level %d", level)
-	}
-	retained := workspace.ladder.levels[level]
-	phaseprobe.Markf("level.context.start", "level=%d", level)
-	ctx, err := workspace.contexts.acquire(retained.width, retained.height, quit)
-	phaseprobe.Markf("level.context.end", "level=%d error=%t", level, err != nil)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	defer func() {
-		if !held {
-			workspace.contexts.release(ctx)
-		}
-	}()
-	phaseprobe.Markf("level.binarize.start", "level=%d", level)
-	detector, err = ctx.bufferDetector(retained.buffer, retained.width, retained.height, mode, wanted, quit, trace)
-	phaseprobe.Markf("level.binarize.end", "level=%d error=%t", level, err != nil)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	phaseprobe.Markf("level.locate.start", "level=%d", level)
-	found, err = detector.locateFinderFamilies(wanted, ctx.preparer)
-	phaseprobe.Markf("level.locate.end",
-		"level=%d error=%t directional_chain_hits=%d directional_device_sweeps=%d "+
-			"dirchain_ready=%t sweep_ms=%.1f host_ms=%.1f",
-		level, err != nil, detector.directionalDeviceChainHits,
-		detector.directionalDeviceSweeps, workspace.kernels.directionalFinderChainReady(),
-		float64(detector.directionalSweepNanos)/1e6, float64(detector.directionalHostNanos)/1e6)
-	if err != nil {
-		return nil, 0, nil, err
-	}
-	detector, found, err = finishGPUDetector(detector, found, trace)
-	if err != nil || detector == nil {
-		return nil, 0, nil, err
-	}
-	held = true
-	var once sync.Once
-	return detector, found, func() {
-		once.Do(func() {
-			workspace.contexts.release(ctx)
-			session.leave()
-			phaseprobe.Markf("level.return", "level=%d", level)
-		})
-	}, nil
-}
-
-func (ctx *gpuRouteContext) bufferDetector(
-	input *vulki.Buffer,
-	width, height int,
-	mode int,
-	wanted FinderFamilySet,
-	quit func() bool,
-	trace *DetectorTrace,
-) (*PrimaryDetector, error) {
-	return ctx.bufferDetectorWithControl(
-		input, width, height, mode, wanted, quit, trace, false, nil, false, nil,
-	)
-}
-
 // parseLevelBatch reads one level's result batch, as the fold left it, into
 // each family's verdict. The zero state has weighed nothing, which is what a
 // batch that did no current work reports for that family.
@@ -2440,72 +2304,37 @@ func (ctx *gpuRouteContext) bufferPrimaryBatchDetector(
 	if mode != IntensiveDetect || families == 0 {
 		return nil, fmt.Errorf("jabcode: resident GPU primary batch requires intensive detection of a family")
 	}
-	return ctx.bufferDetectorWithControl(
-		input, width, height, mode, families, quit, nil, true,
-		pyramidSuccess, resetSuccess, into,
-	)
-}
-
-func (ctx *gpuRouteContext) bufferDetectorWithControl(
-	input *vulki.Buffer,
-	width, height int,
-	mode int,
-	wanted FinderFamilySet,
-	quit func() bool,
-	trace *DetectorTrace,
-	primaryControl bool,
-	pyramidSuccess *vulki.Buffer,
-	resetSuccess bool,
-	into *vulki.Recorder,
-) (*PrimaryDetector, error) {
 	ctx.resident.SetRowStride(finderRowStride(height, mode))
-	var channels [3]*core.Bitmap
-	var hits *finderPassRowHits
-	var materialize func() error
-	var err error
 	scanChannels := finderScanChannelMask(
-		wanted.Has(FinderFamilyCurrent),
-		wanted.Has(FinderFamilyBSI) && bsiFamilyFinderEnabled,
+		families.Has(FinderFamilyCurrent),
+		families.Has(FinderFamilyBSI) && bsiFamilyFinderEnabled,
 	)
-	if primaryControl {
-		channels, hits, materialize, err = ctx.resident.BinarizePrimaryBatch(
-			input, width, height, scanChannels, pyramidSuccess, resetSuccess, into,
-		)
-	} else {
-		channels, hits, materialize, err = ctx.resident.Binarize(
-			input,
-			width,
-			height,
-			nil,
-			false,
-			scanChannels,
-		)
-	}
+	channels, materialize, err := ctx.resident.BinarizePrimaryBatch(
+		input, width, height, scanChannels, pyramidSuccess, resetSuccess, into,
+	)
 	if err != nil {
 		return nil, err
 	}
-	ctx.preparer.setInput(width, height, trace != nil, scanChannels)
-	return ctx.newResidentDetector(width, height, mode, quit, trace, channels, hits, materialize), nil
+	ctx.preparer.setInput(width, height, scanChannels)
+	return ctx.newResidentDetector(width, height, mode, quit, channels, materialize), nil
 }
 
 // newResidentDetector builds the host's view of a level the context holds
 // resident: shape-only pixels and masks that materialize on a host stage's
-// first read, and the device stages, all valid while the caller keeps the
-// context leased.
+// first read, and the device's overlay painter, all valid while the caller
+// keeps the context leased.
 func (ctx *gpuRouteContext) newResidentDetector(
 	width, height, mode int,
 	quit func() bool,
-	trace *DetectorTrace,
 	channels [3]*core.Bitmap,
-	hits *finderPassRowHits,
 	materialize func() error,
 ) *PrimaryDetector {
 	balanced := &core.Bitmap{
 		Width: width, Height: height, Channels: 4,
 	}
 	detector := &PrimaryDetector{
-		BM: balanced, Ch: channels, Mode: mode, Quit: quit, Trace: trace,
-		rowHits: hits, materializeChannels: materialize,
+		BM: balanced, Ch: channels, Mode: mode, Quit: quit,
+		materializeChannels: materialize,
 	}
 	leaseEpoch := ctx.epoch.Load()
 	detector.materializeBitmap = func() error {
@@ -2522,136 +2351,13 @@ func (ctx *gpuRouteContext) newResidentDetector(
 		balanced.Pix = downloaded.Pix
 		return nil
 	}
-	detector.sampleGrid = func(
-		pt core.Perspective, side image.Point, delta [3]core.PointF,
-	) (*core.Bitmap, error) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return nil, fmt.Errorf("jabcode: GPU route context was released before sampling")
-		}
-		return ctx.resident.SampleSymbol(width, height, pt, side, delta)
-	}
-	detector.sampleBlocks = func(
-		side image.Point, blocks []AlignmentBlock,
-	) (*core.Bitmap, error) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return nil, fmt.Errorf("jabcode: GPU route context was released before the alignment resample")
-		}
-		return ctx.resident.SampleBlocks(width, height, side, blocks)
-	}
 	detector.drawOverlay = func(segments []OverlaySegment) (*image.NRGBA, error) {
 		if ctx.epoch.Load() != leaseEpoch {
 			return nil, fmt.Errorf("jabcode: GPU route context was released before the overlay")
 		}
 		return ctx.resident.DrawOverlay(width, height, segments, detector.diagPictures)
 	}
-	detector.correctPayload = gpuPayloadCorrector{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}
-	detector.walkMetadata = gpuMetadataWalker{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}
-	detector.decodePrimary = gpuPrimaryDecoder{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}
-	detector.materializeGrid = gpuGridMaterializer{resident: ctx.resident, epoch: &ctx.epoch, lease: leaseEpoch}
-	detector.finderPool = func() ([]FinderPattern, bool) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return nil, false
-		}
-		return ctx.resident.MaterializeFinderPool()
-	}
-	detector.seedHistogram = func() ([]uint32, bool) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return nil, false
-		}
-		return ctx.resident.MaterializeSeedHistogram()
-	}
-	detector.resetFinderPools = func() {
-		if ctx.epoch.Load() != leaseEpoch {
-			return
-		}
-		// A failed reset leaves the previous locate's candidates in the union,
-		// where they would complete this locate's fourth corner from a symbol
-		// it never saw. The resident binarizer records the failure and declines
-		// to fold until a reset succeeds, so the arm drops rather than reading
-		// a stale pool.
-		_ = ctx.resident.ResetFinderPools()
-	}
-	detector.searchChannelOffsets = func(
-		pt core.Perspective, side image.Point,
-	) ([3]core.PointF, error) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return [3]core.PointF{}, fmt.Errorf(
-				"jabcode: GPU route context was released before the channel-offset search")
-		}
-		return ctx.resident.SearchChannelOffsets(width, height, pt, side)
-	}
-	detector.walkModuleCounts = func(fps []FinderPattern) ([4]int, error) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return [4]int{}, fmt.Errorf("jabcode: GPU route context was released before the edge walk")
-		}
-		return ctx.resident.LocalModuleCounts(width, height, fps)
-	}
-	detector.searchAlignment = func(grid alignmentGrid) ([]FinderPattern, error) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return nil, fmt.Errorf("jabcode: GPU route context was released before the alignment search")
-		}
-		return ctx.resident.SearchAlignment(width, height, grid)
-	}
-	detector.searchAlignmentPositions = func(
-		apType int, candidates []alignmentCandidate,
-	) ([]FinderPattern, error) {
-		if ctx.epoch.Load() != leaseEpoch {
-			return nil, fmt.Errorf(
-				"jabcode: GPU route context was released before the alignment position search")
-		}
-		return ctx.resident.SearchAlignmentPositions(width, height, apType, candidates)
-	}
-	detector.detachChannels = func() error {
-		if ctx.epoch.Load() != leaseEpoch {
-			return fmt.Errorf("jabcode: GPU route context was released before mask snapshot")
-		}
-		materialize, err := ctx.resident.snapshotChannels(detector.Ch)
-		if err != nil {
-			return err
-		}
-		detector.materializeChannels = materialize
-		return nil
-	}
 	return detector
-}
-
-func finishGPUDetector(
-	detector *PrimaryDetector,
-	found FinderFamilySet,
-	trace *DetectorTrace,
-) (*PrimaryDetector, FinderFamilySet, error) {
-	// Diagnostics render the balanced image itself, so a traced pass downloads
-	// it here where a failure can still be reported. An ordinary located pass
-	// does not: the caller holds the lease for its whole decode and asks for the
-	// pixels at the one host stage that reads them, so a level that locates
-	// finders but never reaches sampling costs nothing.
-	if trace != nil && !detector.ensureBitmap() {
-		if detector.materializeErr != nil {
-			return nil, 0, detector.materializeErr
-		}
-		return nil, 0, fmt.Errorf("jabcode: materialize resident GPU balanced image")
-	}
-	// Diagnostics visualize every pass's channels, so a traced detector
-	// expands its masks eagerly; a failed lazy expansion surfaces here
-	// instead of as absent pixels later.
-	if trace != nil && !detector.ensureChannels() {
-		if detector.materializeChanErr != nil {
-			return nil, 0, detector.materializeChanErr
-		}
-		return nil, 0, fmt.Errorf("jabcode: materialize resident GPU mask channels")
-	}
-	// A located success preserves its masks so the consumers that read mask
-	// pixels - the docked traversal and the historical wire routes - still see
-	// this pass's masks after a later pass overwrote the shared buffers. The
-	// preservation is a device-side copy and the fetch is deferred to first
-	// need, so a route that never reads a mask pixel pays no host traffic for
-	// the guarantee.
-	if found != 0 {
-		if err := detector.detachLocatedChannels(); err != nil {
-			return nil, 0, err
-		}
-	}
-	return detector, found, nil
 }
 
 // Close waits for every registered session operation and in-flight route to

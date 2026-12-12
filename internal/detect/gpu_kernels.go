@@ -839,11 +839,9 @@ func (set *gpuDecodeKernels) compileDirectionalFinderChain() error {
 // warmFinderChains compiles the finder chain kernels in the background. The
 // chain modules are the largest this package submits and a cold driver
 // pipeline cache can take minutes to compile them, so nothing ever blocks on
-// their compilation. Route contexts consume them as soon as they exist and
-// classify hits with the bit-identical CPU per-hit chain until then (see
-// gpuBinarizer.scanOnly), so a read is never blocked on this and never wrong
-// for having started early - it is only slower on the passes that beat the
-// compiler. The small pitch-lag kernels compile before the directional chain:
+// their compilation: a batch asked for before they exist reports them as still
+// warming, and the read runs on the CPU route. The small pitch-lag kernels
+// compile before the directional chain:
 // the resident primary batch becomes eligible only when the directional chain
 // is ready, so that ordering guarantees the complete retry graph never blocks
 // synchronously on pitch compilation after admission.
@@ -1354,10 +1352,6 @@ func (set *gpuDecodeKernels) alignmentSample() (*vulki.Kernel, error) {
 			{Binding: 3, Access: vulki.BufferReadOnly},
 		},
 	)
-}
-
-func (set *gpuDecodeKernels) localModuleCount() (*vulki.Kernel, error) {
-	return set.kernel("local module count", localModuleCountWGSL, gpuKernelLayoutInOutParams)
 }
 
 func (set *gpuDecodeKernels) residentLocalModuleCount() (*vulki.Kernel, error) {

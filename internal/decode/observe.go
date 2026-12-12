@@ -34,10 +34,7 @@ type PrimaryObservation struct {
 	// metaModules is how many modules the metadata walk consumed. It is the
 	// whole difference between the reserved map a device stage can derive from
 	// geometry and the one this observation actually produced.
-	metaModules                 int
-	device                      core.PayloadDevice
-	deviceFixedAdmissionPending bool
-	grid                        core.GridDevice
+	metaModules int
 }
 
 // MetadataModules reports how many modules this observation's metadata walk
@@ -52,45 +49,16 @@ func (obs *PrimaryObservation) MetadataModules() int {
 	return obs.metaModules
 }
 
-// UseGrid offers the observation a way to fill its matrix's module data, for a
-// sample that is still resident on a device. Without one the matrix has to
-// carry its own pixels, which is what a host-sampled read gives it.
-func (obs *PrimaryObservation) UseGrid(grid core.GridDevice) {
-	if obs == nil {
-		return
-	}
-	obs.grid = grid
-}
-
-// pixels returns the sampled matrix with its module data present, or nil when
-// there is none to be had.
-//
-// Every host stage that reads a module goes through this rather than through
-// Matrix directly. A device-route matrix carries only its shape until asked,
-// and a stage that indexed Pix without asking would read an empty slice - a
-// wrong answer with no symptom, since hard LDPC has nothing underneath it to
-// notice one.
-func (obs *PrimaryObservation) pixels(reason core.GridReason) *core.Bitmap {
-	if obs == nil || obs.Matrix == nil {
-		return nil
-	}
-	if obs.Matrix.HasPixels() {
-		return obs.Matrix
-	}
-	if obs.grid == nil || !obs.grid.MaterializeGrid(obs.Matrix, reason) {
+// pixels returns the sampled matrix, or nil when it carries only its shape.
+// Every stage that reads a module goes through this rather than through Matrix
+// directly: one that indexed an absent Pix would read an empty slice, a wrong
+// answer with no symptom, since hard LDPC has nothing underneath it to notice
+// one.
+func (obs *PrimaryObservation) pixels() *core.Bitmap {
+	if obs == nil || obs.Matrix == nil || !obs.Matrix.HasPixels() {
 		return nil
 	}
 	return obs.Matrix
-}
-
-// UseDevice offers payload correction a corrector that can interpret the
-// sampled grid where it already lies. A nil corrector, or one that declines,
-// leaves the host chain answering exactly as before.
-func (obs *PrimaryObservation) UseDevice(device core.PayloadDevice) {
-	if obs == nil {
-		return
-	}
-	obs.device = device
 }
 
 // PrimaryTrace records the metadata, palette and payload-correction stages of
@@ -319,7 +287,7 @@ func (obs *PrimaryObservation) CorrectPayloadMergedPalette() int {
 		palThs[i*3+0], palThs[i*3+1], palThs[i*3+2] = t[0], t[1], t[2]
 	}
 
-	matrix := obs.pixels(core.GridReasonPaletteRetry)
+	matrix := obs.pixels()
 	if matrix == nil {
 		obs.Symbol.Palette = original
 		return core.Failure
@@ -344,12 +312,7 @@ func (obs *PrimaryObservation) CorrectPayloadMergedPalette() int {
 }
 
 func (obs *PrimaryObservation) correctPayload(cache *ModuleEvidenceCache) int {
-	if res, answered := obs.correctPayloadOnDevice(); answered {
-		return res
-	}
-	// Only reached when the device declined, which is also the only time the
-	// host chain needs the modules themselves.
-	matrix := obs.pixels(core.GridReasonPayloadFallback)
+	matrix := obs.pixels()
 	if matrix == nil {
 		return core.Failure
 	}

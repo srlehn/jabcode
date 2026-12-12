@@ -149,8 +149,9 @@ func testGPUBSIPrimaryPayloadMatchesHost(t *testing.T, colors, version int) {
 		t.Fatal(err)
 	}
 	symbol := core.DecodedSymbol{WireVariant: wire.BSI}
-	if result, handled := decode.DecodePrimaryOnDevice(resident, matrix, &symbol); !handled || result != core.Success {
-		t.Fatalf("resident BSI primary = %d, handled %v", result, handled)
+	result, handled, err := resident.DecodePrimary(matrix, &symbol)
+	if err != nil || !handled || result != core.Success {
+		t.Fatalf("resident BSI primary = %d, handled %v: %v", result, handled, err)
 	}
 	got, ok := decode.DecodeDataVariant(symbol.Data, wire.BSI)
 	if !ok || !bytes.Equal(got, want) {

@@ -42,16 +42,6 @@ func (s *moduleSeeds) add(moduleSize float64) {
 	s.count++
 }
 
-// addBucket records n hits already reduced into one bucket, which is how a
-// device histogram merges into the host accumulator.
-func (s *moduleSeeds) addBucket(bucket int, n int) {
-	if n <= 0 || bucket < 0 || bucket >= moduleSeedsBuckets {
-		return
-	}
-	s.buckets[bucket] += int32(n)
-	s.count += n
-}
-
 func (s *moduleSeeds) len() int { return s.count }
 
 func (s *moduleSeeds) reset() { *s = moduleSeeds{} }

@@ -103,33 +103,40 @@ func packFinderOutcomes(outcomes []finderChainOutcome) []byte {
 	return packed
 }
 
-// hostConsumeOutcomes runs the route the device is replacing: the sort
-// sweepDirectionalFamily applies to a device sweep, then
-// consumeDirectionalFamilyOutcomes itself rather than a restatement of it.
+// hostConsumeOutcomes is the assembly and fold stated on the host: the same
+// geometric order, the admission of survivors and seeds whose colour verdict
+// passed, and the host scan's own merge and seed retention over what is left.
 func hostConsumeOutcomes(outcomes []finderChainOutcome) (primaryFamilyScan, [4]int) {
-	hits := make([]finderDirHit, len(outcomes))
-	for i, outcome := range outcomes {
-		hits[i] = finderDirHit{
-			centre:     core.PointF{X: outcome.centerX, Y: outcome.centerY},
-			module:     outcome.moduleSize,
-			outcome:    outcome,
-			chained:    true,
-			summarized: true,
-		}
-	}
-	slices.SortFunc(hits, func(a, b finderDirHit) int {
-		if c := cmp.Compare(a.centre.Y, b.centre.Y); c != 0 {
-			return c
-		}
-		if c := cmp.Compare(a.centre.X, b.centre.X); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.module, b.module)
+	ordered := slices.Clone(outcomes)
+	slices.SortFunc(ordered, func(a, b finderChainOutcome) int {
+		return cmp.Or(
+			cmp.Compare(a.centerY, b.centerY),
+			cmp.Compare(a.centerX, b.centerX),
+			cmp.Compare(a.moduleSize, b.moduleSize),
+		)
 	})
-	d := &PrimaryDetector{Stats: DetectorStats{Passes: []FinderPassStats{{}}}}
+	var survivors [4]int
 	state := newPrimaryFamilyScan()
-	d.consumeDirectionalFamilyOutcomes(newScanDirection(0), hits, &state)
-	return state, d.pass().CrossSurvivors
+	for _, outcome := range ordered {
+		if state.done {
+			break
+		}
+		if outcome.flags&(chainFlagSurvivor|chainFlagContextualSeed) == 0 {
+			continue
+		}
+		if (outcome.typ == fp1 || outcome.typ == fp2) && outcome.flags&chainFlagColorOK == 0 {
+			continue
+		}
+		fp := outcome.pattern()
+		if outcome.flags&chainFlagSurvivor == 0 {
+			state.retainContextualSeed(fp)
+			continue
+		}
+		survivors[fp.Typ]++
+		saveFinderPattern(&fp, state.fps, &state.total, state.typeCount[:])
+		state.done = state.total >= maxFinderPatterns-1
+	}
+	return state, survivors
 }
 
 // uploadOutcomes puts one direction's outcomes in a device buffer shaped like
@@ -210,7 +217,7 @@ func TestGPUFinderAssemblyUnionMatchesOneStream(t *testing.T) {
 		if err := resident.ResetFinderPools(); err != nil {
 			t.Fatalf("reset finder pools: %v", err)
 		}
-		got, err := resident.FoldFinderOutcomes(sources, frame, false, [4]bool{}, true)
+		got, err := resident.FoldFinderOutcomes(sources, frame, false, [4]bool{})
 		if err != nil {
 			t.Fatalf("device assembly: %v", err)
 		}
@@ -338,7 +345,7 @@ func TestGPUFinderAssemblyMatchesHost(t *testing.T) {
 
 			base := set.slot * gpuFinderDirectionalCompactCapacity
 			got, err := resident.FoldFinderOutcomes(
-				oneFoldSource(bindings, base, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{}, true)
+				oneFoldSource(bindings, base, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{})
 			if err != nil {
 				t.Fatalf("device assembly: %v", err)
 			}
@@ -436,7 +443,7 @@ func TestGPUFinderPoolMatchesHost(t *testing.T) {
 			t.Fatalf("bind assembly: %v", err)
 		}
 		base := (direction % gpuFinderDirectionalBatchMax) * gpuFinderDirectionalCompactCapacity
-		got, err = resident.FoldFinderOutcomes(oneFoldSource(bindings, base, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{}, true)
+		got, err = resident.FoldFinderOutcomes(oneFoldSource(bindings, base, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{})
 		if err != nil {
 			t.Fatalf("device assembly: %v", err)
 		}
@@ -528,7 +535,7 @@ func TestGPUFinderPoolTypesReachThePrune(t *testing.T) {
 	if err := resident.ResetFinderPools(); err != nil {
 		t.Fatalf("reset pools: %v", err)
 	}
-	got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{}, true)
+	got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{})
 	if err != nil {
 		t.Fatalf("device assembly: %v", err)
 	}
@@ -608,7 +615,7 @@ func TestGPUFinderPoolResetEmptiesIt(t *testing.T) {
 	}()
 
 	run := func() int {
-		got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{}, true)
+		got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{})
 		if err != nil {
 			t.Fatalf("device assembly: %v", err)
 		}
@@ -738,7 +745,7 @@ func TestGPUFinderCornerMatchesHost(t *testing.T) {
 				}
 				base := direction * gpuFinderDirectionalCompactCapacity
 				got, err = resident.FoldFinderOutcomes(
-					oneFoldSource(bindings, base, len(outcomes)), frame, false, [4]bool{}, true)
+					oneFoldSource(bindings, base, len(outcomes)), frame, false, [4]bool{})
 				if err != nil {
 					t.Fatalf("device assembly: %v", err)
 				}
@@ -767,8 +774,7 @@ func TestGPUFinderCornerMatchesHost(t *testing.T) {
 				t.Fatalf("host selection is missing %d types, want 1", missing)
 			}
 			source, miss, ok := estimateMissingPattern(
-				func() *core.Bitmap { return nil }, host.Ch, selected,
-				host.familyPassCandidates[FinderFamilyCurrent])
+				nil, host.Ch, selected, host.familyPassCandidates[FinderFamilyCurrent])
 
 			if got.Corner.Source != source {
 				t.Errorf("device corner came from %v, host from %v", got.Corner.Source, source)
@@ -864,7 +870,7 @@ func TestGPUFinderCornerAlternativesMatchHost(t *testing.T) {
 			t.Errorf("close assembly bindings: %v", err)
 		}
 	}()
-	got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), frame, false, [4]bool{}, true)
+	got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), frame, false, [4]bool{})
 	if err != nil {
 		t.Fatalf("device assembly: %v", err)
 	}
@@ -889,8 +895,7 @@ func TestGPUFinderCornerAlternativesMatchHost(t *testing.T) {
 		t.Fatalf("host selection is missing %d types, want 1", missing)
 	}
 	source, miss, _ := estimateMissingPattern(
-		func() *core.Bitmap { return nil }, host.Ch, selected,
-		host.familyPassCandidates[FinderFamilyCurrent])
+		nil, host.Ch, selected, host.familyPassCandidates[FinderFamilyCurrent])
 	if source != CornerConstructed {
 		t.Fatalf("host corner came from %v, want a construction", source)
 	}
@@ -915,188 +920,6 @@ func TestGPUFinderCornerAlternativesMatchHost(t *testing.T) {
 			t.Errorf("hypothesis %d: centre (%.6f,%.6f), want (%.6f,%.6f)",
 				i, g.Center.X, g.Center.Y, w.Center.X, w.Center.Y)
 		}
-	}
-}
-
-// TestGPUFinderPoolMaterializesOnDemand covers the fetch the host consensus
-// fallbacks reach the device pool through, and the invalidation that keeps it
-// honest. A mirror that outlived a fold would hand the fallback the previous
-// direction's union under this direction's selection, which is exactly the
-// class of substitution the sampler's grid identity check exists to prevent.
-func TestGPUFinderPoolMaterializesOnDemand(t *testing.T) {
-	device, err := vulki.Open()
-	if err != nil {
-		t.Skipf("Vulkan unavailable: %v", err)
-	}
-	resident, err := newGPUResidentBinarizerWithDevice(device, 64, 64)
-	if err != nil {
-		_ = device.Close()
-		t.Fatalf("new resident GPU binarizer: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := resident.Close(); err != nil {
-			t.Errorf("close resident GPU binarizer: %v", err)
-		}
-		if err := device.Close(); err != nil {
-			t.Errorf("close Vulkan device: %v", err)
-		}
-	})
-	if err := resident.ResetFinderPools(); err != nil {
-		t.Fatalf("reset pools: %v", err)
-	}
-
-	frame := image.Pt(640, 480)
-	fold := func(centres [4]core.PointF) gpuFinderFoldResult {
-		t.Helper()
-		outcomes := cornerOutcomeSet(centres, [4]bool{true, true, true, true}, 8)
-		buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-		bindings, err := resident.assemblyLaneBindings(t, buffer)
-		if err != nil {
-			t.Fatalf("bind assembly: %v", err)
-		}
-		defer func() {
-			if err := bindings.Close(); err != nil {
-				t.Errorf("close assembly bindings: %v", err)
-			}
-		}()
-		got, err := resident.FoldFinderOutcomes(
-			oneFoldSource(bindings, 0, len(outcomes)), frame, false, [4]bool{}, true)
-		if err != nil {
-			t.Fatalf("device assembly: %v", err)
-		}
-		return got
-	}
-
-	first := fold([4]core.PointF{
-		{X: 200, Y: 200}, {X: 300, Y: 200}, {X: 300, Y: 300}, {X: 200, Y: 300},
-	})
-	got, ok := resident.MaterializeFinderPool()
-	if !ok {
-		t.Fatal("the device declined to materialize the family pool")
-	}
-	if len(got) == 0 {
-		t.Fatal("the materialized pool is empty; the comparison would be vacuous")
-	}
-	comparePatternLists(t, "pooled candidate", got, first.FamilyPool)
-
-	// A second direction at a different place merges nothing, so the union has
-	// to grow. A cached mirror would answer with the first direction's entries.
-	second := fold([4]core.PointF{
-		{X: 60, Y: 60}, {X: 160, Y: 60}, {X: 160, Y: 160}, {X: 60, Y: 160},
-	})
-	if len(second.FamilyPool) <= len(first.FamilyPool) {
-		t.Fatalf("the second direction left the pool at %d entries, was %d; it cannot test the invalidation",
-			len(second.FamilyPool), len(first.FamilyPool))
-	}
-	got, ok = resident.MaterializeFinderPool()
-	if !ok {
-		t.Fatal("the device declined to materialize the family pool after a second fold")
-	}
-	comparePatternLists(t, "pooled candidate", got, second.FamilyPool)
-
-	if err := resident.ResetFinderPools(); err != nil {
-		t.Fatalf("reset pools: %v", err)
-	}
-	if got, ok = resident.MaterializeFinderPool(); !ok || len(got) != 0 {
-		t.Errorf("after a reset the pool materialized %d entries (ok=%v), want none", len(got), ok)
-	}
-}
-
-// TestGPUFinderFoldMirrorOnlyAddsLists guards the route's download surface. The
-// route reads the selection, the corner and the record words; the parity tests
-// additionally mirror the candidate list, the weak seeds and both pools, which
-// together are close to two megabytes. Mirroring must therefore be observation
-// and nothing else: if a stage ever came to depend on a list having been read
-// back, the route would answer differently from the arm every test here checks,
-// and no test would say so.
-func TestGPUFinderFoldMirrorOnlyAddsLists(t *testing.T) {
-	device, err := vulki.Open()
-	if err != nil {
-		t.Skipf("Vulkan unavailable: %v", err)
-	}
-	resident, err := newGPUResidentBinarizerWithDevice(device, 64, 64)
-	if err != nil {
-		_ = device.Close()
-		t.Fatalf("new resident GPU binarizer: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := resident.Close(); err != nil {
-			t.Errorf("close resident GPU binarizer: %v", err)
-		}
-		if err := device.Close(); err != nil {
-			t.Errorf("close Vulkan device: %v", err)
-		}
-	})
-
-	// Three corners crossed and the fourth only seeded, so the fold, both pools,
-	// the selection, the construction and the ranked alternatives all run.
-	frame := image.Pt(640, 480)
-	outcomes := cornerOutcomeSet(
-		[4]core.PointF{{X: 200, Y: 200}, {X: 300, Y: 200}, {X: 300, Y: 300}, {X: 200, Y: 300}},
-		[4]bool{true, true, true, false}, 8,
-	)
-	for i, offset := range []core.PointF{{X: 0, Y: 0}, {X: 3, Y: -2}, {X: -4, Y: 5}} {
-		for range 4 + i {
-			outcomes = append(outcomes, finderChainOutcome{
-				flags:     chainFlagContextualSeed | chainFlagColorEvaluated | chainFlagColorOK,
-				typ:       fp3,
-				direction: 1,
-				centerX:   200 + offset.X, centerY: 300 + offset.Y, moduleSize: 4,
-			})
-		}
-	}
-	buffer := uploadOutcomes(t, device, 0, packFinderOutcomes(outcomes))
-	bindings, err := resident.assemblyLaneBindings(t, buffer)
-	if err != nil {
-		t.Fatalf("bind assembly: %v", err)
-	}
-	defer func() {
-		if err := bindings.Close(); err != nil {
-			t.Errorf("close assembly bindings: %v", err)
-		}
-	}()
-	// The pools carry over between folds, so each run starts from the same
-	// empty union rather than from what the previous run left behind.
-	fold := func(mirror bool) gpuFinderFoldResult {
-		t.Helper()
-		if err := resident.ResetFinderPools(); err != nil {
-			t.Fatalf("reset pools: %v", err)
-		}
-		got, err := resident.FoldFinderOutcomes(
-			oneFoldSource(bindings, 0, len(outcomes)), frame, false, [4]bool{}, mirror)
-		if err != nil {
-			t.Fatalf("device assembly (mirror=%v): %v", mirror, err)
-		}
-		return got
-	}
-	full, lean := fold(true), fold(false)
-
-	if lean.Patterns != nil || lean.Weak != nil ||
-		lean.FamilyPool != nil || lean.ContextualPool != nil {
-		t.Errorf("the route read back %d candidates, %d seeds, %d pooled and %d contextual entries; it needs none of them",
-			len(lean.Patterns), len(lean.Weak), len(lean.FamilyPool), len(lean.ContextualPool))
-	}
-	if len(full.Patterns) == 0 || len(full.FamilyPool) == 0 {
-		t.Fatal("the mirrored fold returned no lists; the comparison would be vacuous")
-	}
-	if lean.Selection != full.Selection {
-		t.Errorf("selection differs without the mirror:\n got %+v\nwant %+v",
-			lean.Selection, full.Selection)
-	}
-	if lean.TypeCount != full.TypeCount || lean.CrossSurvivors != full.CrossSurvivors ||
-		lean.Consumed != full.Consumed || lean.Deferred != full.Deferred ||
-		lean.Dropped != full.Dropped || lean.PoolDropped != full.PoolDropped ||
-		lean.PoolTypes != full.PoolTypes {
-		t.Errorf("record words differ without the mirror:\n got %+v\nwant %+v", lean, full)
-	}
-	if lean.Corner.Source != full.Corner.Source || lean.Corner.Miss != full.Corner.Miss ||
-		lean.Corner.OK != full.Corner.OK || lean.Corner.Pattern != full.Corner.Pattern {
-		t.Errorf("corner differs without the mirror:\n got %+v\nwant %+v",
-			lean.Corner, full.Corner)
-	}
-	if !slices.Equal(lean.Corner.Alternatives, full.Corner.Alternatives) {
-		t.Errorf("corner alternatives differ without the mirror:\n got %v\nwant %v",
-			lean.Corner.Alternatives, full.Corner.Alternatives)
 	}
 }
 
@@ -1146,7 +969,7 @@ func TestGPUFinderAssemblyIsReproducible(t *testing.T) {
 		if err := resident.ResetFinderPools(); err != nil {
 			t.Fatalf("reset pools: %v", err)
 		}
-		got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{}, true)
+		got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{})
 		if err != nil {
 			t.Fatalf("device assembly: %v", err)
 		}
@@ -1204,7 +1027,7 @@ func TestGPUFinderAssemblyDefersUnjudgedColour(t *testing.T) {
 			t.Errorf("close assembly bindings: %v", err)
 		}
 	}()
-	got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{}, true)
+	got, err := resident.FoldFinderOutcomes(oneFoldSource(bindings, 0, len(outcomes)), image.Pt(2000, 2000), false, [4]bool{})
 	if err != nil {
 		t.Fatalf("device assembly: %v", err)
 	}
@@ -1275,7 +1098,7 @@ func TestGPUFinderAssemblySourceColorVerdictBypass(t *testing.T) {
 		}
 		sources := oneFoldSource(bindings, 0, len(outcomes))
 		sources[0].NoSourceColorVerdict = bypass
-		got, err := resident.FoldFinderOutcomes(sources, image.Pt(2000, 2000), false, [4]bool{}, true)
+		got, err := resident.FoldFinderOutcomes(sources, image.Pt(2000, 2000), false, [4]bool{})
 		if err != nil {
 			t.Fatalf("device assembly: %v", err)
 		}
@@ -1345,7 +1168,7 @@ func TestGPUFinderAssemblySourceColorVerdictBypass(t *testing.T) {
 		}
 		want, err := resident.FoldFinderOutcomes(
 			oneFoldSource(otherBindings, 0, len(stamped)),
-			image.Pt(2000, 2000), false, [4]bool{}, true,
+			image.Pt(2000, 2000), false, [4]bool{},
 		)
 		if err != nil {
 			t.Fatalf("fold the stamped outcomes: %v", err)

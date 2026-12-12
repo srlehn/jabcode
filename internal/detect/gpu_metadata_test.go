@@ -548,27 +548,12 @@ func TestGPUMetadataWalkMatchesHost(t *testing.T) {
 				t.Fatal("GPU sampler rejected the fixture geometry")
 			}
 
-			// The device walk reads the resident grid; the host comparison
-			// needs the modules on this side, which is what materializing is
-			// for. Order matters: materializing first would still be reading
-			// the same sample, but taking the device answer first keeps the
-			// comparison honest about what the device saw.
-			// A decode rederives the normalized palette and the thresholds and
-			// so never fetches the device's, but this comparison is about
-			// exactly those, so it asks for the whole record.
-			resident.metadataFetchDerived = true
 			variant := gpuPayloadVariant(fixture.colors)
 			got, err := resident.WalkMetadata(fixture.side, variant)
 			if err != nil {
 				t.Fatalf("device metadata walk: %v", err)
 			}
-			if !resident.MaterializeGrid(matrix, gridReasonParitySeam) {
-				t.Fatal("could not materialize the sampled grid for the host walk")
-			}
 			want := hostMetadataWalk(t, matrix, variant)
-			if err != nil {
-				t.Fatalf("device metadata walk: %v", err)
-			}
 			if got.Defaulted != want.Defaulted {
 				t.Fatalf("device defaulted=%t, host defaulted=%t", got.Defaulted, want.Defaulted)
 			}
@@ -845,9 +830,6 @@ func testGPUMetadataCorrectionCounts(
 			t.Errorf("close GPU metadata test device: %v", err)
 		}
 	})
-	// The host comparisons may cover the derived palette fields too.
-	resident.metadataFetchDerived = true
-
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			w, h := c.fixture.frame.Width, c.fixture.frame.Height
@@ -898,9 +880,6 @@ func testGPUMetadataCorrectionCounts(
 					t.Errorf("device %s initial syndrome weight = %d, want %d corrections",
 						part.name, initial, part.want)
 				}
-			}
-			if !resident.MaterializeGrid(matrix, gridReasonParitySeam) {
-				t.Fatal("could not materialize the sampled grid for the host walk")
 			}
 			host(t, matrix, got)
 		})
@@ -1026,11 +1005,6 @@ func TestGPUMetadataPartIReferenceRetry(t *testing.T) {
 		}
 		if matrix == nil {
 			t.Fatalf("GPU sampler rejected the %s frame", what)
-		}
-		// The host comparisons below read modules, so this sample's grid comes
-		// across before the next one overwrites it.
-		if !resident.MaterializeGrid(matrix, gridReasonParitySeam) {
-			t.Fatalf("could not materialize the %s frame's sampled grid", what)
 		}
 		return matrix
 	}

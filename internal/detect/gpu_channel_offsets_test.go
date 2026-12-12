@@ -116,7 +116,8 @@ func TestGPUChannelOffsetsMatchHost(t *testing.T) {
 		// candidates sit inside that one level of each other, which is a
 		// near-tie the routes are not required to share. Which of those wins is
 		// gated by the print harness and the capture census, not here.
-		if _, err := resident.SearchChannelOffsets(bm.Width, bm.Height, pt, side); err != nil {
+		_, got, err := resident.SearchChannelOffsets(bm.Width, bm.Height, pt, side)
+		if err != nil {
 			t.Fatalf("device channel-offset search: %v", err)
 		}
 
@@ -125,7 +126,6 @@ func TestGPUChannelOffsetsMatchHost(t *testing.T) {
 		// it localizes a disagreement to the candidate that caused it.
 		modW, modH := moduleExtent(pt, side)
 		host := channelOffsetScoreTable(channelOffsetScorer(balanced, pt, side, modW, modH))
-		got := resident.offsetTable
 		if len(got) != len(host) {
 			t.Fatalf("device produced %d scores, host %d", len(got), len(host))
 		}

@@ -1,37 +1,12 @@
 package detect
 
 import (
-	"cmp"
-	"errors"
 	"math"
-	"slices"
-	"sync"
-	"sync/atomic"
-	"time"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/palette"
-	"github.com/srlehn/jabcode/internal/phaseprobe"
 	"github.com/srlehn/jabcode/internal/spec"
 )
-
-// timingStart returns the instant a directional stage is measured from, or the
-// zero instant when phase timing is off so an ordinary read reads no clock.
-func (d *PrimaryDetector) timingStart() time.Time {
-	if !phaseprobe.Enabled() {
-		return time.Time{}
-	}
-	return time.Now()
-}
-
-// addTiming accumulates one stage's elapsed time. The counters are read at the
-// locate boundary after the directions that wrote them have finished.
-func (d *PrimaryDetector) addTiming(counter *int64, start time.Time) {
-	if start.IsZero() {
-		return
-	}
-	atomic.AddInt64(counter, int64(time.Since(start)))
-}
 
 // The directional family scan: the same traversal, classification and
 // cross-check chain as the row walk in findprimary.go, with the row replaced by
@@ -70,48 +45,6 @@ func clipScanLine(w, h int, p0 core.PointF, d scanDirection) (start, count int, 
 	return start, end - start + 1, true
 }
 
-// finderDirHit is one raw directional signature in seekPatternAlong's terms.
-// A resident device chain attaches its mask-only outcome while retaining the
-// raw identity that orders deterministic host replay.
-type finderDirHit struct {
-	centre  core.PointF
-	module  float64
-	outcome finderChainOutcome
-	chained bool
-	// summarized marks a hit whose counters and module size the device already
-	// folded into the sweep summary, so the replay applies its decision without
-	// counting it a second time.
-	summarized bool
-}
-
-// finderDirSummary is what one direction reduces to when the device chain runs:
-// the counters and module-size distribution of every hit it saw. The host
-// never sees the hits themselves.
-type finderDirSummary struct {
-	rawHits       int
-	branchBlue    int
-	branchRed     int
-	redColor      int
-	redClassified int
-	moduleBuckets []uint32
-}
-
-// finderDirSweep is one direction's device result. summarized says the
-// counters are authoritative and the candidates are already compacted; without
-// it the caller holds every raw hit and folds the counters itself.
-type finderDirSweep struct {
-	hits       []finderDirHit
-	summary    finderDirSummary
-	summarized bool
-	// resident says the direction's compacted outcomes and their count are still
-	// on the device. hits is empty in that case and the caller asks the preparer
-	// to fold the direction where it lies, addressing it by slot. outcomes is
-	// populated only by materialized paths.
-	resident bool
-	slot     int
-	outcomes int
-}
-
 // The channels each signature seeks on, named together so a device scan and its
 // CPU twin cannot disagree about which mask they read. They are declared here
 // rather than beside their sweeps because the shared scan, chain and histogram
@@ -121,349 +54,11 @@ const (
 	currentFamilySeekChannel = 1
 )
 
-// sweepDirectionalFamily is the seam the device directional scan enters
-// through. It asks the pass preparer for this direction's raw signatures and,
-// only if none come back, walks the frame itself.
-//
-// The device always replaces seekPatternAlong. Once its chain kernel is ready,
-// it also performs the mask-only per-hit decisions; otherwise the same hits go
-// through the host chain. Source RGB signal validation stays on the host.
-//
-// **A device sweep that produces hits replaces the walk for that direction, and
-// that is a real substitution rather than an addition.** The two generators are
-// not nested - the CPU walk folds runs shorter than three samples and skips past
-// an accepted window, while the device tests every window - so each reaches
-// candidates the other cannot, and running only the device can lose a candidate
-// the walk would have found. The gate for that is the capture census and the
-// behaviour tables, not a containment argument. Do not describe this as
-// incapable of losing a decode; it is measured not to on the corpus, which is a
-// different and weaker statement.
-//
-// **An error retires the device route for the rest of this locate.** A kernel
-// that failed to build, a dispatch that failed, a lost device: each would
-// otherwise become a silently slower read that looks identical to a machine with
-// no GPU, permanently, on every direction. The first error is kept so a gate can
-// see it, and every later direction takes the walk directly.
-// directionalFamily is one wire family's directional sweep: the channel its
-// signature seeks on, and the host entry points a sweep can land in. The device
-// may answer with a summary, with compacted candidates, or with nothing at all,
-// and each of those reaches a different one of these.
-type directionalFamily struct {
-	channel   int
-	onSummary func(finderDirSummary)
-	onHit     func(base scanDirection, centre core.PointF, moduleSize float64, state *primaryFamilyScan)
-	onHits    func(base scanDirection, hits []finderDirHit, state *primaryFamilyScan)
-	walk      func(base scanDirection, step int, state *primaryFamilyScan)
-}
-
-func (d *PrimaryDetector) sweepDirectionalFamily(
-	base scanDirection,
-	step int,
-	state *primaryFamilyScan,
-	family directionalFamily,
-) {
-	onHit, onHits, walk := family.onHit, family.onHits, family.walk
-	if d.dirScanner != nil {
-		sweepStart := d.timingStart()
-		sweep, err := d.dirScanner.scanDirection(base, step, family.channel)
-		d.addTiming(&d.directionalSweepNanos, sweepStart)
-		hits := sweep.hits
-		switch {
-		case err != nil:
-			if d.dirScanErr == nil {
-				d.dirScanErr = err
-			}
-			d.dirScanner = nil
-		case sweep.summarized || len(hits) > 0:
-			d.directionalDeviceSweeps++
-			// A summarized sweep already folded every hit it saw, so the
-			// counters and the module distribution arrive here instead of the
-			// hits that produced them.
-			if sweep.summarized {
-				family.onSummary(sweep.summary)
-				if len(hits) == 0 {
-					return
-				}
-			}
-			// Device blocks reserve their output ranges through a global
-			// atomic whose ordering is unspecified, so the record order is
-			// arbitrary and differs run to run. That reaches real decisions:
-			// saveFinderPattern merges and averages centres in arrival order,
-			// and the scan stops at maxFinderPatterns. Sorting by identity
-			// makes the route deterministic without constraining the kernel.
-			slices.SortFunc(hits, func(a, b finderDirHit) int {
-				if c := cmp.Compare(a.centre.Y, b.centre.Y); c != 0 {
-					return c
-				}
-				if c := cmp.Compare(a.centre.X, b.centre.X); c != 0 {
-					return c
-				}
-				return cmp.Compare(a.module, b.module)
-			})
-			if onHits != nil {
-				onHits(base, hits, state)
-				return
-			}
-			for _, hit := range hits {
-				if d.Quitting() {
-					return
-				}
-				onHit(base, hit.centre, hit.module, state)
-				if state.done {
-					return
-				}
-			}
-			return
-		}
-	}
-	walk(base, step, state)
-}
-
-// applyDirectionalSummary folds one device-summarized direction into the pass
-// counters and the module-size distribution the print retry reads.
-func (d *PrimaryDetector) applyDirectionalSummary(summary finderDirSummary) {
-	pass := d.pass()
-	pass.RawHits += summary.rawHits
-	pass.BranchBlue += summary.branchBlue
-	pass.BranchRed += summary.branchRed
-	pass.RedColor += summary.redColor
-	pass.RedClassified += summary.redClassified
-	for bucket, count := range summary.moduleBuckets {
-		d.seedModules.addBucket(bucket, int(count))
-	}
-}
-
 // scanDirectionalFamily walks every line at direction base, spaced step apart
 // perpendicular to it, and runs the per-hit chain on each raw green signature.
 // It is scanCurrentFamilyRow generalized from a row to a line.
 func (d *PrimaryDetector) scanDirectionalFamily(base scanDirection, step int, state *primaryFamilyScan) {
-	if !d.ensureChannels() {
-		return
-	}
 	d.sweepDirection(d.Ch[1], base, step, state, d.processDirectionalFamilyHit)
-}
-
-type directionalFamilyHitResult struct {
-	branchBlue, branchRed    int
-	redColor, redClassified  int
-	survivor, contextualSeed bool
-	fp                       FinderPattern
-}
-
-// directionalFamilyResultBatch bounds the temporary replay buffer while still
-// leaving enough independent hits to occupy ordinary CPU worker counts. Device
-// scans can produce hundreds of thousands of hits, so allocating one result for
-// the entire direction turns host-chain parallelism into avoidable GC pressure.
-const directionalFamilyResultBatch = 2048
-
-var errDirectionalBitmapUnavailable = errors.New("jabcode: materialize balanced bitmap for directional chain")
-
-// processDirectionalFamilyHits evaluates device-produced hits concurrently,
-// then applies their effects in the already-sorted record order. The chain is
-// read-only over the masks and balanced bitmap; only the stats, contextual
-// seeds and merged finder list require ordering. Keeping those writes serial
-// preserves the exact decisions of processDirectionalFamilyHit while removing
-// the host bottleneck from the GPU route.
-func (d *PrimaryDetector) processDirectionalFamilyHits(base scanDirection, hits []finderDirHit, state *primaryFamilyScan) {
-	if len(hits) == 0 || state.done || d.Quitting() {
-		return
-	}
-	hostStart := d.timingStart()
-	defer d.addTiming(&d.directionalHostNanos, hostStart)
-	if d.Trace == nil && hits[0].chained {
-		d.consumeDirectionalFamilyOutcomes(base, hits, state)
-		return
-	}
-	if !d.ensureChannels() {
-		return
-	}
-	// Rejection tracing is intentionally stateful and bounded across the whole
-	// pass, so it stays serial. A missing bitmap is different: workers share one
-	// lazy materialization and publish its pixels into private bitmap headers.
-	// This preserves the old demand point without serializing the first direction
-	// that actually needs pixels.
-	bitmapBytes := 0
-	if d.BM != nil {
-		bitmapBytes = d.BM.Width * d.BM.Height * d.BM.Channels
-	}
-	if d.Trace != nil || bitmapBytes <= 0 {
-		for _, hit := range hits {
-			if d.Quitting() || state.done {
-				return
-			}
-			d.processDirectionalFamilyHit(base, hit.centre, hit.module, state)
-		}
-		return
-	}
-	bitmapReady := len(d.BM.Pix) >= bitmapBytes
-	bitmapPix := d.BM.Pix
-	var bitmapOnce sync.Once
-	var bitmapErr error
-	materializeBitmap := func(local *core.Bitmap) error {
-		bitmapOnce.Do(func() {
-			if d.ensureBitmap() {
-				bitmapPix = d.BM.Pix
-				return
-			}
-			bitmapErr = d.materializeErr
-			if bitmapErr == nil {
-				bitmapErr = errDirectionalBitmapUnavailable
-				d.materializeErr = bitmapErr
-			}
-		})
-		if bitmapErr == nil {
-			local.Pix = bitmapPix
-		}
-		return bitmapErr
-	}
-
-	d.parallelDirectionalBatches++
-	for batchStart := 0; batchStart < len(hits); batchStart += directionalFamilyResultBatch {
-		batchEnd := min(batchStart+directionalFamilyResultBatch, len(hits))
-		batchHits := hits[batchStart:batchEnd]
-		results := make([]directionalFamilyHitResult, len(batchHits))
-		core.ParallelChunks(len(batchHits), 64, func(lo, hi int) {
-			localBitmap := &core.Bitmap{
-				Width: d.BM.Width, Height: d.BM.Height, Channels: d.BM.Channels,
-			}
-			if bitmapReady {
-				localBitmap.Pix = bitmapPix
-			}
-			local := &PrimaryDetector{
-				BM: localBitmap, Ch: d.Ch, Mode: d.Mode,
-				printPass: d.printPass,
-				Stats:     DetectorStats{Passes: []FinderPassStats{{}}},
-			}
-			if !bitmapReady {
-				local.materializeBitmap = func() error { return materializeBitmap(localBitmap) }
-			}
-			localState := primaryFamilyScan{
-				fps:  make([]FinderPattern, maxFinderPatterns),
-				weak: make([]FinderPattern, 0, 1),
-			}
-			for i := lo; i < hi; i++ {
-				if d.Quitting() {
-					return
-				}
-				local.Stats.Passes[0] = FinderPassStats{}
-				localState.total = 0
-				localState.typeCount = [4]int{}
-				localState.done = false
-				localState.weak = localState.weak[:0]
-				local.processDirectionalFamilyHit(base, batchHits[i].centre, batchHits[i].module, &localState)
-
-				stats := local.Stats.Passes[0].FinderFamilyPassStats
-				result := directionalFamilyHitResult{
-					branchBlue: stats.BranchBlue, branchRed: stats.BranchRed,
-					redColor: stats.RedColor, redClassified: stats.RedClassified,
-				}
-				if localState.total > 0 {
-					result.survivor = true
-					result.fp = localState.fps[0]
-				} else if len(localState.weak) > 0 {
-					result.contextualSeed = true
-					result.fp = localState.weak[0]
-				}
-				results[i] = result
-			}
-		})
-
-		if bitmapErr != nil {
-			if d.dirScanErr == nil {
-				d.dirScanErr = bitmapErr
-			}
-			d.dirScanner = nil
-			return
-		}
-
-		pass := d.pass()
-		for i, result := range results {
-			if d.Quitting() || state.done {
-				return
-			}
-			pass.RawHits++
-			d.seedModules.add(batchHits[i].module)
-			pass.BranchBlue += result.branchBlue
-			pass.BranchRed += result.branchRed
-			pass.RedColor += result.redColor
-			pass.RedClassified += result.redClassified
-			switch {
-			case result.survivor:
-				pass.CrossSurvivors[result.fp.Typ]++
-				saveFinderPattern(&result.fp, state.fps, &state.total, state.typeCount[:])
-				if state.total >= maxFinderPatterns-1 {
-					state.done = true
-				}
-			case result.contextualSeed:
-				state.retainContextualSeed(result.fp)
-			}
-		}
-	}
-}
-
-// consumeDirectionalFamilyOutcomes replays device mask-chain decisions in
-// raw-record order. The balanced-image signal stays on the host because it
-// observes source RGB rather than the packed binary masks.
-func (d *PrimaryDetector) consumeDirectionalFamilyOutcomes(
-	base scanDirection,
-	hits []finderDirHit,
-	state *primaryFamilyScan,
-) {
-	pass := d.pass()
-	for _, hit := range hits {
-		if d.Quitting() || state.done {
-			return
-		}
-		if !hit.chained {
-			return
-		}
-		d.directionalDeviceChainHits++
-		outcome := hit.outcome
-		if !hit.summarized {
-			pass.RawHits++
-			d.seedModules.add(hit.module)
-			if outcome.flags&chainFlagBranchBlue != 0 {
-				pass.BranchBlue++
-			}
-			if outcome.flags&chainFlagBranchRed != 0 {
-				pass.BranchRed++
-			}
-			if outcome.flags&chainFlagRedColor != 0 {
-				pass.RedColor++
-			}
-			if outcome.flags&chainFlagRedClassified != 0 {
-				pass.RedClassified++
-			}
-		}
-		if outcome.flags&(chainFlagSurvivor|chainFlagContextualSeed) == 0 {
-			continue
-		}
-		fp := FinderPattern{
-			Typ:        outcome.typ,
-			ModuleSize: outcome.moduleSize,
-			Center:     core.PointF{X: outcome.centerX, Y: outcome.centerY},
-			FoundCount: 1,
-			direction:  outcome.direction,
-		}
-		if fp.Typ == fp1 || fp.Typ == fp2 {
-			if outcome.flags&chainFlagColorEvaluated != 0 {
-				if outcome.flags&chainFlagColorOK == 0 {
-					continue
-				}
-			} else if !d.ensureBitmap() || !finderPatternHasColorSignal(d.BM, fp, base) {
-				continue
-			}
-		}
-		if outcome.flags&chainFlagSurvivor != 0 {
-			pass.CrossSurvivors[fp.Typ]++
-			saveFinderPattern(&fp, state.fps, &state.total, state.typeCount[:])
-			if state.total >= maxFinderPatterns-1 {
-				state.done = true
-			}
-			continue
-		}
-		state.retainContextualSeed(fp)
-	}
 }
 
 // sweepDirection covers the frame with lines at base and reports every raw
@@ -520,9 +115,6 @@ func (d *PrimaryDetector) sweepDirection(
 // pattern into state. It is processCurrentFamilyHit with the row index and row
 // slices replaced by a point and the scan basis.
 func (d *PrimaryDetector) processDirectionalFamilyHit(base scanDirection, centre core.PointF, moduleG float64, state *primaryFamilyScan) {
-	if !d.ensureChannels() {
-		return
-	}
 	ch := d.Ch
 	d.pass().RawHits++
 	d.seedModules.add(moduleG)
@@ -629,7 +221,7 @@ func (d *PrimaryDetector) processDirectionalFamilyHit(base scanDirection, centre
 		d.pass().RedClassified++
 	}
 	if fp.Typ == fp1 || fp.Typ == fp2 {
-		if !d.ensureBitmap() {
+		if !d.EnsureBalanced() {
 			reject(StageChainSignal, fp.Typ, -1, walkWindow{})
 			return
 		}

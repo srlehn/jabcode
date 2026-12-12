@@ -64,11 +64,11 @@ func TestShapeOnlyBitmapFailsClosed(t *testing.T) {
 	sampler := func(side image.Point, blocks []AlignmentBlock) *core.Bitmap {
 		return SampleAlignmentBlocks(shape, side, blocks)
 	}
-	if got := SampleSymbolByAlignmentPatternTraced(sampler, ch, symbol, fps, &trace); got != nil {
-		t.Error("SampleSymbolByAlignmentPatternTraced returned a matrix from a shape-only bitmap")
+	if got := SampleSymbolByAlignmentPattern(sampler, ch, symbol, fps, &trace); got != nil {
+		t.Error("SampleSymbolByAlignmentPattern returned a matrix from a shape-only bitmap")
 	}
-	if got := SampleSymbolByAlignmentPatternTraced(nil, ch, symbol, fps, &trace); got != nil {
-		t.Error("SampleSymbolByAlignmentPatternTraced returned a matrix without a sampler")
+	if got := SampleSymbolByAlignmentPattern(nil, ch, symbol, fps, &trace); got != nil {
+		t.Error("SampleSymbolByAlignmentPattern returned a matrix without a sampler")
 	}
 	if trace.Reason == "" {
 		t.Error("the alignment trace recorded no reason for refusing to sample")

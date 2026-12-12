@@ -20,11 +20,6 @@ func decodeHistoricalLocated(d *detect.PrimaryDetector, f *finding, detail *Diag
 	if stage != readSampled {
 		return nil, stage, true
 	}
-	// The historical families read modules on the host from end to end, so a
-	// resident grid comes across before any of them is offered the sample.
-	if !d.MaterializeGrid(matrix, core.GridReasonHistoricalFamily) {
-		return nil, readSampled, true
-	}
 	ch := d.Ch
 	if detail != nil {
 		detail.FinalChannels = d.Ch
@@ -33,8 +28,6 @@ func decodeHistoricalLocated(d *detect.PrimaryDetector, f *finding, detail *Diag
 		detail.FindersFamily, _ = d.ActiveFinderFamily()
 	}
 	data, ok := decodeHistoricalSampled(d.Balanced, matrix, base, detail, capabilities, func() ([3]*core.Bitmap, bool) {
-		// Secondary detection has a row-wise fast path for materialized masks
-		// and a deferred reader for GPU-packed masks.
 		return ch, true
 	})
 	if ok {

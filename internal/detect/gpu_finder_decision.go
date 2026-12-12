@@ -483,35 +483,6 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 	return nil
 }
 
-// FoldLocateBatchResident runs the row preview, its conditional row-plus-column
-// fold, and the five retry folds in host traversal order without exposing an
-// intermediate selection. The row decision suppresses the column scan itself
-// when its type counts do not call for one, while the retained consistency
-// decision suppresses each later retry scan, chain and fold. Every retained
-// geometry and wire interpretation then reaches primary admission before one
-// fixed result batch crosses to the host.
-func (resident *gpuResidentBinarizer) FoldLocateBatchResident(
-	variants []wire.Variant,
-	secondVariants []wire.Variant,
-	families FinderFamilySet,
-	quit func() bool,
-) ([]PrimaryBatchAttempt, error) {
-	out, err := resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, nil, nil, 0, nil, nil,
-	)
-	if err != nil {
-		return nil, err
-	}
-	attempts, state, err := gpuPrimaryBatchResults(out, variants)
-	if err != nil {
-		return nil, err
-	}
-	if state.Decline != 0 {
-		return nil, fmt.Errorf("jabcode: resident GPU primary batch declined (%#x)", state.Decline)
-	}
-	return attempts, nil
-}
-
 // foldLocateBatchResidentInto records one level's fixed batch into the
 // caller's recorder, leaving its result in a shared device allocation. The
 // pyramid joins all level sections before its only host-facing result
@@ -571,9 +542,6 @@ func (resident *gpuResidentBinarizer) settleFoldLocateBatchLocked(ok bool) {
 	}
 	resident.foldTemporaries = nil
 	if !ok {
-		// A failed submission can have merged an unknown prefix of the batch.
-		// Do not let a later locate treat that partial union as valid evidence.
-		resident.poolsStale = true
 		resident.permutationCacheDirty = true
 		resident.ldpcMatrixCacheDirty = true
 		return
@@ -581,9 +549,15 @@ func (resident *gpuResidentBinarizer) settleFoldLocateBatchLocked(ok bool) {
 	resident.permutationCacheDirty = false
 	resident.ldpcMatrixCacheDirty = false
 	resident.metadataRowsReady = true
-	resident.poolsStale = false
 }
 
+// foldLocateBatchResident runs the row preview, its conditional row-plus-column
+// fold, and the five retry folds in host traversal order without exposing an
+// intermediate selection. The row decision suppresses the column scan itself
+// when its type counts do not call for one, while the retained consistency
+// decision suppresses each later retry scan, chain and fold. Every retained
+// geometry and wire interpretation then reaches primary admission before one
+// fixed result batch crosses to the host.
 func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	variants []wire.Variant,
 	secondVariants []wire.Variant,
@@ -634,9 +608,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if preparer != nil {
 		passCount = maxFinderPreparedPasses
 	}
-	shares := passCount * gpuFinderPoolSharesPerPass
-	resident.finderPoolShares = 0
-	if shares > gpuFinderFamilyPoolMaxShares {
+	if passCount*gpuFinderPoolSharesPerPass > gpuFinderFamilyPoolMaxShares {
 		return nil, fmt.Errorf("jabcode: GPU finder pool takes up to %d folds per locate",
 			gpuFinderFamilyPoolMaxShares)
 	}
@@ -777,8 +749,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		}
 		defer recorder.Close()
 	}
-	resident.poolsStale = true
-	resident.invalidateFinderPoolMirror()
 	resetPools := make([]*vulki.Buffer, 0, 2*len(lanes))
 	for _, lane := range lanes {
 		for _, buffer := range []*vulki.Buffer{
@@ -815,7 +785,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	if err := recorder.Barrier(resident.primaryResult, resident.primaryResultControl); err != nil {
 		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary result batch: %w", err)
 	}
-	resident.finderPoolShares += shares
 	var captureAverageRow func(*vulki.Recorder) error
 	var captureAverageDecision func(*vulki.Recorder) error
 	var capturePassResult func(*vulki.Recorder) error
@@ -959,8 +928,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			return nil, fmt.Errorf("jabcode: synchronize resident GPU second family decision: %w", err)
 		}
 	}
-	resident.sampledGrid = nil
-	resident.payloadControlReady = false
 	if err := resident.recordMetadataRows(recorder); err != nil {
 		return nil, err
 	}
@@ -996,7 +963,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, err
 			}
 			if err := resident.recordPayloadCorrection(
-				recorder, nil, resident.finderGeometryIndirect,
+				recorder, resident.finderGeometryIndirect,
 				geometry == 0 && variantSlot == 0,
 			); err != nil {
 				return nil, err
@@ -1024,7 +991,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				return nil, err
 			}
 			if err := resident.recordPayloadCorrection(
-				recorder, nil, resident.alignIndirect, false,
+				recorder, resident.alignIndirect, false,
 			); err != nil {
 				return nil, err
 			}
@@ -1074,7 +1041,6 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 				// where stale correction caches are cleared.
 				if err := resident.recordPayloadCorrection(
 					recorder,
-					nil,
 					resident.finderGeometryIndirect,
 					!current && geometry == 0 && variantSlot == 0,
 				); err != nil {

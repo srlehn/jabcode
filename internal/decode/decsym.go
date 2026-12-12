@@ -505,60 +505,6 @@ func decodeSymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []byt
 	return decodeSymbolStream(dec, symbol, typ)
 }
 
-// correctPayloadOnDevice runs the whole chain between the sampled grid and the
-// corrected message where the grid already is, and reports whether it answered.
-//
-// The device owns both hard correction and its soft-decision retry. An error is
-// a decline that lets the host answer an unsupported shape; a false syndrome is
-// an answered failure and must not materialize the grid to repeat
-// classification, deinterleaving and correction on the host. A traced read
-// still declines because its report describes per-module classifications that
-// only the host chain produces.
-func (obs *PrimaryObservation) correctPayloadOnDevice() (int, bool) {
-	if obs == nil || obs.device == nil || obs.trace != nil {
-		return core.Failure, false
-	}
-	if !validSymbolStructure(obs.Matrix, obs.Symbol) {
-		return core.Failure, false
-	}
-	// The reserved map the device derives covers geometry and the metadata
-	// walk; the host's is the same two contributions, so the two agree on which
-	// modules carry payload and therefore on the order the codeword is built
-	// in. Only the count is needed here, and reserving is idempotent, so the
-	// map is completed exactly as the host chain would complete it.
-	fillDataMap(obs.dataMap, obs.Matrix.Width, obs.Matrix.Height, 0)
-	dataModules := 0
-	for _, reserved := range obs.dataMap {
-		if reserved == 0 {
-			dataModules++
-		}
-	}
-	dec, ok, err := obs.device.CorrectSymbolPayload(core.PayloadRequest{
-		Matrix:                       obs.Matrix,
-		Symbol:                       obs.Symbol,
-		MetadataModules:              obs.metaModules,
-		DataModules:                  dataModules,
-		RequireFixedPatternAgreement: obs.deviceFixedAdmissionPending,
-		NormalizedPalette:            obs.normPalette,
-		PaletteThresholds:            obs.palThs,
-	})
-	if err != nil {
-		if obs.deviceFixedAdmissionPending {
-			obs.deviceFixedAdmissionPending = false
-			agree, checked := obs.FixedPatternAgreement()
-			if !core.FixedPatternsAdmitted(uint64(agree), uint64(checked)) {
-				return core.Failure, true
-			}
-		}
-		return core.Failure, false
-	}
-	obs.deviceFixedAdmissionPending = false
-	if !ok || len(dec) == 0 {
-		return core.Failure, true
-	}
-	return decodeSymbolStream(dec, obs.Symbol, 0), true
-}
-
 // decodeSymbolSoft re-decodes the data modules with soft-decision LDPC, reusing
 // the deinterleaved hard bits as belief propagation's starting point and the
 // classification margins as its per-bit reliabilities. It returns the net data

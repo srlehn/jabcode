@@ -17,6 +17,7 @@ import (
 	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/encode"
 	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/tables"
 )
 
 // mapPayloadShape records the resident data map for one symbol shape and
@@ -133,19 +134,8 @@ func runGPUPayloadShapeCase(
 				dataModules++
 			}
 		}
-		copies := spec.PaletteCopies(colors)
-		shape, err := gpuPayloadShapeOf(core.PayloadRequest{
-			Matrix:            fixture.modules,
-			Symbol:            symbol,
-			MetadataModules:   obs.MetadataModules(),
-			DataModules:       dataModules,
-			NormalizedPalette: make([]float64, colors*4*copies),
-			PaletteThresholds: make([]float64, 3*spec.ColorPaletteNumber),
-		})
-		if err != nil {
-			t.Fatalf("host payload shape declined a legal symbol: %v", err)
-		}
-		gotPayload, gotLDPC, err := resident.mapPayloadShape(shape.params[:])
+		gotPayload, gotLDPC, err := resident.mapPayloadShape(
+			payloadMapParams(symbol, obs.MetadataModules()))
 		if err != nil {
 			t.Fatalf("device payload shape: %v", err)
 		}
@@ -174,6 +164,33 @@ func runGPUPayloadShapeCase(
 			}
 		}
 	})
+}
+
+// payloadMapParams is what the metadata walk publishes for the data map: the
+// symbol's shape, colours and ECC pair. The counts and lengths derived from
+// them stay zero, so a map that did not compute one cannot pass on the host's.
+func payloadMapParams(symbol *core.DecodedSymbol, metadataModules int) []byte {
+	params := make([]byte, gpuPayloadParamWords*4)
+	put := func(index, value int) {
+		binary.LittleEndian.PutUint32(params[index*4:], uint32(value))
+	}
+	side := symbol.SideSize
+	put(gpuPayloadParamSideX, side.X)
+	put(gpuPayloadParamSideY, side.Y)
+	put(gpuPayloadParamMeta, metadataModules)
+	put(gpuPayloadParamColors, 1<<(symbol.Meta.NC+1))
+	put(gpuPayloadParamBits, symbol.Meta.NC+1)
+	put(gpuPayloadParamCopies, spec.PaletteCopies(1<<(symbol.Meta.NC+1)))
+	put(gpuPayloadParamWC, symbol.Meta.ECL.X)
+	put(gpuPayloadParamWR, symbol.Meta.ECL.Y)
+	vx, vy := spec.SizeToVersion(side.X)-1, spec.SizeToVersion(side.Y)-1
+	put(gpuPayloadParamAPNumX, tables.APNum[vx])
+	put(gpuPayloadParamAPNumY, tables.APNum[vy])
+	for i := range tables.APPos[vx] {
+		put(gpuPayloadParamAPPosX+i, tables.APPos[vx][i])
+		put(gpuPayloadParamAPPosY+i, tables.APPos[vy][i])
+	}
+	return params
 }
 
 // gpuPayloadRenderVersion is gpuPayloadRender at an explicit version pair, or

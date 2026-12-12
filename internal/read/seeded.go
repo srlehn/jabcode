@@ -202,7 +202,7 @@ func decodeFromQuadFamilyTracedCapabilities(bm *core.Bitmap, fps [4]detect.Finde
 		traceStart := primaryTraceCount(detail)
 		symbol := base
 		symbol.WireVariant = variant
-		obs, res := observePrimaryMatrix(nil, matrix, &symbol, detail)
+		obs, res := observePrimaryMatrix(matrix, &symbol, detail)
 		primaryOK := res == core.Success && correctPrimaryPayload(obs, moduleEvidenceCache) == core.Success
 		if !primaryOK && res >= 0 {
 			// The finder-pattern sample failed; fall back to alignment-pattern
@@ -212,13 +212,13 @@ func decodeFromQuadFamilyTracedCapabilities(bm *core.Bitmap, fps [4]detect.Finde
 				symbol.SideSize = image.Pt(spec.VersionToSize(sv.X), spec.VersionToSize(sv.Y))
 				apMatrix := samplePrimaryByAlignment(
 					func(symbol *core.DecodedSymbol, fps []detect.FinderPattern, trace *detect.AlignmentTrace) *core.Bitmap {
-						return detect.SampleSymbolByAlignmentPatternTraced(
+						return detect.SampleSymbolByAlignmentPattern(
 							func(side image.Point, blocks []detect.AlignmentBlock) *core.Bitmap {
 								return detect.SampleAlignmentBlocks(bm, side, blocks)
 							}, ch, symbol, fps, trace)
-					}, nil, &symbol, fps[:], detail, alignmentCache)
+					}, &symbol, fps[:], detail, alignmentCache)
 				if apMatrix != nil {
-					apObs, apResult := observePrimaryMatrix(nil, apMatrix, &symbol, detail)
+					apObs, apResult := observePrimaryMatrix(apMatrix, &symbol, detail)
 					primaryOK = apResult == core.Success && correctPrimaryPayload(apObs, moduleEvidenceCache) == core.Success
 				}
 			}

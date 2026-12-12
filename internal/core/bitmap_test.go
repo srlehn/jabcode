@@ -29,17 +29,16 @@ func TestBitmapViewsAliasMaterializedPixels(t *testing.T) {
 	}
 }
 
-func TestBitmapViewsRejectDeferredOrWrongPlanes(t *testing.T) {
+func TestBitmapViewsRejectShapeOnlyOrWrongPlanes(t *testing.T) {
 	if NewBitmap(2, 2, 1).NRGBA() != nil {
 		t.Fatal("NRGBA view accepted a one-channel bitmap")
 	}
 	if NewBitmap(2, 2, 4).Gray() != nil {
 		t.Fatal("Gray view accepted a four-channel bitmap")
 	}
-	deferred := &Bitmap{Width: 2, Height: 2, Channels: 1}
-	deferred.SetPixelReader(func(int, int) byte { return 255 })
-	if deferred.Gray() != nil {
-		t.Fatal("Gray view accepted a deferred bitmap")
+	shape := &Bitmap{Width: 2, Height: 2, Channels: 1}
+	if shape.Gray() != nil {
+		t.Fatal("Gray view accepted a shape-only bitmap")
 	}
 }
 

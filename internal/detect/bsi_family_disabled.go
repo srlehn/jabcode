@@ -25,12 +25,6 @@ func (*PrimaryDetector) scanBSIFamilyRow([3][]byte, int, *primaryFamilyScan) {}
 
 func (*PrimaryDetector) scanDirectionalBSIFamily(scanDirection, int, *primaryFamilyScan) {}
 
-func (*PrimaryDetector) sweepDirectionalBSIFamily(scanDirection, int, *primaryFamilyScan) {}
-
-func (*PrimaryDetector) consumeBSIFamilyHits(*finderPassRowHits, int, *primaryFamilyScan) bool {
-	return false
-}
-
 func (*PrimaryDetector) scanPatternVerticalBSIFamily(int, *primaryFamilyScan) {}
 
 func (*PrimaryDetector) finishBSIFamilyScan(*primaryFamilyScan, float64) finderFamilyResult {

@@ -85,10 +85,8 @@ func (d *PrimaryDetector) findPrimarySymbol() int {
 	return d.familyResults[FinderFamilyCurrent].status
 }
 
-// finderRowStride is the row spacing the finder walk visits. It is the single
-// definition of that stride: a device fold that counts hits the walk never
-// visits would report totals for a scan nobody ran, so the kernel is given this
-// value rather than deriving its own.
+// finderRowStride is the row spacing the finder walk visits, on the host and in
+// the device row chain, which is given this value rather than deriving its own.
 func finderRowStride(height, mode int) int {
 	stride := height / (2 * maxSymbolRows * maxModules)
 	if stride < 1 || mode == IntensiveDetect {
@@ -122,29 +120,8 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 	}
 	var bsi primaryFamilyScan
 
-	// A device row scan for a channel replaces that family's CPU row walk:
-	// its hits are bit-identical to the walk's raw seeds and the device chain
-	// already ran the per-hit cross-check processing, so the consumer only
-	// replays counters and survivors in the walk's order. Families without
-	// device hits (no session, an overflowed record buffer) keep the walk.
-	hits := d.rowHits
-	d.rowHits = nil
-	hitsCurrent := wantCurrent && hits.scanned(1)
-	hitsBSI := wantBSI && hits.scanned(0)
-	if hitsCurrent {
-		hitsCurrent = d.consumeCurrentFamilyHits(hits, minModuleSize, &current)
-	}
-	if hitsBSI {
-		hitsBSI = d.consumeBSIFamilyHits(hits, minModuleSize, &bsi)
-	}
-
-	walkCurrent := wantCurrent && !hitsCurrent
-	walkBSI := wantBSI && !hitsBSI
-	if (walkCurrent || walkBSI) && !d.ensureChannels() {
-		walkCurrent, walkBSI = false, false
-	}
 	w, h := ch[0].Width, ch[0].Height
-	for y := 0; y < h && ((walkCurrent && !current.done) || (walkBSI && !bsi.done)); y += minModuleSize {
+	for y := 0; y < h && ((wantCurrent && !current.done) || (wantBSI && !bsi.done)); y += minModuleSize {
 		// A cancelled route abandons the walk here rather than at the next
 		// pass boundary, because a whole-frame walk is the largest single
 		// piece of work in a pass. Returning before the selection below is
@@ -162,24 +139,22 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 			ch[1].Pix[y*w : (y+1)*w],
 			ch[2].Pix[y*w : (y+1)*w],
 		}
-		if walkCurrent && !current.done {
+		if wantCurrent && !current.done {
 			d.scanCurrentFamilyRow(rows, y, &current)
 		}
-		if walkBSI && !bsi.done {
+		if wantBSI && !bsi.done {
 			d.scanBSIFamilyRow(rows, y, &bsi)
 		}
 	}
 
-	// The same abort as in the walk, for the two ways of reaching this point
-	// that the walk's own poll does not cover: a pass whose row hits came from
-	// the device skips the walk entirely, and a walk that ran to completion
-	// still has the vertical rescans and the selection ahead of it.
+	// The same abort as in the walk: one that ran to completion still has the
+	// vertical rescans and the selection ahead of it.
 	if d.Quitting() {
 		return 0
 	}
 
 	if wantCurrent {
-		if needsVerticalScan(current.typeCount) && d.ensureChannels() {
+		if needsVerticalScan(current.typeCount) {
 			d.scanPatternVertical(minModuleSize, current.fps, current.typeCount[:], &current.total)
 		}
 		d.familyResults[FinderFamilyCurrent] = d.finishCurrentFamilyScan(&current, 0)
@@ -188,7 +163,7 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 	}
 
 	if wantBSI {
-		if needsVerticalScan(bsi.typeCount) && d.ensureChannels() {
+		if needsVerticalScan(bsi.typeCount) {
 			d.scanPatternVerticalBSIFamily(minModuleSize, &bsi)
 		}
 		d.familyResults[FinderFamilyBSI] = d.finishBSIFamilyScan(&bsi, 0)
@@ -335,13 +310,7 @@ func (d *PrimaryDetector) retryScanDirections(
 		dir := newScanDirection(deg)
 		if wantCurrent && !picks[FinderFamilyCurrent].consistent {
 			state := newPrimaryFamilyScan()
-			d.sweepDirectionalFamily(dir, step, &state, directionalFamily{
-				channel:   currentFamilySeekChannel,
-				onSummary: d.applyDirectionalSummary,
-				onHit:     d.processDirectionalFamilyHit,
-				onHits:    d.processDirectionalFamilyHits,
-				walk:      d.scanDirectionalFamily,
-			})
+			d.scanDirectionalFamily(dir, step, &state)
 			if d.Quitting() {
 				return 0
 			}
@@ -357,7 +326,7 @@ func (d *PrimaryDetector) retryScanDirections(
 		}
 		if wantBSI && !picks[FinderFamilyBSI].consistent {
 			state := newPrimaryFamilyScan()
-			d.sweepDirectionalBSIFamily(dir, step, &state)
+			d.scanDirectionalBSIFamily(dir, step, &state)
 			if d.Quitting() {
 				return 0
 			}
@@ -459,100 +428,6 @@ func (d *PrimaryDetector) scanCurrentFamilyRow(rows [3][]byte, y int, state *pri
 	}
 }
 
-// consumeCurrentFamilyHits replays the device row scan's raw hits in the CPU
-// row walk's order. When the pass also ran the device chain, each outcome
-// record replays its counters and surviving finder pattern without touching
-// the mask channels; before the background chain kernel is compiled, the
-// bit-identical CPU per-hit chain processes the same hits instead.
-func (d *PrimaryDetector) consumeCurrentFamilyHits(
-	hits *finderPassRowHits,
-	minModuleSize int,
-	state *primaryFamilyScan,
-) bool {
-	replay := hits.chained(1)
-	if !replay && !d.ensureChannels() {
-		return false
-	}
-	channelHits := hits.hitsFor(1)
-	if !hits.valid {
-		return false
-	}
-	// A summarized pass already folded every hit's counters and module size on
-	// the device, so the replay below only merges the candidates it carried
-	// back. Folding here as well would count each of them twice. Ask for hits
-	// first because a resident fold decline materializes the summary lazily.
-	summarized := hits.summary(1)
-	if summarized != nil {
-		d.applyDirectionalSummary(*summarized)
-	}
-	ch := d.Ch
-	w := ch[0].Width
-	for _, hit := range channelHits {
-		if state.done {
-			return true
-		}
-		if minModuleSize > 1 && hit.y%minModuleSize != 0 {
-			continue
-		}
-		if !replay {
-			rows := [3][]byte{
-				ch[0].Pix[hit.y*w : (hit.y+1)*w],
-				ch[1].Pix[hit.y*w : (hit.y+1)*w],
-				ch[2].Pix[hit.y*w : (hit.y+1)*w],
-			}
-			d.processCurrentFamilyHit(hit.y, hit.center(), hit.moduleSize(), rows, state)
-			continue
-		}
-		outcome := hits.outcomes[hit.rec]
-		if summarized == nil {
-			d.pass().RawHits++
-			d.seedModules.add(hit.moduleSize())
-			if outcome.flags&chainFlagBranchBlue != 0 {
-				d.pass().BranchBlue++
-			}
-			if outcome.flags&chainFlagBranchRed != 0 {
-				d.pass().BranchRed++
-			}
-			if outcome.flags&chainFlagRedColor != 0 {
-				d.pass().RedColor++
-			}
-			if outcome.flags&chainFlagRedClassified != 0 {
-				d.pass().RedClassified++
-			}
-		}
-		if outcome.flags&chainFlagSurvivor == 0 {
-			continue
-		}
-		fp := FinderPattern{
-			Typ:        outcome.typ,
-			ModuleSize: outcome.moduleSize,
-			Center:     core.PointF{X: outcome.centerX, Y: outcome.centerY},
-			FoundCount: 1,
-			direction:  outcome.direction,
-		}
-		// The device decides the source-colour signal when the balanced image
-		// was bound to its chain. Answering it on the host is what forced the
-		// whole image across the bus during a locate, so the host only steps in
-		// for a pass whose kernel could not evaluate it.
-		if fp.Typ == fp1 || fp.Typ == fp2 {
-			if outcome.flags&chainFlagColorEvaluated != 0 {
-				if outcome.flags&chainFlagColorOK == 0 {
-					continue
-				}
-			} else if !d.ensureBitmap() ||
-				!finderPatternHasColorSignal(d.BM, fp, newScanDirection(0)) {
-				continue
-			}
-		}
-		d.pass().CrossSurvivors[fp.Typ]++
-		saveFinderPattern(&fp, state.fps, &state.total, state.typeCount[:])
-		if state.total >= maxFinderPatterns-1 {
-			state.done = true
-		}
-	}
-	return true
-}
-
 // processCurrentFamilyHit runs the cross-check and classification chain of one
 // raw n-1-1-1-m green-row hit, saving a surviving finder pattern into state.
 func (d *PrimaryDetector) processCurrentFamilyHit(
@@ -619,7 +494,7 @@ func (d *PrimaryDetector) processCurrentFamilyHit(
 		d.pass().RedClassified++
 	}
 	if (fp.Typ == fp1 || fp.Typ == fp2) &&
-		(!d.ensureBitmap() || !finderPatternHasColorSignal(d.BM, fp, newScanDirection(0))) {
+		(!d.EnsureBalanced() || !finderPatternHasColorSignal(d.BM, fp, newScanDirection(0))) {
 		return
 	}
 	seed := fp
@@ -662,7 +537,7 @@ func (d *PrimaryDetector) finishCurrentFamilyScan(state *primaryFamilyScan, degr
 	if missing > 1 {
 		status = core.Failure
 	} else if missing == 1 {
-		if src, miss, ok := estimateMissingPattern(d.Balanced, d.Ch, state.fps,
+		if src, miss, ok := estimateMissingPattern(d.Balanced(), d.Ch, state.fps,
 			d.familyPassCandidates[FinderFamilyCurrent]); !ok {
 			status = core.Failure
 		} else {
@@ -694,11 +569,9 @@ func (d *PrimaryDetector) finishCurrentFamilyScan(state *primaryFamilyScan, degr
 // detection beats re-searching a box in image rows around the estimate - which
 // is what seekMissingFinderPattern does, and why it cannot confirm a corner on
 // an obliquely captured symbol whose rows cross data quadrants.
-// balanced supplies the image only for the seek, which is the last of four
-// outcomes and the only one that reads a pixel. Asking for it up front would
-// download a whole resident frame for an interpolation that usually never
-// looks at one, and a nil return leaves the corner constructed.
-func estimateMissingPattern(balanced func() *core.Bitmap, ch [3]*core.Bitmap, fps, pool []FinderPattern) (CornerSource, int, bool) {
+// bm is read only by the seek, the last of four outcomes; without one the
+// corner stays constructed.
+func estimateMissingPattern(bm *core.Bitmap, ch [3]*core.Bitmap, fps, pool []FinderPattern) (CornerSource, int, bool) {
 	miss, missing := interpolateMissingPattern(fps)
 	if !missing {
 		return CornerFound, -1, false
@@ -712,7 +585,7 @@ func estimateMissingPattern(balanced func() *core.Bitmap, ch [3]*core.Bitmap, fp
 		fps[miss] = c
 		return CornerPooled, miss, true
 	}
-	if bm := balanced(); bm != nil && seekMissingFinderPattern(bm, fps, miss) {
+	if bm != nil && seekMissingFinderPattern(bm, fps, miss) {
 		return CornerSought, miss, true
 	}
 	return CornerConstructed, miss, true
@@ -832,7 +705,7 @@ func (d *PrimaryDetector) scanPatternVertical(minModuleSize int, fps []FinderPat
 				}
 			}
 			if (fp.Typ == fp1 || fp.Typ == fp2) &&
-				(!d.ensureBitmap() || !finderPatternHasColorSignal(d.BM, fp, newScanDirection(90))) {
+				(!d.EnsureBalanced() || !finderPatternHasColorSignal(d.BM, fp, newScanDirection(90))) {
 				continue
 			}
 			if crossCheckPattern(ch, &fp, 1, d.ccSlack(fp.ModuleSize)) {
