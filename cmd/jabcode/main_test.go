@@ -203,7 +203,7 @@ func TestEncodeSymbolsOptionalECC(t *testing.T) {
 			t.Errorf("-s %s encodes differently from -s %s", pair[0], pair[1])
 		}
 	}
-	for _, spec := range []string{"0", "0:4x4:0:1", "0:4x4:", "0:4x4:x", "0:4x4,"} {
+	for _, spec := range []string{"", "0", "0:4x4:0:1", "0:4x4:", "0:4x4:x", "0:4x4,"} {
 		err := runEncode([]string{"-i", "x", "-s", spec, "-o", filepath.Join(dir, "bad.png")})
 		var usage usageError
 		if !errors.As(err, &usage) {

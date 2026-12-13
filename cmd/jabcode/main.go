@@ -130,7 +130,9 @@ func runEncode(args []string) error {
 	if profileOption := encodeProfileOption(profile); profileOption != nil {
 		opts = append(opts, profileOption)
 	}
-	if symbols != "" {
+	// An explicitly empty spec is malformed, not absent, so it must reach the
+	// parser.
+	if fs.Changed("symbols") {
 		pos, vers, ecc, err := parseSymbols(symbols)
 		if err != nil {
 			return usageError(fmt.Sprintf("encode: %v", err))
