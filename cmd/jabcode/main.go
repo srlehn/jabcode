@@ -364,27 +364,32 @@ func runDecode(args []string) error {
 		return err
 	}
 	imageTime := time.Since(imageStart)
-	decodeOnce := func() ([]byte, read.RouteReport, error) {
+	// The command writes the reader transmission; the application data is what
+	// goodput counts.
+	decodeOnce := func() (jabcode.Message, read.RouteReport, error) {
 		if wantRoute || wantFormat {
-			return read.DecodeWithRouteCapabilities(img, capabilities)
+			message, report, err := read.DecodeMessageWithRouteCapabilities(img, capabilities)
+			return cliMessage(message), report, err
 		}
 		if explicitOnly {
-			data, err := read.DecodeCapabilities(img, capabilities)
-			return data, read.RouteReport{}, err
+			message, err := read.DecodeMessageCapabilities(img, capabilities)
+			return cliMessage(message), read.RouteReport{}, err
 		}
 		// The unrestricted read goes through the public entry point, so the CLI
 		// exercises the same panic guard a library caller gets.
-		data, err := jabcode.Decode(img)
-		return data, read.RouteReport{}, err
+		message, err := jabcode.DecodeMessage(img)
+		return message, read.RouteReport{}, err
 	}
 	var data []byte
+	var message jabcode.Message
 	var report read.RouteReport
 	phaseprobe.Mark("decode.call.start")
 	decodeStart := time.Now()
 	if wantDiag {
 		data, err = diag.DiagnoseCapabilities(img, os.Stderr, diagOut, fs.Arg(0), capabilities, diagTypes)
 	} else {
-		data, report, err = decodeOnce()
+		message, report, err = decodeOnce()
+		data = message.ReaderTransmission
 	}
 	decodeTime := time.Since(decodeStart)
 	phaseprobe.Markf("decode.call.end", "error=%t", err != nil)
@@ -411,16 +416,16 @@ func runDecode(args []string) error {
 	}
 	var timed bytes.Buffer
 	if wantTime {
-		times := decodeTimes{image: imageTime, decode: decodeTime, payload: len(data)}
+		times := decodeTimes{image: imageTime, decode: decodeTime, data: len(message.Data)}
 		if wantWarm {
 			// A second read of the same frame pays none of the one-time device
 			// setup and first-use costs the first may have waited on, so it is
 			// the per-frame cost a stream would see. It doubles the decode
 			// work, so only its own flag asks for it.
 			warmStart := time.Now()
-			warmData, _, warmErr := decodeOnce()
+			warm, _, warmErr := decodeOnce()
 			times.warm = time.Since(warmStart)
-			times.warmRead = decodeErr == nil && warmErr == nil && bytes.Equal(warmData, data)
+			times.warmRead = decodeErr == nil && warmErr == nil && bytes.Equal(warm.ReaderTransmission, data)
 		}
 		times.total = time.Since(started)
 		times.write(&timed)
@@ -436,6 +441,15 @@ func runDecode(args []string) error {
 		return fmt.Errorf("decode: %w", decodeErr)
 	}
 	return nil
+}
+
+// cliMessage gives an internal read the public message's form, of which the
+// command uses the two byte forms.
+func cliMessage(message *read.Message) jabcode.Message {
+	if message == nil {
+		return jabcode.Message{}
+	}
+	return jabcode.Message{Data: message.Data, ReaderTransmission: message.ReaderTransmission}
 }
 
 // stdoutIsStderr reports whether both streams reach the same file, usually one
@@ -511,9 +525,10 @@ func writeFormat(w io.Writer, report read.RouteReport) {
 // --time-warm ran the second read.
 type decodeTimes struct {
 	image, decode, warm, total time.Duration
-	// payload is the decoded payload's length, what one frame of a stream
-	// carries.
-	payload int
+	// data is the application data's length, what one frame of a stream
+	// carries. The reader transmission the command writes is longer by its
+	// symbology identifier and escapes, which carry no application byte.
+	data int
 	// warmRead says the warm read returned the first read's payload, which is
 	// what makes its time a rate.
 	warmRead bool
@@ -524,9 +539,9 @@ type decodeTimes struct {
 // single-image decode repeated on pixels already loaded, in a process whose
 // caches the first read filled. It is not a stream's rate, since a stream reads
 // new frames through a decoder that carries state from one frame to the next.
-// goodput is the payload bytes per second at that rate: a ceiling set by decode
-// time alone, as if every read carried a new payload, with no camera, display
-// or failed read in the way. Both are left out where there is no rate.
+// goodput is the application data bytes per second at that rate: a ceiling set
+// by decode time alone, as if every read carried new data, with no camera,
+// display or failed read in the way. Both are left out where there is no rate.
 func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "image\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
 	if t.warm > 0 {
@@ -535,7 +550,7 @@ func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "total\t%s\n", shellTime(t.total))
 	if t.warmRead {
 		fps := float64(time.Second) / float64(t.warm)
-		fmt.Fprintf(w, "fps\t%s\ngoodput\t%s\n", decimalComma(fps), byteRate(float64(t.payload)*fps))
+		fmt.Fprintf(w, "fps\t%s\ngoodput\t%s\n", decimalComma(fps), byteRate(float64(t.data)*fps))
 	}
 }
 
@@ -595,9 +610,11 @@ flags:
       --time-warm         also time a second decode of the loaded image in
                           the same process, without image loading and with
                           warm caches, not a stream's frame cost; reports
-                          its rate as fps and the payload goodput at that
-                          rate, an upper bound that assumes every read
-                          decodes a new payload; doubles the decode work,
+                          its rate as fps and the goodput of the decoded
+                          application data at that rate, without the
+                          symbology identifier and escapes the payload
+                          output adds, an upper bound that assumes every
+                          read decodes new data; doubles the decode work,
                           implies --time
   -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag

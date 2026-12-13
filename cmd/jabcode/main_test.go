@@ -7,8 +7,10 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -357,7 +359,7 @@ func TestDecodeFormatReport(t *testing.T) {
 func TestDecodeTimeReport(t *testing.T) {
 	cold := decodeTimes{
 		image: 1500 * time.Microsecond, decode: 125 * time.Millisecond, total: 61234567 * time.Microsecond,
-		payload: 2000,
+		data: 2000,
 	}
 	unmatched := cold
 	unmatched.warm = 40 * time.Millisecond
@@ -509,6 +511,60 @@ func TestDecodeReportsFollowThePayload(t *testing.T) {
 	if shared != payload {
 		t.Fatalf("plain decode wrote %q, want exactly the payload %q", shared, payload)
 	}
+}
+
+// Goodput counts the application data, not the reader transmission the
+// command writes. Each backslash doubles in the transmission, behind the
+// symbology identifier, so counting the wrong one is off by far more than the
+// printed values' rounding. Every read route builds its own result, so each is
+// checked.
+func TestDecodeGoodputCountsApplicationData(t *testing.T) {
+	data := bytes.Repeat([]byte(`\`), 64)
+	img, err := jabcode.NewEncoder().Encode(data)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	transmission := "]j1" + strings.Repeat(`\\`, len(data))
+	for _, flags := range [][]string{nil, {"-r"}, {"--profile", wire.ISO23634.String()}} {
+		stdout, stderr, err := runDecodeOn(t, img, false, append(flags, "--time-warm")...)
+		if err != nil {
+			t.Fatalf("decode %v: %v", flags, err)
+		}
+		if stdout != transmission {
+			t.Fatalf("decode %v wrote %q, want the reader transmission %q", flags, stdout, transmission)
+		}
+		perFrame := timeValue(t, stderr, "goodput") / timeValue(t, stderr, "fps")
+		if math.Abs(perFrame/float64(len(data))-1) > 0.25 {
+			t.Errorf("decode %v: goodput / fps = %.1f bytes per frame, want the %d application bytes:\n%s",
+				flags, perFrame, len(data), stderr)
+		}
+	}
+}
+
+// timeValue reads the value of a time block line, a byte rate in bytes per
+// second.
+func timeValue(t *testing.T, block, label string) float64 {
+	t.Helper()
+	_, value, ok := strings.Cut(block, "\n"+label+"\t")
+	if !ok {
+		t.Fatalf("no %s line:\n%s", label, block)
+	}
+	value, _, _ = strings.Cut(value, "\n")
+	scale := 1.0
+	for _, unit := range []struct {
+		suffix string
+		scale  float64
+	}{{"MiB/s", 1 << 20}, {"KiB/s", 1 << 10}, {"B/s", 1}} {
+		if number, ok := strings.CutSuffix(value, unit.suffix); ok {
+			value, scale = number, unit.scale
+			break
+		}
+	}
+	v, err := strconv.ParseFloat(strings.Replace(value, ",", ".", 1), 64)
+	if err != nil {
+		t.Fatalf("%s line %q: %v", label, value, err)
+	}
+	return v * scale
 }
 
 // The GPU stages are a block of their own ahead of the other reports, with the

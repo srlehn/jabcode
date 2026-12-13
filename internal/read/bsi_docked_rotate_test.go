@@ -71,7 +71,8 @@ func TestBSIDockedSecondaryAngleBoundary(t *testing.T) {
 			}
 			for deg := 0.0; deg < 360; deg += 15 {
 				rotated := testutil.RotateImage(img, deg)
-				got, report, err := DecodeWithRouteCapabilities(rotated, wire.BSI.Mask())
+				message, report, err := DecodeMessageWithRouteCapabilities(rotated, wire.BSI.Mask())
+				got := messageTransmission(message)
 				if !slices.Contains(tc.decoded, deg) {
 					// An angle expected to fail must fail by returning an
 					// error. Returning a payload is either the repair, which

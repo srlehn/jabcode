@@ -91,10 +91,11 @@ func (r RouteReport) String() string {
 		r.Stages.Sampled, r.Stages.Decoded)
 }
 
-// DecodeWithRouteCapabilities runs the same decode as DecodeCapabilities and
-// additionally reports which ladder rung answered. The report is observation
-// only; collecting it changes no decode decision.
-func DecodeWithRouteCapabilities(img image.Image, capabilities wire.Capabilities) ([]byte, RouteReport, error) {
+// DecodeMessageWithRouteCapabilities runs the same decode as
+// DecodeMessageCapabilities and additionally reports which ladder rung
+// answered. The report is observation only; collecting it changes no decode
+// decision.
+func DecodeMessageWithRouteCapabilities(img image.Image, capabilities wire.Capabilities) (*Message, RouteReport, error) {
 	if err := validateCapabilities(capabilities); err != nil {
 		return nil, RouteReport{}, err
 	}
@@ -107,7 +108,7 @@ func DecodeWithRouteCapabilities(img image.Image, capabilities wire.Capabilities
 	if message != nil {
 		report.Variant, report.Symbols = message.Variant, message.Symbols
 	}
-	return messageTransmission(message), report, err
+	return message, report, err
 }
 
 // report renders the trace's winning route, or its best failed one.

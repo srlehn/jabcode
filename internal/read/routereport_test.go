@@ -109,11 +109,11 @@ func TestDecodeWithRouteAttributesTheLadder(t *testing.T) {
 	}
 	caps := wire.ISO23634.Mask()
 
-	data, report, err := DecodeWithRouteCapabilities(img, caps)
+	message, report, err := DecodeMessageWithRouteCapabilities(img, caps)
 	if err != nil {
-		t.Fatalf("DecodeWithRouteCapabilities: %v", err)
+		t.Fatalf("DecodeMessageWithRouteCapabilities: %v", err)
 	}
-	if string(data) != string(isoPayload(msg)) {
+	if data := messageTransmission(message); string(data) != string(isoPayload(msg)) {
 		t.Fatalf("unrotated payload = %q, want %q", data, isoPayload(msg))
 	}
 	if !report.Decoded || report.Kind != "frame" || report.ROI != -1 {
@@ -123,9 +123,9 @@ func TestDecodeWithRouteAttributesTheLadder(t *testing.T) {
 		t.Fatalf("unrotated report attempted %d routes, want the single whole-frame route", report.Attempts)
 	}
 
-	_, report, err = DecodeWithRouteCapabilities(testutil.RotateImage(img, 35), caps)
+	_, report, err = DecodeMessageWithRouteCapabilities(testutil.RotateImage(img, 35), caps)
 	if err != nil {
-		t.Fatalf("DecodeWithRouteCapabilities rotated: %v", err)
+		t.Fatalf("DecodeMessageWithRouteCapabilities rotated: %v", err)
 	}
 	// A rotated frame is answered by the finder scan's own directions, so it
 	// wins on the whole-frame route without a rotated canvas ever being built.
@@ -174,9 +174,9 @@ func TestDecodeWithRouteReportsTheSymbolLayout(t *testing.T) {
 			if err != nil {
 				t.Fatalf("encode: %v", err)
 			}
-			_, report, err := DecodeWithRouteCapabilities(img, wire.ISO23634.Mask())
+			_, report, err := DecodeMessageWithRouteCapabilities(img, wire.ISO23634.Mask())
 			if err != nil {
-				t.Fatalf("DecodeWithRouteCapabilities: %v", err)
+				t.Fatalf("DecodeMessageWithRouteCapabilities: %v", err)
 			}
 			if report.Variant != wire.ISO23634 || len(report.Symbols) != len(tc.symbols) {
 				t.Fatalf("report names %v with %d symbols, want iso with %d", report.Variant, len(report.Symbols), len(tc.symbols))

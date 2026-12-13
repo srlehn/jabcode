@@ -82,8 +82,9 @@ func TestDockedSecondaryDecodesUnderPerspective(t *testing.T) {
 	want := string(isoPayload(payload))
 
 	for _, k := range []float64{0.04, 0.08, 0.10, 0.12, 0.14, 0.16} {
-		got, report, err := DecodeWithRouteCapabilities(
+		message, report, err := DecodeMessageWithRouteCapabilities(
 			warpPerspective(img, keystone(w, h, k), w, h), wire.ISO23634.Mask())
+		got := messageTransmission(message)
 		if err != nil {
 			t.Errorf("k=%.2f: %v", k, err)
 			continue

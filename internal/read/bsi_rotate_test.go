@@ -30,7 +30,8 @@ func TestBSISinglePrimaryDecodesAtArbitraryAngles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, deg := range []float64{0, 15, 30, 45, 60, 75, 100, 145, 200, 285, 330} {
-		got, report, err := DecodeWithRouteCapabilities(testutil.RotateImage(img, deg), wire.BSI.Mask())
+		message, report, err := DecodeMessageWithRouteCapabilities(testutil.RotateImage(img, deg), wire.BSI.Mask())
+		got := messageTransmission(message)
 		if err != nil {
 			t.Errorf("deg=%3.0f: %v", deg, err)
 			continue

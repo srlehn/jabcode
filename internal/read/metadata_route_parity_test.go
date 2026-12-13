@@ -87,11 +87,12 @@ func testMetadataErrorReadsAlikeOnBothRoutes(t *testing.T, format wire.Encoding)
 		t.Run(c.name, func(t *testing.T) {
 			img := metadataParityImage(rendered, c.matrix)
 			detect.SetGPURoutesDisabled(true)
-			cpu, cpuRoute, cpuErr := DecodeWithRouteCapabilities(img, compiledCapabilities())
+			cpuMessage, cpuRoute, cpuErr := DecodeMessageWithRouteCapabilities(img, compiledCapabilities())
 			detect.SetGPURoutesDisabled(false)
 			before := phaseprobe.SnapshotCounts()
-			gpu, gpuRoute, gpuErr := DecodeWithRouteCapabilities(img, compiledCapabilities())
+			gpuMessage, gpuRoute, gpuErr := DecodeMessageWithRouteCapabilities(img, compiledCapabilities())
 			after := phaseprobe.SnapshotCounts()
+			cpu, gpu := messageTransmission(cpuMessage), messageTransmission(gpuMessage)
 			if after["upload.frame_base"].Ops == before["upload.frame_base"].Ops {
 				t.Fatal("the GPU decode did not take the device route")
 			}

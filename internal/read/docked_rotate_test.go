@@ -33,7 +33,8 @@ func TestDockedSecondaryDecodesAtArbitraryAngles(t *testing.T) {
 	want := string(isoPayload(payload))
 	var settled []float64
 	for _, deg := range []float64{0, 10, 20, 25, 30, 40, 45, 50, 60, 70, 80} {
-		got, report, err := DecodeWithRouteCapabilities(testutil.RotateImage(img, deg), wire.ISO23634.Mask())
+		message, report, err := DecodeMessageWithRouteCapabilities(testutil.RotateImage(img, deg), wire.ISO23634.Mask())
+		got := messageTransmission(message)
 		if err != nil {
 			t.Errorf("deg=%3.0f: %v", deg, err)
 			continue
