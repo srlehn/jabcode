@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -175,6 +176,39 @@ func TestParseEncodeProfile(t *testing.T) {
 	}
 	if _, err := parseEncodeProfile("iso,hc"); err == nil {
 		t.Error("parseEncodeProfile accepted a list")
+	}
+}
+
+// A symbol entry's level is optional and an omitted one is level 0, on the
+// primary and on a secondary alike, in a spec that mixes both forms.
+func TestEncodeSymbolsOptionalECC(t *testing.T) {
+	dir := t.TempDir()
+	encodeTo := func(spec string) []byte {
+		t.Helper()
+		path := filepath.Join(dir, "code.png")
+		if err := runEncode([]string{"-i", "optional level", "-s", spec, "-o", path}); err != nil {
+			t.Fatalf("encode -s %s: %v", spec, err)
+		}
+		code, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		return code
+	}
+	for _, pair := range [][2]string{
+		{"0:4x4,2:4x4:5", "0:4x4:0,2:4x4:5"},
+		{"0:4x4:5,2:4x4", "0:4x4:5,2:4x4:0"},
+	} {
+		if !bytes.Equal(encodeTo(pair[0]), encodeTo(pair[1])) {
+			t.Errorf("-s %s encodes differently from -s %s", pair[0], pair[1])
+		}
+	}
+	for _, spec := range []string{"0", "0:4x4:0:1", "0:4x4:", "0:4x4:x", "0:4x4,"} {
+		err := runEncode([]string{"-i", "x", "-s", spec, "-o", filepath.Join(dir, "bad.png")})
+		var usage usageError
+		if !errors.As(err, &usage) {
+			t.Errorf("-s %q: got %v, want a usage error", spec, err)
+		}
 	}
 }
 

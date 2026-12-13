@@ -99,7 +99,7 @@ func runEncode(args []string) error {
 	fs.IntVarP(&colors, "colors", "c", 8, "number of module colors")
 	fs.IntVarP(&moduleSize, "module-size", "m", 12, "module size in pixels")
 	fs.IntVarP(&eccLevel, "ecc-level", "e", 0, "error correction level, 0 selects the default")
-	fs.StringVarP(&symbols, "symbols", "s", "", "multi-symbol spec: pos:WxH:ecc[,pos:WxH:ecc...]")
+	fs.StringVarP(&symbols, "symbols", "s", "", "multi-symbol spec: pos:WxH[:ecc][,pos:WxH[:ecc]...]")
 	fs.StringVar(&profileName, profileFlagName, "iso", "output profile")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -161,7 +161,7 @@ default encoder: ISO/IEC 23634
 examples:
   printf hello | jabcode encode -o hello.png
   jabcode encode -i hello -o hello.png
-  jabcode encode -s 0:4x4:0,2:4x4:0 -o cascade.png < payload.bin
+  jabcode encode -s 0:4x4,2:4x4 -o cascade.png < payload.bin
 
 flags:
   -i, --input string        literal input text; omit it to read stdin
@@ -170,7 +170,8 @@ flags:
                             default: iso
 %s  -m, --module-size px      module size in pixels, default 12
   -e, --ecc-level n         error correction level, 0 selects the default
-  -s, --symbols spec        pos:WxH:ecc[,pos:WxH:ecc...]
+  -s, --symbols spec        pos:WxH[:ecc][,pos:WxH[:ecc]...]; an omitted
+                            ecc is 0
   -h, --help                show help
 `, profileChoices(encodeProfiles), encodeColorsUsage)
 }
@@ -235,8 +236,8 @@ func parseSymbols(spec string) ([]int, []image.Point, []int, error) {
 			return nil, nil, nil, fmt.Errorf("empty symbol entry")
 		}
 		fields := strings.Split(entry, ":")
-		if len(fields) != 3 {
-			return nil, nil, nil, fmt.Errorf("invalid symbol %q, want pos:WxH:ecc", entry)
+		if len(fields) != 2 && len(fields) != 3 {
+			return nil, nil, nil, fmt.Errorf("invalid symbol %q, want pos:WxH[:ecc]", entry)
 		}
 		var err error
 		pos[i], err = parseIntField(fields[0], "position")
@@ -256,9 +257,12 @@ func parseSymbols(spec string) ([]int, []image.Point, []int, error) {
 			return nil, nil, nil, err
 		}
 		vers[i] = image.Pt(w, h)
-		ecc[i], err = parseIntField(fields[2], "ecc")
-		if err != nil {
-			return nil, nil, nil, err
+		// An omitted level stays 0, the same request as an explicit :0.
+		if len(fields) == 3 {
+			ecc[i], err = parseIntField(fields[2], "ecc")
+			if err != nil {
+				return nil, nil, nil, err
+			}
 		}
 	}
 	return pos, vers, ecc, nil

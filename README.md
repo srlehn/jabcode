@@ -186,10 +186,11 @@ second decode pipeline:
 jabcode decode --diag --diag-out ./diag-images capture.png > payload.bin
 ```
 
-Multi-symbol encodes use one compact symbol spec per symbol:
+Multi-symbol encodes use one compact symbol spec per symbol,
+`pos:WxH[:ecc]`, where an omitted ECC level is 0:
 
 ```sh
-jabcode encode --symbols 0:4x4:0,2:4x4:0 --output cascade.png < payload.bin
+jabcode encode --symbols 0:4x4,2:4x4 --output cascade.png < payload.bin
 ```
 
 ## Compatibility
