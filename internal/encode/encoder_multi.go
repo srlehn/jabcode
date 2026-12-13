@@ -318,7 +318,14 @@ func (e *encoder) fitDataIntoSymbols(encoded []byte) error {
 	for i := range n {
 		version := image.Pt(spec.SizeToVersion(e.symbols[i].sideSize.X), spec.SizeToVersion(e.symbols[i].sideSize.Y))
 		capacity[i] = e.symbolCapacity(version, i == 0)
-		e.symbols[i].wcwr = [2]int{spec.ECCWeights[e.symbolECCLevels[i]][0], spec.ECCWeights[e.symbolECCLevels[i]][1]}
+		if i > 0 && e.symbolECCLevels[i] == 0 {
+			// A secondary without a level of its own is read with its host's
+			// pair while it carries SE=0, so it is sized with that pair. Hosts
+			// precede their secondaries.
+			e.symbols[i].wcwr = e.symbols[e.symbols[i].host].wcwr
+		} else {
+			e.symbols[i].wcwr = spec.ECCWeights[e.symbolECCLevels[i]]
+		}
 		netCap[i] = netCapacity(capacity[i], e.symbols[i].wcwr[0], e.symbols[i].wcwr[1])
 		totalNetCap += netCap[i]
 	}
@@ -366,6 +373,14 @@ func (e *encoder) fitDataIntoSymbols(encoded []byte) error {
 			optimalECC(capacity[i], sPayloadLength, &e.symbols[i].wcwr)
 			pnLength = netCapacity(capacity[i], e.symbols[i].wcwr[0], e.symbols[i].wcwr[1])
 			e.updateSecondaryMetadataE(e.symbols[i].host, i)
+		} else {
+			// SE=0 tells the reader to apply the host's pair, which optimalECC
+			// may have moved since sizing; encode with exactly that pair.
+			e.symbols[i].wcwr = e.symbols[e.symbols[i].host].wcwr
+			pnLength = netCapacity(capacity[i], e.symbols[i].wcwr[0], e.symbols[i].wcwr[1])
+			if sPayloadLength > pnLength {
+				return errors.New("jabcode: message does not fit into the symbols; use higher versions")
+			}
 		}
 
 		s := &e.symbols[i]

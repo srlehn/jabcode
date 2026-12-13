@@ -106,6 +106,15 @@ func Run(cfg Config, data []byte) (image.Image, error) {
 // Render encodes data like Run but also returns the primary symbol's rendered
 // module matrix, side size and palette.
 func Render(cfg Config, data []byte) (Rendered, error) {
+	e := newEncoder(cfg)
+	if err := e.generate(data); err != nil {
+		return Rendered{}, err
+	}
+	s := &e.symbols[0]
+	return Rendered{Image: e.bitmap, Matrix: s.matrix, SideSize: s.sideSize, Palette: e.palette, Mask: e.mask}, nil
+}
+
+func newEncoder(cfg Config) *encoder {
 	e := &encoder{
 		colors:          cfg.Colors,
 		moduleSize:      cfg.ModuleSize,
@@ -119,11 +128,7 @@ func Render(cfg Config, data []byte) (Rendered, error) {
 		controls:        append([]Control(nil), cfg.Controls...),
 	}
 	e.palette = palette.SetDefaultVariant(e.colors, e.format.Variant())
-	if err := e.generate(data); err != nil {
-		return Rendered{}, err
-	}
-	s := &e.symbols[0]
-	return Rendered{Image: e.bitmap, Matrix: s.matrix, SideSize: s.sideSize, Palette: e.palette, Mask: e.mask}, nil
+	return e
 }
 
 // isDefaultMode reports whether the primary symbol can be encoded without
