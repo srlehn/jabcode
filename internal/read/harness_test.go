@@ -8,9 +8,11 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,7 +31,11 @@ import (
 // Build-tagged so the normal suite never runs it:
 //
 //	go test -tags jabharness -run '^TestHarness/<row>$' -v .
+//
+// JABHARNESS_IMAGES=DIR also writes each row's degraded input to DIR/<row>.png,
+// so the CLI can be run on exactly what the harness decodes.
 func TestHarness(t *testing.T) {
+	imageDir := os.Getenv("JABHARNESS_IMAGES")
 	payloads := [][]byte{
 		[]byte("HARNESS round-trip 0123456789"),
 		[]byte("The quick brown fox jumps over the lazy dog."),
@@ -59,7 +65,11 @@ func TestHarness(t *testing.T) {
 				d, lvl, row := d, lvl, row
 				t.Run(row, func(t *testing.T) {
 					rng := rand.New(rand.NewSource(1))
-					res := runPipeline(d.apply(gt.img, lvl, rng), gt)
+					img := d.apply(gt.img, lvl, rng)
+					if imageDir != "" {
+						writeHarnessImage(t, filepath.Join(imageDir, row+".png"), img)
+					}
+					res := runPipeline(img, gt)
 					ber := "-"
 					if res.berValid {
 						ber = fmt.Sprintf("%.3f", res.ber)
@@ -68,6 +78,17 @@ func TestHarness(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func writeHarnessImage(t *testing.T, path string, img image.Image) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode %s: %v", path, err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
 	}
 }
 
