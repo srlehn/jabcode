@@ -66,7 +66,7 @@ func newSecondaryQueueContext(t *testing.T) (*vulki.Device, *gpuRouteContext) {
 	}
 	if _, err := ctx.resident.foldLocateBatchResident(
 		[]wire.Variant{wire.ISO23634}, []wire.Variant{wire.BSI}, families,
-		nil, ctx.preparer, nil, 0, nil, nil,
+		nil, ctx.preparer, nil, 0, nil, nil, gpuBatchPart{},
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -3,10 +3,14 @@
 package detect
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -82,6 +86,119 @@ func openReplayTestSession(t *testing.T, levels int) (*GPUDecodeSession, image.I
 		t.Fatalf("compile replay kernels: %v", err)
 	}
 	return session, frame
+}
+
+// TestReplayPartsEndWithTheWholeBatch submits a level's batch in parts, from
+// every state of the two splits, on a frame its heads settle, a blank one that
+// needs the retry passes and two whose bottom-right finder is whitened or
+// dimmed, so that its corner is constructed or sought. Each must end with the
+// whole batch's result, byte for byte, and the frames must between them take
+// the paths that settle and the one that needs the passes.
+//
+// A geometry tail does work only beside a constructed corner with ranked
+// alternatives, which no drawn frame gives once the local seek has run, so
+// the tail is also submitted after every head whose passes settled: running
+// the later geometries on the head's state must leave the whole batch's
+// result as well.
+func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
+	session, frame := openReplayTestSession(t, 1)
+	ink := image.Rectangle{Min: frame.Bounds().Max, Max: frame.Bounds().Min}
+	for y := frame.Bounds().Min.Y; y < frame.Bounds().Max.Y; y++ {
+		for x := frame.Bounds().Min.X; x < frame.Bounds().Max.X; x++ {
+			if r, g, b, _ := frame.At(x, y).RGBA(); r&g&b != 0xffff {
+				ink = ink.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	white := image.NewUniform(color.NRGBA{R: 255, G: 255, B: 255, A: 255})
+	blank := image.NewNRGBA(frame.Bounds())
+	draw.Draw(blank, blank.Bounds(), white, image.Point{}, draw.Src)
+	// Nine of the symbol's twelve-pixel modules cover its bottom-right finder.
+	finder := image.Rectangle{Min: ink.Max.Sub(image.Pt(9*12, 9*12)), Max: ink.Max}
+	occluded := image.NewNRGBA(frame.Bounds())
+	draw.Draw(occluded, occluded.Bounds(), frame, image.Point{}, draw.Src)
+	draw.Draw(occluded, finder, white, image.Point{}, draw.Src)
+	dimmed := image.NewNRGBA(frame.Bounds())
+	draw.Draw(dimmed, dimmed.Bounds(), frame, image.Point{}, draw.Src)
+	for y := finder.Min.Y; y < finder.Max.Y; y++ {
+		for x := finder.Min.X; x < finder.Max.X; x++ {
+			c := dimmed.NRGBAAt(x, y)
+			dimmed.SetNRGBA(x, y, color.NRGBA{R: c.R / 2, G: c.G / 2, B: c.B / 2, A: 255})
+		}
+	}
+
+	variants := []wire.Variant{wire.ISO23634}
+	key := gpuReplayKey{level: 0, families: FinderFamilyCurrent.Mask()}
+	paths := map[string]bool{}
+	for _, test := range []struct {
+		name  string
+		frame image.Image
+	}{{"symbol", frame}, {"blank", blank}, {"occluded", occluded}, {"dimmed", dimmed}} {
+		if err := session.ReplaceBase(core.BitmapFromImage(test.frame)); err != nil {
+			t.Fatalf("%s: replace base: %v", test.name, err)
+		}
+		workspace, err := session.enter()
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay, err := session.levelReplay(workspace, key, variants, nil, IntensiveDetect, true)
+		if err != nil {
+			session.leave()
+			t.Fatalf("%s: record: %v", test.name, err)
+		}
+		whole, err := workspace.submitReplayPart(replay, gpuBatchPart{})
+		if err != nil {
+			session.leave()
+			t.Fatalf("%s: whole batch: %v", test.name, err)
+		}
+		whole = bytes.Clone(whole)
+		check := func(path string, out []byte, err error) {
+			t.Helper()
+			if err != nil {
+				t.Errorf("%s: %s: %v", test.name, path, err)
+				return
+			}
+			if !bytes.Equal(out, whole) {
+				at := 0
+				for at < len(whole) && at < len(out) && out[at] == whole[at] {
+					at++
+				}
+				t.Errorf("%s: %s ends with a result unlike the whole batch's from word %d",
+					test.name, path, at/4)
+			}
+		}
+		for _, missed := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+			replay.passHeadMissed, replay.geometryHeadMissed = missed[0], missed[1]
+			var parts []string
+			out, err := replay.readParts(func(part gpuBatchPart) ([]byte, error) {
+				parts = append(parts, part.String())
+				return workspace.submitReplayPart(replay, part)
+			})
+			path := strings.Join(parts, ",")
+			paths[path] = true
+			check(path, out, err)
+		}
+		for _, head := range []gpuBatchPart{
+			{passHead: true, geometryHead: true}, {geometryHead: true},
+		} {
+			out, err := workspace.submitReplayPart(replay, head)
+			if err != nil {
+				t.Errorf("%s: %s: %v", test.name, head, err)
+				continue
+			}
+			if head.passHead && !gpuBatchPassesSettled(out) {
+				continue
+			}
+			out, err = workspace.submitReplayPart(replay, gpuBatchPart{geometryTail: true})
+			check(head.String()+",geometry-tail", out, err)
+		}
+		session.leave()
+	}
+	for _, path := range []string{"heads", "heads,geometry-head"} {
+		if !paths[path] {
+			t.Errorf("no frame took %s, only %v", path, slices.Sorted(maps.Keys(paths)))
+		}
+	}
 }
 
 // TestPreparedLevelReplayIsTheOneTheFrameReplays prepares a level's batch

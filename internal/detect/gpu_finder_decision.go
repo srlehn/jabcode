@@ -502,7 +502,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResidentInto(
 		return fmt.Errorf("jabcode: resident GPU pyramid batch needs the caller's recorder and result buffer")
 	}
 	_, err := resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, preparer, destination, offset, into, nil,
+		variants, secondVariants, families, quit, preparer, destination, offset, into, nil, gpuBatchPart{},
 	)
 	return err
 }
@@ -557,7 +557,8 @@ func (resident *gpuResidentBinarizer) settleFoldLocateBatchLocked(ok bool) {
 // when its type counts do not call for one, while the retained consistency
 // decision suppresses each later retry scan, chain and fold. Every retained
 // geometry and wire interpretation then reaches primary admission before one
-// fixed result batch crosses to the host.
+// fixed result batch crosses to the host. part selects what of that a
+// recording holds; every part ends with the same result download.
 func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	variants []wire.Variant,
 	secondVariants []wire.Variant,
@@ -568,6 +569,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	offset uint64,
 	into *vulki.Recorder,
 	capture *gpuPassCapture,
+	part gpuBatchPart,
 ) ([]byte, error) {
 	// A batch without the current family traverses the second family alone:
 	// the historical pass that runs only after the current pyramid failed.
@@ -629,6 +631,10 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 	second := bsiFamilyFinderEnabled && families.Has(FinderFamilyBSI)
 	if len(secondVariants) != 0 && !second {
 		return nil, fmt.Errorf("jabcode: resident GPU second-family variants require their finder family")
+	}
+	if part != (gpuBatchPart{}) && (!current || second || destination != nil || capture != nil ||
+		part.geometryTail && (part.passHead || part.geometryHead)) {
+		return nil, fmt.Errorf("jabcode: only a current-family replay is recorded in parts")
 	}
 	if err := resident.ensureFinderDirectionalControlLocked(); err != nil {
 		return nil, err
@@ -750,44 +756,48 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		defer recorder.Close()
 	}
 	timer := newGPUStageTimer(recorder)
-	if err := timer.startf("reset"); err != nil {
-		return nil, err
-	}
-	resetPools := make([]*vulki.Buffer, 0, 2*len(lanes))
-	for _, lane := range lanes {
-		for _, buffer := range []*vulki.Buffer{
-			lane.familyPoolRecord,
-			lane.contextualPoolRecord,
-		} {
-			if err := recorder.Fill(buffer, 0, buffer.Size(), 0); err != nil {
-				return nil, fmt.Errorf("jabcode: clear resident GPU locate accumulation: %w", err)
+	// A geometry tail continues from the state its head left: what the reset
+	// clears, the head's passes and first geometry have filled.
+	if !part.geometryTail {
+		if err := timer.startf("reset"); err != nil {
+			return nil, err
+		}
+		resetPools := make([]*vulki.Buffer, 0, 2*len(lanes))
+		for _, lane := range lanes {
+			for _, buffer := range []*vulki.Buffer{
+				lane.familyPoolRecord,
+				lane.contextualPoolRecord,
+			} {
+				if err := recorder.Fill(buffer, 0, buffer.Size(), 0); err != nil {
+					return nil, fmt.Errorf("jabcode: clear resident GPU locate accumulation: %w", err)
+				}
+				resetPools = append(resetPools, buffer)
 			}
-			resetPools = append(resetPools, buffer)
 		}
-	}
-	if err := recorder.Barrier(resetPools...); err != nil {
-		return nil, fmt.Errorf("jabcode: synchronize resident GPU locate reset: %w", err)
-	}
-	if err := resident.resetFinderLaneDecisions(recorder, lanes); err != nil {
-		return nil, err
-	}
-	// The batch is cleared before the passes rather than after them: the second
-	// family publishes its final decision into this batch before submission.
-	if err := recorder.Fill(
-		resident.primaryResult, 0, gpuPrimaryResultResidentWords*4, 0,
-	); err != nil {
-		return nil, fmt.Errorf("jabcode: clear resident GPU primary result batch: %w", err)
-	}
-	if gpuSecondaryControlWords != 0 {
+		if err := recorder.Barrier(resetPools...); err != nil {
+			return nil, fmt.Errorf("jabcode: synchronize resident GPU locate reset: %w", err)
+		}
+		if err := resident.resetFinderLaneDecisions(recorder, lanes); err != nil {
+			return nil, err
+		}
+		// The batch is cleared before the passes rather than after them: the second
+		// family publishes its final decision into this batch before submission.
 		if err := recorder.Fill(
-			resident.primaryResultControl, uint64(gpuSecondaryControlBase*4),
-			gpuSecondaryControlWords*4, 0,
+			resident.primaryResult, 0, gpuPrimaryResultResidentWords*4, 0,
 		); err != nil {
-			return nil, fmt.Errorf("jabcode: clear resident GPU secondary control: %w", err)
+			return nil, fmt.Errorf("jabcode: clear resident GPU primary result batch: %w", err)
 		}
-	}
-	if err := recorder.Barrier(resident.primaryResult, resident.primaryResultControl); err != nil {
-		return nil, fmt.Errorf("jabcode: synchronize resident GPU primary result batch: %w", err)
+		if gpuSecondaryControlWords != 0 {
+			if err := recorder.Fill(
+				resident.primaryResultControl, uint64(gpuSecondaryControlBase*4),
+				gpuSecondaryControlWords*4, 0,
+			); err != nil {
+				return nil, fmt.Errorf("jabcode: clear resident GPU secondary control: %w", err)
+			}
+		}
+		if err := recorder.Barrier(resident.primaryResult, resident.primaryResultControl); err != nil {
+			return nil, fmt.Errorf("jabcode: synchronize resident GPU primary result batch: %w", err)
+		}
 	}
 	var captureAverageRow func(*vulki.Recorder) error
 	var captureAverageDecision func(*vulki.Recorder) error
@@ -859,13 +869,15 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		)
 	}
 	// A retry pass's stage starts at the filter that prepares its input.
-	if err := timer.startf("pass0"); err != nil {
-		return nil, err
+	if !part.geometryTail {
+		if err := timer.startf("pass0"); err != nil {
+			return nil, err
+		}
+		if err := runPass(0, captureAverageRow, captureAverageDecision); err != nil {
+			return nil, err
+		}
 	}
-	if err := runPass(0, captureAverageRow, captureAverageDecision); err != nil {
-		return nil, err
-	}
-	if preparer != nil {
+	if preparer != nil && !part.passHead && !part.geometryTail {
 		if err := timer.startf("pass1"); err != nil {
 			return nil, err
 		}
@@ -934,25 +946,34 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			}
 		}
 	}
-	if err := timer.startf("metadata_rows"); err != nil {
-		return nil, err
-	}
-	if second {
-		if err := recorder.Copy(
-			resident.primaryResult, uint64(gpuPrimaryResultBSIStatus*4),
-			lanes[len(lanes)-1].decision, 0, gpuPrimaryResultBSIWords*4,
-		); err != nil {
-			return nil, fmt.Errorf("jabcode: publish resident GPU second family decision: %w", err)
+	if !part.geometryTail {
+		if err := timer.startf("metadata_rows"); err != nil {
+			return nil, err
 		}
-		if err := recorder.Barrier(resident.primaryResult); err != nil {
-			return nil, fmt.Errorf("jabcode: synchronize resident GPU second family decision: %w", err)
+		if second {
+			if err := recorder.Copy(
+				resident.primaryResult, uint64(gpuPrimaryResultBSIStatus*4),
+				lanes[len(lanes)-1].decision, 0, gpuPrimaryResultBSIWords*4,
+			); err != nil {
+				return nil, fmt.Errorf("jabcode: publish resident GPU second family decision: %w", err)
+			}
+			if err := recorder.Barrier(resident.primaryResult); err != nil {
+				return nil, fmt.Errorf("jabcode: synchronize resident GPU second family decision: %w", err)
+			}
+		}
+		if err := resident.recordMetadataRows(recorder); err != nil {
+			return nil, err
 		}
 	}
-	if err := resident.recordMetadataRows(recorder); err != nil {
-		return nil, err
+	firstGeometry, lastGeometry := 0, gpuFinderDecisionMaxAlts
+	switch {
+	case part.geometryHead:
+		lastGeometry = 0
+	case part.geometryTail:
+		firstGeometry = 1
 	}
 	// The current primaries exist only where the current family is weighed.
-	for geometry := 0; current && geometry <= gpuFinderDecisionMaxAlts; geometry++ {
+	for geometry := firstGeometry; current && geometry <= lastGeometry; geometry++ {
 		if quit != nil && quit() {
 			return nil, fmt.Errorf("jabcode: GPU primary batch was cancelled while recording geometry")
 		}

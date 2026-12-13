@@ -2203,7 +2203,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 		detector.diagPictures = diagnose.Pictures
 	}
 	out, err := ctx.resident.foldLocateBatchResident(
-		variants, secondVariants, families, quit, ctx.preparer, nil, 0, nil, capture,
+		variants, secondVariants, families, quit, ctx.preparer, nil, 0, nil, capture, gpuBatchPart{},
 	)
 	if err != nil {
 		return nil, batch, diag, nil, err

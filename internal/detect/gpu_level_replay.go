@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,20 +19,146 @@ import (
 // keeps the context it was recorded against, and the binding sets the fold
 // made for it, for as long as it lives: every submission reads and writes the
 // same resident buffers, and only the frame in the ladder changes.
+//
+// A current-family batch is recorded in parts, so that a frame its first
+// finder pass and first geometry settle does not pay for the retry passes and
+// later geometries the device would run with no work; see readParts. Its
+// parts and the misses that choose between them belong to the one caller
+// submitting the replay.
 type gpuLevelReplay struct {
 	ctx            *gpuRouteContext
-	recording      *vulki.Recording
-	temporaries    []func()
-	out            []byte
+	parts          map[gpuBatchPart]*gpuReplayPart
+	level          int
 	width, height  int
 	mode           int
 	variants       []wire.Variant
 	secondVariants []wire.Variant
 	families       FinderFamilySet
+	// passHeadMissed and geometryHeadMissed are set once a frame needed the
+	// retry passes or the later geometries behind its head.
+	passHeadMissed, geometryHeadMissed bool
 	// demanded is set once a frame has asked for the recording. Until then it
 	// was only recorded ahead, and gives way to one a frame does ask for.
 	// Guarded by the session's primaryMu.
 	demanded bool
+}
+
+// gpuReplayPart is one recorded part of a level batch and the result its
+// download fills on every submission.
+type gpuReplayPart struct {
+	recording   *vulki.Recording
+	temporaries []func()
+	out         []byte
+}
+
+// gpuBatchPart is what of a level batch one recording holds. The zero value is
+// the whole batch.
+type gpuBatchPart struct {
+	// passHead leaves out the retry passes after the first finder pass.
+	passHead bool
+	// geometryHead leaves out the geometries after the first.
+	geometryHead bool
+	// geometryTail holds the geometries after the first alone. It continues
+	// from what a geometry head left on the device, so it binarizes nothing,
+	// clears nothing and runs no pass.
+	geometryTail bool
+}
+
+func (part gpuBatchPart) String() string {
+	switch part {
+	case gpuBatchPart{}:
+		return "whole"
+	case gpuBatchPart{passHead: true, geometryHead: true}:
+		return "heads"
+	case gpuBatchPart{passHead: true}:
+		return "pass-head"
+	case gpuBatchPart{geometryHead: true}:
+		return "geometry-head"
+	default:
+		return "geometry-tail"
+	}
+}
+
+// splits reports whether the batch is recorded in parts. The historical
+// families' batch is not: its geometries feed the secondary queue, which a
+// head would have to leave out as well.
+func (replay *gpuLevelReplay) splits() bool {
+	return replay.families == FinderFamilyCurrent.Mask() && len(replay.secondVariants) == 0
+}
+
+// firstPart is the part a frame submits first: both heads, less the ones a
+// frame has needed the rest of.
+func (replay *gpuLevelReplay) firstPart() gpuBatchPart {
+	if !replay.splits() {
+		return gpuBatchPart{}
+	}
+	return gpuBatchPart{passHead: !replay.passHeadMissed, geometryHead: !replay.geometryHeadMissed}
+}
+
+// readParts submits the parts of the batch a frame needs and returns the result
+// of the last. A head's result is the whole batch's only where the device
+// would have run the part it leaves out without work. Otherwise that part
+// follows against the same resident state, one more submission and download,
+// and from then on is submitted with its head.
+//
+// The retry passes come before the first geometry, so a pass head that missed
+// is submitted again with the passes: the first geometry it read used a quad
+// the passes could still replace.
+func (replay *gpuLevelReplay) readParts(submit func(gpuBatchPart) ([]byte, error)) ([]byte, error) {
+	part := replay.firstPart()
+	out, err := submit(part)
+	if err != nil {
+		return nil, err
+	}
+	if part.passHead && !gpuBatchPassesSettled(out) {
+		replay.passHeadMissed = true
+		part.passHead = false
+		if out, err = submit(part); err != nil {
+			return nil, err
+		}
+	}
+	if part.geometryHead && !gpuBatchGeometriesSettled(out) {
+		replay.geometryHeadMissed = true
+		return submit(gpuBatchPart{geometryTail: true})
+	}
+	return out, nil
+}
+
+// gpuBatchPassesSettled reports whether the retry passes after a head's first
+// pass would have run without work. They prepare an image only for a family
+// that has no quad and has not declined, and traverse only for one whose own
+// decision has not stopped its later folds, which a consistent quad and a
+// decline both do. The batch status the result carries is the decision as the
+// first pass left it.
+func gpuBatchPassesSettled(out []byte) bool {
+	have, consistent, declined, ok := gpuBatchDecision(out)
+	return ok && (declined != 0 || have != 0 && consistent != 0)
+}
+
+// gpuBatchGeometriesSettled reports whether the geometries after the first
+// would have sampled nothing. Each reads one alternative to a constructed
+// corner, and a decision without a quad, a declined one or one without
+// alternatives has none.
+func gpuBatchGeometriesSettled(out []byte) bool {
+	have, _, declined, ok := gpuBatchDecision(out)
+	if !ok {
+		return false
+	}
+	alternatives := binary.LittleEndian.Uint32(
+		out[(gpuPrimaryResultBatchStatus+gpuFinderDecisionAlternatives)*4:],
+	)
+	return have == 0 || declined != 0 || alternatives == 0
+}
+
+func gpuBatchDecision(out []byte) (have, consistent, declined uint32, ok bool) {
+	if len(out) < (gpuPrimaryResultBatchStatus+gpuFinderDecisionMode)*4 {
+		return 0, 0, 0, false
+	}
+	word := func(index int) uint32 {
+		return binary.LittleEndian.Uint32(out[(gpuPrimaryResultBatchStatus+index)*4:])
+	}
+	return word(gpuFinderDecisionHave), word(gpuFinderDecisionConsistent),
+		word(gpuFinderDecisionDeclined), true
 }
 
 // gpuReplayRecording is a recording under way: done closes when it ends, and
@@ -65,21 +192,27 @@ func (replay *gpuLevelReplay) close(pool *gpuRouteContextPool) error {
 
 // closeRecording releases everything but the context, which stays pinned.
 func (replay *gpuLevelReplay) closeRecording() error {
-	err := replay.recording.Close()
-	for _, release := range replay.temporaries {
-		release()
+	var errs []error
+	for _, part := range replay.parts {
+		errs = append(errs, part.recording.Close())
+		for _, release := range part.temporaries {
+			release()
+		}
 	}
-	return err
+	return errors.Join(errs...)
 }
 
 // ReplayLevelBatch is DecodeLevelCurrentBatch for a stream of frames of one
-// geometry. The first call for a level records its batch into a reusable
-// recording unless PrepareLevelReplay already has; every call submits that
-// recording against the frame ReplaceBase last uploaded and reads the batch it
-// downloads. The context it was recorded against stays with the session until
-// Close or a call with other variants, so a frame pays for the device work and
-// not for recording it. Where the device has no room for the recording, the
-// ones PrepareLevelReplay made and no frame has read give up theirs.
+// geometry. The first call for a level records its batch into reusable
+// recordings unless PrepareLevelReplay already has; every call submits them
+// against the frame ReplaceBase last uploaded and reads the batch they
+// download, which is the whole batch's result. A current-family frame that
+// needs its retry passes or later geometries pays one more submission and
+// download for each. The context it was recorded against stays with the
+// session until Close or a call with other variants, so a frame pays for the
+// device work and not for recording it. Where the device has no room for the
+// recording, the ones PrepareLevelReplay made and no frame has read give up
+// theirs.
 //
 // The returned detector is the frame's and is valid until the next call; the
 // release does nothing and is returned for the shape of the ordinary batch.
@@ -103,14 +236,9 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 	if err != nil {
 		return nil, PrimaryBatch{}, nil, err
 	}
-	resident := replay.ctx.resident
-	phaseprobe.Markf("level.replay.submit.start", "level=%d", level)
-	submission, err := replay.recording.Submit()
-	if err == nil {
-		err = submission.Wait()
-	}
-	phaseprobe.Markf("level.replay.submit.end", "level=%d error=%t", level, err != nil)
-	resident.settleFoldLocateBatch(err == nil)
+	out, err := replay.readParts(func(part gpuBatchPart) ([]byte, error) {
+		return workspace.submitReplayPart(replay, part)
+	})
 	if err != nil {
 		// A failed submission leaves the resident caches in an unknown state,
 		// which the recording assumed, so it goes and the level records anew.
@@ -122,15 +250,13 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 			replay.close(workspace.contexts),
 		)
 	}
-	publishGPUStages(submission, replay.recording, "replay level=%d families=%d", level, families)
-	phaseprobe.Count("download.primary_result_batch", len(replay.out))
 	batch, _, err := replay.ctx.parseLevelBatch(
-		level, replay.out, variants, secondVariants, families,
+		level, out, variants, secondVariants, families,
 	)
 	if err != nil {
 		return nil, PrimaryBatch{}, nil, err
 	}
-	channels, materialize := resident.LazyChannels(replay.width, replay.height)
+	channels, materialize := replay.ctx.resident.LazyChannels(replay.width, replay.height)
 	detector := replay.ctx.newResidentDetector(
 		replay.width, replay.height, mode, nil, channels, materialize,
 	)
@@ -300,17 +426,17 @@ func (session *GPUDecodeSession) yieldRecordedAhead(pool *gpuRouteContextPool) b
 	return true
 }
 
-// recordLevelReplay leases a context for a level and records its batch into a
-// reusable recording, which keeps the lease pinned. The lease is pinned from
-// the start: recording runs nothing on the ladder, so a ReplaceBase need not
-// wait for a recording made beside the stream's frames.
+// recordLevelReplay leases a context for a level and records the part of its
+// batch a frame submits first, which keeps the lease pinned. The lease is
+// pinned from the start: recording runs nothing on the ladder, so a
+// ReplaceBase need not wait for a recording made beside the stream's frames.
 func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 	level int,
 	variants []wire.Variant,
 	secondVariants []wire.Variant,
 	families FinderFamilySet,
 	mode int,
-) (replay *gpuLevelReplay, err error) {
+) (*gpuLevelReplay, error) {
 	retained := workspace.ladder.levels[level]
 	// A stream holds one pinned context per level it replays, so waiting for a
 	// lease could wait on its own.
@@ -319,50 +445,97 @@ func (workspace *gpuDecodeWorkspace) recordLevelReplay(
 		return nil, err
 	}
 	workspace.contexts.pin()
-	recorder, err := workspace.ladder.device.NewReusableRecorder()
-	if err != nil {
-		workspace.contexts.unpin(ctx)
-		return nil, fmt.Errorf("jabcode: create GPU level %d replay recorder: %w", level, err)
-	}
-	fail := func(err error) (*gpuLevelReplay, error) {
-		_ = recorder.Close()
-		for _, release := range ctx.resident.takeFoldTemporaries() {
-			release()
-		}
-		ctx.resident.settleFoldLocateBatch(false)
-		workspace.contexts.unpin(ctx)
-		return nil, err
-	}
-	if err := ctx.resident.settleReplayCaches(); err != nil {
-		return fail(err)
-	}
-	if _, err := ctx.recordPrimaryBatchDetector(
-		retained, mode, families, nil, false, recorder,
-	); err != nil {
-		return fail(err)
-	}
-	out, err := ctx.resident.foldLocateBatchResident(
-		variants, secondVariants, families, nil, ctx.preparer, nil, 0, recorder, nil,
-	)
-	if err != nil {
-		return fail(err)
-	}
-	recording, err := recorder.Seal()
-	if err != nil {
-		return fail(fmt.Errorf("jabcode: seal GPU level %d replay: %w", level, err))
-	}
-	return &gpuLevelReplay{
+	replay := &gpuLevelReplay{
 		ctx:            ctx,
-		recording:      recording,
-		temporaries:    ctx.resident.takeFoldTemporaries(),
-		out:            out,
+		parts:          make(map[gpuBatchPart]*gpuReplayPart),
+		level:          level,
 		width:          retained.width,
 		height:         retained.height,
 		mode:           mode,
 		variants:       slices.Clone(variants),
 		secondVariants: slices.Clone(secondVariants),
 		families:       families,
-	}, nil
+	}
+	if _, err := workspace.replayPart(replay, replay.firstPart()); err != nil {
+		workspace.contexts.unpin(ctx)
+		return nil, err
+	}
+	return replay, nil
+}
+
+// replayPart returns a part of the replay's batch, recording it into a reusable
+// recording the first time a frame needs it.
+func (workspace *gpuDecodeWorkspace) replayPart(
+	replay *gpuLevelReplay, part gpuBatchPart,
+) (*gpuReplayPart, error) {
+	if recorded := replay.parts[part]; recorded != nil {
+		return recorded, nil
+	}
+	ctx := replay.ctx
+	recorder, err := workspace.ladder.device.NewReusableRecorder()
+	if err != nil {
+		return nil, fmt.Errorf("jabcode: create GPU level %d replay recorder: %w", replay.level, err)
+	}
+	fail := func(err error) (*gpuReplayPart, error) {
+		_ = recorder.Close()
+		for _, release := range ctx.resident.takeFoldTemporaries() {
+			release()
+		}
+		ctx.resident.settleFoldLocateBatch(false)
+		return nil, err
+	}
+	if err := ctx.resident.settleReplayCaches(); err != nil {
+		return fail(err)
+	}
+	if !part.geometryTail {
+		if _, err := ctx.recordPrimaryBatchDetector(
+			workspace.ladder.levels[replay.level], replay.mode, replay.families, nil, false, recorder,
+		); err != nil {
+			return fail(err)
+		}
+	}
+	out, err := ctx.resident.foldLocateBatchResident(
+		replay.variants, replay.secondVariants, replay.families, nil, ctx.preparer, nil, 0, recorder, nil, part,
+	)
+	if err != nil {
+		return fail(err)
+	}
+	recording, err := recorder.Seal()
+	if err != nil {
+		return fail(fmt.Errorf("jabcode: seal GPU level %d replay: %w", replay.level, err))
+	}
+	recorded := &gpuReplayPart{
+		recording:   recording,
+		temporaries: ctx.resident.takeFoldTemporaries(),
+		out:         out,
+	}
+	replay.parts[part] = recorded
+	return recorded, nil
+}
+
+// submitReplayPart submits one part of a replay against the frame ReplaceBase
+// last uploaded and returns the result it downloaded.
+func (workspace *gpuDecodeWorkspace) submitReplayPart(
+	replay *gpuLevelReplay, part gpuBatchPart,
+) ([]byte, error) {
+	recorded, err := workspace.replayPart(replay, part)
+	if err != nil {
+		return nil, err
+	}
+	phaseprobe.Markf("level.replay.submit.start", "level=%d part=%s", replay.level, part)
+	submission, err := recorded.recording.Submit()
+	if err == nil {
+		err = submission.Wait()
+	}
+	phaseprobe.Markf("level.replay.submit.end", "level=%d part=%s error=%t", replay.level, part, err != nil)
+	replay.ctx.resident.settleFoldLocateBatch(err == nil)
+	if err != nil {
+		return nil, err
+	}
+	publishGPUStages(submission, recorded.recording,
+		"replay level=%d part=%s families=%d", replay.level, part, replay.families)
+	phaseprobe.Count("download.primary_result_batch", len(recorded.out))
+	return recorded.out, nil
 }
 
 // settleReplayCaches clears the payload caches and builds the metadata rows in

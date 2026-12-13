@@ -89,15 +89,18 @@ func TestGPUBatchesReportTheirStages(t *testing.T) {
 		t.Fatalf("an ordinary read reported stages: %+v", got)
 	}
 	got := run(true)
+	// The blank frame locates nothing, so the current replay's heads are
+	// followed by the retry passes.
 	want := map[string]string{
-		"replay level=0 families=1":  "binarize",
-		"pyramid level=0 families=1": "binarize",
+		"replay level=0 part=heads families=1":         "binarize",
+		"replay level=0 part=geometry-head families=1": "binarize",
+		"pyramid level=0 families=1":                   "binarize",
 	}
 	if len(historical) == 0 {
 		want["level families=1"] = "reset"
 	} else {
 		want["level families=3"] = "reset"
-		want["replay level=0 families=2"] = "binarize"
+		want["replay level=0 part=whole families=2"] = "binarize"
 	}
 	for label, first := range want {
 		if len(got[label]) != 1 {
