@@ -7,6 +7,8 @@ import (
 )
 
 // Message is the mode decoder's paired raw-data and reader-transmission result.
+// A message a read returns belongs to its caller: a route that keeps one keeps
+// a clone.
 type Message = decode.Message
 
 func messageTransmission(message *Message) []byte {

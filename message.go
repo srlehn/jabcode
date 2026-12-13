@@ -52,13 +52,15 @@ func DecodeMessage(img image.Image) (Message, error) {
 	})
 }
 
+// publicMessage hands the read's slices over without copying them: a message
+// a read returns is already the caller's.
 func publicMessage(message *read.Message) Message {
 	if message == nil {
 		return Message{}
 	}
 	result := Message{
-		Data:               append([]byte(nil), message.Data...),
-		ReaderTransmission: append([]byte(nil), message.ReaderTransmission...),
+		Data:               message.Data,
+		ReaderTransmission: message.ReaderTransmission,
 		Controls:           make([]MessageControl, len(message.Controls)),
 	}
 	for i, control := range message.Controls {
