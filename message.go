@@ -8,26 +8,23 @@ import (
 )
 
 // MessageControlKind identifies a structured message control that is not a
-// literal byte in Message.Data.
-type MessageControlKind uint8
+// literal byte in Message.Data. It is the decoder's own type, so a decoded
+// message reaches the caller without conversion.
+type MessageControlKind = decode.MessageControlKind
 
 const (
-	MessageControlECI MessageControlKind = iota + 1
-	MessageControlFNC1Start
-	MessageControlFNC1Separator
-	MessageControlFNC1End
-	MessageControlISO15434Start
-	MessageControlISO15434End
+	MessageControlECI           = decode.MessageControlECI
+	MessageControlFNC1Start     = decode.MessageControlFNC1Start
+	MessageControlFNC1Separator = decode.MessageControlFNC1Separator
+	MessageControlFNC1End       = decode.MessageControlFNC1End
+	MessageControlISO15434Start = decode.MessageControlISO15434Start
+	MessageControlISO15434End   = decode.MessageControlISO15434End
 )
 
-// MessageControl records a control at an offset in Message.Data. Assignment is
-// set only for MessageControlECI. A FNC1 separator's offset points at the GS
-// byte inserted into Data.
-type MessageControl struct {
-	Kind       MessageControlKind
-	Offset     int
-	Assignment int
-}
+// MessageControl records a control at an offset in Message.Data: Kind, Offset
+// and Assignment, which is set only for MessageControlECI. A FNC1 separator's
+// offset points at the GS byte inserted into Data.
+type MessageControl = decode.MessageControl
 
 // Message contains raw decoded data and the standards-facing reader
 // transmission produced from the same corrected message bits. Data excludes
@@ -52,41 +49,15 @@ func DecodeMessage(img image.Image) (Message, error) {
 	})
 }
 
-// publicMessage hands the read's slices over without copying them: a message
-// a read returns is already the caller's.
+// publicMessage hands the read's slices over without copying or converting
+// them: a message a read returns is already the caller's.
 func publicMessage(message *read.Message) Message {
 	if message == nil {
 		return Message{}
 	}
-	result := Message{
+	return Message{
 		Data:               message.Data,
 		ReaderTransmission: message.ReaderTransmission,
-		Controls:           make([]MessageControl, len(message.Controls)),
-	}
-	for i, control := range message.Controls {
-		result.Controls[i] = MessageControl{
-			Kind: publicMessageControlKind(control.Kind), Offset: control.Offset,
-			Assignment: control.Assignment,
-		}
-	}
-	return result
-}
-
-func publicMessageControlKind(kind decode.MessageControlKind) MessageControlKind {
-	switch kind {
-	case decode.MessageControlECI:
-		return MessageControlECI
-	case decode.MessageControlFNC1Start:
-		return MessageControlFNC1Start
-	case decode.MessageControlFNC1Separator:
-		return MessageControlFNC1Separator
-	case decode.MessageControlFNC1End:
-		return MessageControlFNC1End
-	case decode.MessageControlISO15434Start:
-		return MessageControlISO15434Start
-	case decode.MessageControlISO15434End:
-		return MessageControlISO15434End
-	default:
-		return 0
+		Controls:           message.Controls,
 	}
 }
