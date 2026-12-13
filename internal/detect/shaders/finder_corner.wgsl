@@ -29,6 +29,12 @@
 // There are no early returns. Every path runs to the same barriers, because a
 // lane that left before one would leave the rest waiting on it.
 
+override MIN_SIDE: u32;
+override MAX_SIDE: u32;
+override SOURCE_FOUND: u32;
+override SOURCE_CONSTRUCTED: u32;
+override SOURCE_POOLED: u32;
+
 const WORKGROUP: u32 = 256u;
 
 const PAT_WORDS: u32 = 6u;

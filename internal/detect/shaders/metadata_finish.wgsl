@@ -7,6 +7,13 @@
 // the payload correction rather than with the result, so no later fusion could
 // absorb it.
 
+override ERROR_CORRECTION_BITS: u32;
+override MIN_COL_WEIGHT: u32;
+override MIN_ROW_WEIGHT: u32;
+override METADATA_PARAM_MAX_ROW_WEIGHT: u32;
+override EVIDENCE_INITIAL: u32;
+override EVIDENCE_CORRECTIONS: u32;
+
 const STATUS_OK: u32 = 0u;
 // The declared side does not match the grid the sampler produced, or the ECC
 // weights are not ordered or exceed what the profile's reader accepts. The host

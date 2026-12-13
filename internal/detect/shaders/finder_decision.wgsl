@@ -4,6 +4,9 @@
 // Invalid resident evidence declines the whole device batch: continuing with
 // an earlier fallback would hide the CPU work needed to answer that direction.
 
+override SOURCE_FOUND: u32;
+override SOURCE_CONSTRUCTED: u32;
+
 const PAT_WORDS: u32 = 6u;
 const PAT_X: u32 = 2u;
 const PAT_Y: u32 = 3u;

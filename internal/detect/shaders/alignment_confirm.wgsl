@@ -4,6 +4,12 @@
 // search after X is known, and leaves the confirmed versions resident for grid
 // preparation.
 
+override SIDE_BASE: u32;
+override SIDE_STEP: u32;
+override MIN_SIDE_VERSION: u32;
+override MAX_SIDE_VERSION: u32;
+override FIRST_ALIGNMENT_VERSION: u32;
+
 const PARAM_NAPX: u32 = 2u;
 const PARAM_NAPY: u32 = 3u;
 const PARAM_MODE: u32 = 4u;

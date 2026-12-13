@@ -8,6 +8,10 @@
 // their pending flags, while rejection marks every LDPC block failed so the
 // existing compact correction result carries the answer back.
 
+override ADMIT_MIN_CHECKED_PATTERNS: u32;
+override ADMIT_FIXED_AGREEMENT_NUMERATOR: u32;
+override ADMIT_FIXED_AGREEMENT_DENOMINATOR: u32;
+
 const GRID_MODULES: u32 = 1u;
 const WORKGROUP: u32 = 256u;
 const DISTANCE_TO_BORDER: i32 = 4;

@@ -2,6 +2,9 @@
 // the record stays on the device and the metadata walk remains the one owner of
 // the selected colour mode, ECC pair and palette.
 
+override ADMIT_MAX_PALETTE_RATIO: f32;
+override ADMIT_MIN_PALETTE_SEPARATION: f32;
+
 const WORKGROUP: u32 = 256u;
 
 const STATUS_OK: u32 = 0u;

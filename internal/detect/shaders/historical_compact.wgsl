@@ -6,6 +6,10 @@
 // and ends the section rather than being cut, so the host never takes a
 // verdict from part of the candidates.
 
+override RESULT_HEADER_WORDS: u32;
+override RESULT_PALETTE_WORDS: u32;
+override RESULT_PAYLOAD: u32;
+
 const WORKGROUP: u32 = 256u;
 const RECORDS: u32 = RESULT_SECOND_SLOTS + RESULT_SECONDARY_SLOTS;
 

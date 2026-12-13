@@ -3,6 +3,27 @@
 // that is the useful compute shape; the transfer shape is a compact bitset plus
 // only the metadata fields and palette bytes the host consumes.
 
+override SIDE_BASE: u32;
+override SIDE_STEP: u32;
+override MIN_SIDE_VERSION: u32;
+override MAX_SIDE_VERSION: u32;
+override MIN_SIDE: u32;
+override MAX_PAYLOAD_BITS: u32;
+override MIN_COL_WEIGHT: u32;
+override MAX_BLOCKS: u32;
+override RESULT_MAGIC: u32;
+override RESULT_VERSION: u32;
+override RESULT_HEADER_WORDS: u32;
+override RESULT_PAYLOAD: u32;
+override RESULT_DESCRIPTOR: u32;
+override RESULT_DESCRIPTOR_WORDS: u32;
+override EVIDENCE_INITIAL: u32;
+override EVIDENCE_HARD_RESIDUAL: u32;
+override EVIDENCE_CORRECTIONS: u32;
+override EVIDENCE_SOFT_USED: u32;
+override EVIDENCE_SOFT_RESIDUAL: u32;
+override EVIDENCE_SOFT_ITERATIONS: u32;
+
 const WORKGROUP: u32 = 256u;
 
 const RESULT_META_STATUS: u32 = 2u;

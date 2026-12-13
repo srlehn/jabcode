@@ -16,6 +16,11 @@
 // none of the 25 iterations leaves the workgroup, so the whole correction is
 // one dispatch with no host contact.
 
+override LDPC_PARAM_NO_REPAIR: u32;
+override EVIDENCE_INITIAL: u32;
+override EVIDENCE_HARD_RESIDUAL: u32;
+override EVIDENCE_CORRECTIONS: u32;
+
 // MAX_SUB, from the prelude, bounds a gross sub-block, the trailing one
 // included; the bit-packed arrays round it up to whole words.
 const MAX_SUB_WORDS: u32 = (MAX_SUB + 31u) / 32u;

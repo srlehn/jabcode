@@ -4,6 +4,16 @@
 // control step depend on compiler handling of large shader constant arrays.
 // Only the sampled side and its alignment positions vary per attempt.
 
+override SIDE_BASE: u32;
+override SIDE_STEP: u32;
+override MIN_SIDE_VERSION: u32;
+override MIN_SIDE: u32;
+override MAX_SIDE: u32;
+override METADATA_AP_POS_SLOTS: u32;
+override METADATA_PARAM_WORDS: u32;
+override METADATA_STATIC_AP_NUM_BASE: u32;
+override METADATA_STATIC_AP_POS_BASE: u32;
+
 const PROFILE_COUNT: u32 = 5u;
 const SAMPLE_SIDE_X: u32 = 25u;
 const SAMPLE_SIDE_Y: u32 = 26u;

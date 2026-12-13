@@ -2,6 +2,14 @@
 // Each dispatch advances one dependency boundary around the shared hard LDPC
 // corrector; no sampled module or decoded field crosses to the host.
 
+override MIN_SIDE_VERSION: u32;
+override MAX_SIDE_VERSION: u32;
+override MIN_COL_WEIGHT: u32;
+override MIN_ROW_WEIGHT: u32;
+override BSI_MAX_ROW_WEIGHT: u32;
+override EVIDENCE_INITIAL: u32;
+override EVIDENCE_CORRECTIONS: u32;
+
 const PROFILE_BSI: u32 = 3u;
 const METADATA_BATCH_FLAG: u32 = 0x10000u;
 const METADATA_SECONDARY_FLAG: u32 = 0x20000u;

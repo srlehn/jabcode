@@ -2,6 +2,11 @@
 // shape. The current sample chooses the wire family and metadata control word 7
 // chooses Part I or Part II, so neither rows nor parameters cross from the host.
 
+override LDPC_PARAM_NO_REPAIR: u32;
+override METADATA_PARAM_NO_REPAIR: u32;
+override METADATA_REPAIR_PARTS: u32;
+override METADATA_REPAIR_COLOR_SLOTS: u32;
+
 const PROFILE_CURRENT_C: u32 = 2u;
 const PROFILE_BSI: u32 = 3u;
 const PROFILE_PRE_V2_C: u32 = 4u;

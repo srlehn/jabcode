@@ -2,6 +2,14 @@
 // near alignment-pattern predictions. All queue cursors and symbol mappings
 // remain in resident control memory across the fixed command graph.
 
+override MIN_SIDE_VERSION: u32;
+override MAX_SIDE_VERSION: u32;
+override MIN_COL_WEIGHT: u32;
+override RESULT_MAGIC: u32;
+override RESULT_VERSION: u32;
+override RESULT_HEADER_WORDS: u32;
+override RESULT_DESCRIPTOR: u32;
+
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_PAYLOAD_STATUS: u32 = 3u;
 const RESULT_NC: u32 = 5u;

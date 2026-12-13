@@ -15,6 +15,11 @@
 // having the host send their positions: the walk is geometry plus the number of
 // modules it consumed, and that count is one word in the parameter block.
 
+override MAX_SIDE: u32;
+override MIN_COL_WEIGHT: u32;
+override SUB_BLOCK_LIMIT: u32;
+override LDPC_PARAM_NO_REPAIR: u32;
+
 const WORKGROUP: u32 = 256u;
 const NOT_DATA: u32 = 0xffffffffu;
 

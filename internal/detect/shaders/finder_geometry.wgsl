@@ -2,6 +2,9 @@
 // sampler's control block. One lane resolves the small geometry decision; the
 // module grid itself remains one invocation per module.
 
+override MIN_SIDE: u32;
+override MAX_SIDE: u32;
+
 const DECISION_HAVE: u32 = 0u;
 const DECISION_DECLINED: u32 = 2u;
 const DECISION_CORNER_SOURCE: u32 = 4u;

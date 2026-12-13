@@ -3,6 +3,10 @@
 // exclusive ownership of the same compact edge-message array, so neither sweep
 // needs floating-point atomics or a dense row-by-column matrix.
 
+override EVIDENCE_SOFT_USED: u32;
+override EVIDENCE_SOFT_RESIDUAL: u32;
+override EVIDENCE_SOFT_ITERATIONS: u32;
+
 const WORKGROUP: u32 = 256u;
 const MAX_ITER: u32 = 25u;
 const COLUMN_GRAPH_WORDS: u32 = MAX_SUB * (1u + MAX_COLUMN_DEGREE);

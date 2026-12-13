@@ -11,6 +11,10 @@
 // order: the lanes only find which rows hold one, and lane 0 then rescans
 // those rows in order and merges, as the host's single walk does.
 
+override MAX_FINDER_PATTERNS: u32;
+override SOURCE_CONSTRUCTED: u32;
+override SOURCE_SOUGHT: u32;
+
 const WORKGROUP: u32 = 256u;
 // Rows the parallel scan can mark. Lane 0 rescans every row of a taller box
 // itself, which is slower and reaches the same merge.

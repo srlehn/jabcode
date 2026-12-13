@@ -19,6 +19,16 @@
 // and have pairwise disjoint support, so none is modified before the sweep
 // reaches it and each pivots at its own first column.
 
+override MIN_COL_WEIGHT: u32;
+override MIN_ROW_WEIGHT: u32;
+override CATALOG_MAGIC: u32;
+override CATALOG_FORMAT: u32;
+override CATALOG_HEADER_WORDS: u32;
+override CATALOG_PREFIX_WORDS: u32;
+override CATALOG_GENERATORS: u32;
+override PIVOT_BITS: u32;
+override PIVOT_NONE: u32;
+
 // The workgroup width the rest of the resident stage already requires, so this
 // kernel adds no device capability of its own. Every stage strides its work over
 // whatever width is declared.

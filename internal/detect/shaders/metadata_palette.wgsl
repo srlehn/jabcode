@@ -13,6 +13,9 @@
 // modules follow Part I's on the same serial path, and Part I leaves its
 // position in the record for exactly this reason.
 
+override EVIDENCE_INITIAL: u32;
+override EVIDENCE_CORRECTIONS: u32;
+
 const STATUS_OK: u32 = 0u;
 const STATUS_DEFAULT: u32 = 1u;
 // The colour mode is one the device chain does not classify, or the walk left

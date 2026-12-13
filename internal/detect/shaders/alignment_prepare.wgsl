@@ -7,6 +7,16 @@
 //
 // RESULT_PAYLOAD_STATUS and PAYLOAD_OK are prepended by the host.
 
+override SIDE_BASE: u32;
+override SIDE_STEP: u32;
+override MIN_SIDE_VERSION: u32;
+override MAX_SIDE_VERSION: u32;
+override MIN_SIDE: u32;
+override MAX_SIDE: u32;
+override FIRST_ALIGNMENT_VERSION: u32;
+override RESULT_MAGIC: u32;
+override RESULT_VERSION: u32;
+
 const RESULT_META_STATUS: u32 = 2u;
 const RESULT_VERSION_X: u32 = 7u;
 const RESULT_VERSION_Y: u32 = 8u;

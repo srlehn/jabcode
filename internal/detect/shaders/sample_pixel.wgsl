@@ -1,6 +1,8 @@
 // How both module samplers turn a warped position into a pixel, matching the
 // host's pixelOf and moduleInReach.
 
+override PIXEL_SNAP: f32;
+
 // pixel_of truncates a warped sampling coordinate to the pixel that holds it,
 // counting a position just short of a boundary as on it. A finder core or block
 // corner warps exactly onto its pattern centre, often a whole pixel, and plain

@@ -1,6 +1,8 @@
 // Publishes the two far alignment-pattern predictions after secondary metadata
 // has established the symbol's complete rectangular geometry.
 
+override RESULT_HEADER_WORDS: u32;
+
 const RESULT_SECONDARY_STATE: u32 = 64u;
 const STATE_FAILED: u32 = 2u;
 const RESULT_COLORS: u32 = 6u;

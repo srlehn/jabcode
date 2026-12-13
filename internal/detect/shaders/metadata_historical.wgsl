@@ -2,6 +2,17 @@
 // grid to the host. One serial lane runs each selected stage because the strip
 // walk, palette construction, and corrected fields are inherently ordered.
 
+override SIDE_BASE: u32;
+override SIDE_STEP: u32;
+override MIN_SIDE_VERSION: u32;
+override MAX_SIDE_VERSION: u32;
+override ERROR_CORRECTION_BITS: u32;
+override MIN_COL_WEIGHT: u32;
+override MIN_ROW_WEIGHT: u32;
+override METADATA_PARAM_MAX_ROW_WEIGHT: u32;
+override EVIDENCE_INITIAL: u32;
+override EVIDENCE_CORRECTIONS: u32;
+
 const PROFILE_BSI: u32 = 3u;
 const PROFILE_PRE_V2_C: u32 = 4u;
 
