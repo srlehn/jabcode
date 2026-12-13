@@ -7,7 +7,7 @@ require (
 	github.com/gen2brain/heic v0.7.1
 	github.com/kolesa-team/go-webp/v2 v2.0.3
 	github.com/spf13/pflag v1.0.10
-	github.com/srlehn/vulki v0.0.0-20261205212432-6bbdd0eaa22f
+	github.com/srlehn/vulki v0.0.4
 	golang.org/x/image v0.45.0
 )
 
