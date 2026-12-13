@@ -4,7 +4,6 @@ package detect
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/srlehn/jabcode/internal/core"
@@ -195,22 +194,26 @@ func gpuShaderSource(source string) string {
 	return gpuShaderPrelude + source
 }
 
-var gpuShaderOverrideDeclaration = regexp.MustCompile(`(?m)^\s*override\s+(\w+)\s*:`)
-
 // gpuShaderOverrides returns the value of every override the source declares
 // that Go owns. A name it declares that Go does not own gets no value, so its
 // kernel fails to compile naming it.
 func gpuShaderOverrides(source string) map[string]float64 {
 	var overrides map[string]float64
-	for _, match := range gpuShaderOverrideDeclaration.FindAllStringSubmatch(source, -1) {
-		value, ok := gpuShaderOverrideValues[match[1]]
+	for line := range strings.Lines(source) {
+		declaration, ok := strings.CutPrefix(strings.TrimSpace(line), "override ")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(declaration, ":")
+		name = strings.TrimSpace(name)
+		value, ok := gpuShaderOverrideValues[name]
 		if !ok {
 			continue
 		}
 		if overrides == nil {
 			overrides = make(map[string]float64)
 		}
-		overrides[match[1]] = value
+		overrides[name] = value
 	}
 	return overrides
 }

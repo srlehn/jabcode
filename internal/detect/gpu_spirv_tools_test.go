@@ -12,14 +12,16 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/srlehn/vulki"
 	"github.com/srlehn/vulki/shader"
 )
 
 // TestGPUShaderFilesLeavePreludeNamesToGo holds every shader file, fragments
 // included, to the values Go owns, whether or not a compile test assembles
-// it: none declares a name the prelude supplies, each declares every override
-// value it reads, and no override has a default, which would be a second
-// copy of the value that could go stale.
+// it: none declares a name the prelude supplies, with or without a type, each
+// declares every override value it reads, and every override is one Go owns
+// and has no default, which would be a second copy of the value that could
+// go stale.
 func TestGPUShaderFilesLeavePreludeNamesToGo(t *testing.T) {
 	supplied := map[string]bool{}
 	for _, match := range regexp.MustCompile(`const (\w+):`).FindAllStringSubmatch(gpuShaderPrelude, -1) {
@@ -29,7 +31,9 @@ func TestGPUShaderFilesLeavePreludeNamesToGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	declaration := regexp.MustCompile(`(?m)^\s*(const|override|let|var(?:<[^>]*>)?)\s+(\w+)\s*:\s*\w+\s*(=?)`)
+	// Every declaration ends at a semicolon, also one in a for header, so the
+	// rest of it holds the type and the initializer when there are any.
+	declaration := regexp.MustCompile(`\b(const|override|let|var(?:<[^>]*>)?)\s+(\w+)([^;]*)`)
 	comment := regexp.MustCompile(`//[^\n]*`)
 	for _, file := range files {
 		source, err := os.ReadFile(filepath.Join("shaders", file.Name()))
@@ -39,17 +43,24 @@ func TestGPUShaderFilesLeavePreludeNamesToGo(t *testing.T) {
 		code := comment.ReplaceAllString(string(source), "")
 		declared := map[string]bool{}
 		for _, match := range declaration.FindAllStringSubmatch(code, -1) {
-			keyword, name, initialized := match[1], match[2], match[3] != ""
+			keyword, name, initialized := match[1], match[2], strings.Contains(match[3], "=")
 			if supplied[name] {
 				t.Errorf("%s declares %s, which the prelude supplies", file.Name(), name)
 			}
-			if _, owned := gpuShaderOverrideValues[name]; !owned {
-				continue
+			_, owned := gpuShaderOverrideValues[name]
+			if keyword == "override" {
+				if initialized {
+					t.Errorf("%s gives override %s a default", file.Name(), name)
+				}
+				if !owned {
+					t.Errorf("%s declares override %s, which Go has no value for", file.Name(), name)
+				}
+			} else if owned {
+				t.Errorf("%s declares %s, a value Go owns, other than as an override", file.Name(), name)
 			}
-			if keyword != "override" || initialized {
-				t.Errorf("%s declares %s other than as an override without a default", file.Name(), name)
+			if owned {
+				declared[name] = true
 			}
-			declared[name] = true
 		}
 		for name := range gpuShaderOverrideValues {
 			used := regexp.MustCompile(`\b` + name + `\b`).MatchString(code)
@@ -60,19 +71,30 @@ func TestGPUShaderFilesLeavePreludeNamesToGo(t *testing.T) {
 	}
 }
 
-// TestGPUKernelWithoutAnOverrideValueFailsNamingIt compiles a kernel with one
-// of its override values left out, as a value Go stopped supplying would be,
-// and requires the compile to fail naming it.
+// TestGPUKernelWithoutAnOverrideValueFailsNamingIt creates the symbol sampler
+// through the kernel set with its PIXEL_SNAP override renamed to one Go has no
+// value for, as a value Go stopped supplying would leave it, and requires the
+// creation to fail with the missing-value error naming that override.
 func TestGPUKernelWithoutAnOverrideValueFailsNamingIt(t *testing.T) {
-	source := gpuShaderSource(samplePixelWGSL + sampleSymbolWGSL)
-	overrides := gpuShaderOverrides(source)
-	if _, ok := overrides["PIXEL_SNAP"]; !ok {
-		t.Fatalf("the symbol sampler declares no PIXEL_SNAP override; overrides %v", overrides)
+	const missing = "PIXEL_SNAP_UNSUPPLIED"
+	source := samplePixelWGSL + sampleSymbolWGSL
+	renamed := regexp.MustCompile(`\bPIXEL_SNAP\b`).ReplaceAllString(source, missing)
+	if renamed == source || !strings.Contains(renamed, "override "+missing+":") {
+		t.Fatal("the symbol sampler declares no PIXEL_SNAP override")
 	}
-	delete(overrides, "PIXEL_SNAP")
-	_, err := shader.Compile(source, shader.WithOverrides(overrides))
-	if !errors.Is(err, shader.ErrOverrideMissingValue) || !strings.Contains(err.Error(), "PIXEL_SNAP") {
-		t.Fatalf("compile without PIXEL_SNAP: %v, want %v naming it", err, shader.ErrOverrideMissingValue)
+	device, err := vulki.Open()
+	if err != nil {
+		t.Skipf("Vulkan unavailable: %v", err)
+	}
+	kernels := newGPUDecodeKernels(device)
+	t.Cleanup(func() {
+		_ = kernels.Close()
+		_ = device.Close()
+	})
+	_, err = kernels.kernel("symbol sampler without "+missing, renamed, gpuKernelLayoutInOutParams)
+	var compileErr *shader.CompileError
+	if !errors.Is(err, shader.ErrOverrideMissingValue) || !errors.As(err, &compileErr) || compileErr.Key != missing {
+		t.Fatalf("create kernel without %s: %v, want %v naming it", missing, err, shader.ErrOverrideMissingValue)
 	}
 }
 
