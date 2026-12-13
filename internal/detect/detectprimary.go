@@ -87,7 +87,10 @@ type FinderQuadHypothesis struct {
 type PrimaryBatch struct {
 	Attempts []PrimaryBatchAttempt
 	Weighed  bool
-	Second   PrimaryBatchSecondFamily
+	// Hypotheses counts the current-family quads the batch sampled: the
+	// decision's own and each alternative to its constructed corner.
+	Hypotheses int
+	Second     PrimaryBatchSecondFamily
 }
 
 // BatchImages selects the pass pictures a diagnosed level batch brings back.

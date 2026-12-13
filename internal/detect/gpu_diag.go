@@ -488,6 +488,12 @@ func (capture *gpuPassCapture) readFinderScans(
 	stats.Status = core.Failure
 	winner, published, last := -1, -1, -1
 	var winningRecord, lastRecord []byte
+	// Without a published direction the host's current-family pass keeps the
+	// last direction's candidates, even none, while its BSI-family pass keeps
+	// those of the last direction that found any.
+	keepsLast := func(record []byte) bool {
+		return family != FinderFamilyBSI || word(record, gpuFinderFoldRecordTotal) != 0
+	}
 	for fold := first; fold < gpuDiagFinderFolds; fold++ {
 		block := data[gpuDiagFinderFoldBase+fold*gpuDiagFinderFoldBytes:]
 		if word(block, 0) == 0 {
@@ -517,7 +523,9 @@ func (capture *gpuPassCapture) readFinderScans(
 				trace.Finders[family] = selection.Patterns[:]
 			}
 		}
-		last, lastRecord = fold, foldRecord
+		if keepsLast(foldRecord) {
+			last, lastRecord = fold, foldRecord
+		}
 		trace.Scans = append(trace.Scans, FinderScanTrace{
 			Family: family, Scan: len(stats.Scans), Quad: selection.Patterns[:], Pre: selection.Pre[:],
 		})
@@ -687,9 +695,10 @@ func collectBatchSamples(capture *gpuPassCapture, diag *BatchDiagnostics, attemp
 		}
 		// The device ran an alignment retry beside every current-family direct
 		// attempt, including those whose retry resampled nothing and so is not
-		// listed.
+		// listed. A resample whose metadata failed is not listed either, yet the
+		// host route walked it and wrote it, so it comes down beside its search.
 		if attempt.Family == FinderFamilyCurrent {
-			trace, err := capture.alignment(attempt.Slot)
+			trace, side, err := capture.alignment(attempt.Slot)
 			if err != nil {
 				return err
 			}
@@ -699,6 +708,18 @@ func collectBatchSamples(capture *gpuPassCapture, diag *BatchDiagnostics, attemp
 			retry := attempt.GridKey()
 			retry.AlignmentRetry = true
 			diag.Alignments[retry] = trace
+			listed := slices.ContainsFunc(attempts, func(other PrimaryBatchAttempt) bool {
+				return other.GridKey() == retry
+			})
+			if !listed && side != (image.Point{}) {
+				resample, err := capture.resample(attempt.Slot, side)
+				if err != nil {
+					return err
+				}
+				if resample != nil {
+					diag.Grids[retry] = resample
+				}
+			}
 		}
 		if !attempt.PrintDetected {
 			continue
@@ -754,16 +775,25 @@ func gpuSampleChannelOffsets(params []byte) [3]core.PointF {
 
 // alignment downloads the alignment search the retry beside directSlot ran,
 // as the trace the host search records of its own, without the matrix.
-func (capture *gpuPassCapture) alignment(directSlot int) (*AlignmentTrace, error) {
+func (capture *gpuPassCapture) alignment(directSlot int) (*AlignmentTrace, image.Point, error) {
 	if directSlot < 0 || directSlot >= len(capture.aligned) || capture.aligned[directSlot] == nil {
-		return nil, fmt.Errorf("jabcode: GPU alignment retry of slot %d was not captured", directSlot)
+		return nil, image.Point{}, fmt.Errorf("jabcode: GPU alignment retry of slot %d was not captured", directSlot)
 	}
 	record := make([]byte, (gpuDiagAlignedWords-gpuDiagAlignIndirect)*4)
 	phaseprobe.Count("download.diag_alignment", len(record))
 	if err := capture.aligned[directSlot].DownloadAt(gpuDiagAlignIndirect*4, record); err != nil {
-		return nil, fmt.Errorf("jabcode: download GPU alignment search: %w", err)
+		return nil, image.Point{}, fmt.Errorf("jabcode: download GPU alignment search: %w", err)
 	}
-	return parseAlignmentRecord(record), nil
+	trace := parseAlignmentRecord(record)
+	if trace.Grid == (image.Point{}) {
+		return trace, image.Point{}, nil
+	}
+	params := (gpuDiagAlignParams - gpuDiagAlignIndirect) * 4
+	side := image.Pt(
+		int(binary.LittleEndian.Uint32(record[params+gpuAlignParamSideX*4:])),
+		int(binary.LittleEndian.Uint32(record[params+gpuAlignParamSideY*4:])),
+	)
+	return trace, side, nil
 }
 
 // parseAlignmentRecord turns one captured alignment search into its trace: the
@@ -868,16 +898,36 @@ func (capture *gpuPassCapture) grid(attempt PrimaryBatchAttempt) (*core.Bitmap, 
 	if kept == nil {
 		return nil, fmt.Errorf("jabcode: GPU sample of attempt %+v was not captured", attempt.GridKey())
 	}
-	side := attempt.Side
+	grid, _, err := downloadCapturedGrid(kept, attempt.Side)
+	return grid, err
+}
+
+// resample returns the alignment retry beside directSlot's grid of side
+// modules, or nil where the retry sampled no complete grid.
+func (capture *gpuPassCapture) resample(directSlot int, side image.Point) (*core.Bitmap, error) {
+	if directSlot < 0 || directSlot >= len(capture.aligned) || capture.aligned[directSlot] == nil {
+		return nil, fmt.Errorf("jabcode: GPU alignment retry of slot %d was not captured", directSlot)
+	}
+	grid, sampled, err := downloadCapturedGrid(capture.aligned[directSlot], side)
+	if err != nil || !sampled {
+		return nil, err
+	}
+	return grid, nil
+}
+
+// downloadCapturedGrid reads a captured sample of side modules. Its first word
+// is the sampler's verdict, cleared where any module failed.
+func downloadCapturedGrid(kept *vulki.Buffer, side image.Point) (*core.Bitmap, bool, error) {
 	if side.X <= 0 || side.Y <= 0 || 1+side.X*side.Y > gpuSampleResultWords {
-		return nil, fmt.Errorf("jabcode: GPU grid capture cannot hold %dx%d modules", side.X, side.Y)
+		return nil, false, fmt.Errorf("jabcode: GPU grid capture cannot hold %dx%d modules", side.X, side.Y)
 	}
 	words := make([]byte, (1+side.X*side.Y)*4)
 	phaseprobe.Count("download.diag_sampled_grid", len(words))
 	if err := kept.DownloadAt(0, words); err != nil {
-		return nil, fmt.Errorf("jabcode: download GPU sampled grid: %w", err)
+		return nil, false, fmt.Errorf("jabcode: download GPU sampled grid: %w", err)
 	}
-	return &core.Bitmap{Width: side.X, Height: side.Y, Channels: 4, Pix: words[4:]}, nil
+	grid := &core.Bitmap{Width: side.X, Height: side.Y, Channels: 4, Pix: words[4:]}
+	return grid, binary.LittleEndian.Uint32(words) != 0, nil
 }
 
 func (capture *gpuPassCapture) inputBytes() uint64 { return uint64(capture.width * capture.height * 4) }

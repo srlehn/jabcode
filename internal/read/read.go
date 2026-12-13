@@ -1124,6 +1124,7 @@ func recordBatchDiagnostics(
 			quad = batch.Attempts[0].Patterns[:]
 		}
 		drawFinders("finders", detect.FinderFamilyCurrent, quad)
+		detail.FinderHypotheses = batch.Hypotheses
 	}
 	if families.Has(detect.FinderFamilyBSI) {
 		var quad []detect.FinderPattern
@@ -1255,7 +1256,7 @@ func recordBatchSample(
 		winner := f.payload != nil && slot == published.Slot
 		publishedRetry := winner && published.AlignmentRetry
 		if !decoded || publishedRetry {
-			walkBatchAlignment(detail, &symbol, attempts, diagnostics, slot, publishedRetry)
+			walkBatchAlignment(detail, &symbol, diagnostics, slot, publishedRetry)
 		}
 		normalizeCurrentVariant(&symbol, detail, capabilities, traceStart)
 		if winner {
@@ -1273,7 +1274,6 @@ func recordBatchSample(
 func walkBatchAlignment(
 	detail *DiagnosticAttempt,
 	symbol *core.DecodedSymbol,
-	attempts []detect.PrimaryBatchAttempt,
 	diagnostics detect.BatchDiagnostics,
 	slot int,
 	published bool,
@@ -1289,12 +1289,9 @@ func walkBatchAlignment(
 		return
 	}
 	trace := *searched
-	retry := slices.IndexFunc(attempts, func(attempt detect.PrimaryBatchAttempt) bool {
-		return attempt.GridKey() == key
-	})
-	if retry >= 0 {
-		trace.Matrix = diagnostics.Grids[key]
-	}
+	// A resample whose metadata failed is not among the attempts, but its grid
+	// came down with the search.
+	trace.Matrix = diagnostics.Grids[key]
 	// The device says only that it prepared no grid; the metadata the host
 	// read from the same sample says why, where the host search would have.
 	if trace.Grid == (image.Point{}) && read {
@@ -1309,7 +1306,7 @@ func walkBatchAlignment(
 	if trace.Matrix == nil {
 		return
 	}
-	side := attempts[retry].Side
+	side := image.Pt(trace.Matrix.Width, trace.Matrix.Height)
 	symbol.SideSize = side
 	symbol.Meta.SideVersion = image.Pt(spec.SizeToVersion(side.X), spec.SizeToVersion(side.Y))
 	decodePrimaryAttempt(trace.Matrix, symbol, detail, nil)
@@ -1423,6 +1420,9 @@ func decodeGPUPrimaryBatchTraced(
 	}
 	winner, ambiguous := selectGPUPrimaryMessage(candidates)
 	if ambiguous {
+		if detail != nil {
+			detail.AmbiguousFinders = true
+		}
 		return nil, readSampled, evidence, true
 	}
 	selected := candidates[winner]

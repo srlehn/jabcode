@@ -132,6 +132,7 @@ func (state gpuPrimaryBatchState) weighedEveryPass() bool {
 type gpuPrimaryBatchState struct {
 	Have           bool
 	Consistent     bool
+	Alternatives   int
 	Decline        uint32
 	Pass           int
 	Geometry       uint32
@@ -447,12 +448,14 @@ func gpuPrimaryFamilyResults(
 	have, _ := gpuPrimaryResultWord(status, gpuFinderDecisionHave)
 	consistent, _ := gpuPrimaryResultWord(status, gpuFinderDecisionConsistent)
 	decline, _ := gpuPrimaryResultWord(status, gpuFinderDecisionDeclined)
+	alternatives, _ := gpuPrimaryResultWord(status, gpuFinderDecisionAlternatives)
 	diagnostic, _ := gpuPrimaryResultWord(status, diagnosticWord)
 	admitted := (diagnostic & gpuFinderDiagnosticAdmittedMask) >> gpuFinderDiagnosticAdmittedShift
 	located := (diagnostic & gpuFinderDiagnosticLocatedMask) >> gpuFinderDiagnosticLocatedShift
 	pass := diagnostic & gpuFinderDiagnosticPassMask
 	geometry := diagnostic & gpuFinderDiagnosticGeometryMask
-	if have > 1 || consistent > have || decline&^uint32(gpuFinderDeclineMask) != 0 {
+	if have > 1 || consistent > have || decline&^uint32(gpuFinderDeclineMask) != 0 ||
+		alternatives > gpuFinderDecisionMaxAlts {
 		return nil, state, fmt.Errorf("jabcode: GPU primary result batch status is invalid")
 	}
 	if diagnostic&^uint32(gpuFinderDiagnosticMask) != 0 ||
@@ -469,6 +472,7 @@ func gpuPrimaryFamilyResults(
 	state.Located = located
 	if state.Have {
 		state.Pass = int(pass)
+		state.Alternatives = int(alternatives)
 	}
 	state.Geometry = geometry
 	validDegrees := func(value uint32) bool {

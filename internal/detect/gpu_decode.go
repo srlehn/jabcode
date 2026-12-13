@@ -2300,6 +2300,9 @@ func (ctx *gpuRouteContext) parseLevelBatch(
 			)
 		}
 		batch.Weighed = state.weighedEveryPass()
+		if state.Have {
+			batch.Hypotheses = 1 + state.Alternatives
+		}
 	}
 	switch {
 	case !bsiFamilyFinderEnabled || !families.Has(FinderFamilyBSI):
