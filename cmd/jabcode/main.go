@@ -515,16 +515,18 @@ type decodeTimes struct {
 	// carries.
 	payload int
 	// warmRead says the warm read returned the first read's payload, which is
-	// what makes its time a frame rate.
+	// what makes its time a rate.
 	warmRead bool
 }
 
 // write lays the times out like bash's time builtin, so the block reads the
-// same as the shell's own beside it. fps is the warm read's rate, the only one
-// a stream would see. goodput is the payload bytes per second at that rate: a
-// ceiling set by decode time alone, as if every frame decoded and carried a new
-// payload, with no camera, display or failed read in the way. Both are left out
-// where there is no frame rate.
+// same as the shell's own beside it. fps is the warm read's rate: the
+// single-image decode repeated on pixels already loaded, in a process whose
+// caches the first read filled. It is not a stream's rate, since a stream reads
+// new frames through a decoder that carries state from one frame to the next.
+// goodput is the payload bytes per second at that rate: a ceiling set by decode
+// time alone, as if every read carried a new payload, with no camera, display
+// or failed read in the way. Both are left out where there is no rate.
 func (t decodeTimes) write(w io.Writer) {
 	fmt.Fprintf(w, "image\t%s\ndecode\t%s\n", shellTime(t.image), shellTime(t.decode))
 	if t.warm > 0 {
@@ -590,11 +592,13 @@ flags:
                           --symbols takes it on encode, and the ordinal of
                           the host it docks to
   -t, --time              write decode times to stderr, last
-      --time-warm         also time a second decode of the same image, the
-                          warm per-frame cost; reports its rate as fps and
-                          the payload goodput at that rate, an upper bound
-                          that assumes every frame decodes a new payload;
-                          doubles the decode work, implies --time
+      --time-warm         also time a second decode of the loaded image in
+                          the same process, without image loading and with
+                          warm caches, not a stream's frame cost; reports
+                          its rate as fps and the payload goodput at that
+                          rate, an upper bound that assumes every read
+                          decodes a new payload; doubles the decode work,
+                          implies --time
   -d, --diag              write diagnostics to stderr; excludes -r, -f and -t
   -D, --diag-out dir      write diagnostic images, implies --diag
       --timing            write coarse decode phase timings to stderr
