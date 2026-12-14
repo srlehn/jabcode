@@ -233,7 +233,9 @@ func (replay *gpuLevelReplay) closeRecording() error {
 // against the frame ReplaceBase last uploaded and reads the batch they
 // download, which is the whole batch's result. A current-family frame that
 // needs its retry passes or later geometries pays one more submission and
-// download for each, so a call submits at most three times. The context it was
+// download for each, so a call submits at most three parts. Recording a part
+// on a fresh context, or after a recording or submission on it failed, first
+// submits the cache preparation of settleReplayCaches. The context it was
 // recorded against stays with the session until Close or a call with other
 // variants, so a frame pays for the device work and not for recording it.
 // Where the device has no room for a recording, the ones PrepareLevelReplay

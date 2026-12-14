@@ -25,8 +25,10 @@ import (
 // What a frame's budget buys depends on where it is read. On the CPU the
 // scheduler chooses at most one irreducible wire correction per frame. A GPU
 // reads each scale the frame scans in at most one recorded batch per finder
-// signature, which corrects every symbol outline it located there and takes
-// at most three device submissions; where that reads nothing, the CPU's one
+// signature, which corrects every symbol outline it located there. The batch
+// takes at most three submissions of recorded work, and before it records a
+// part on a fresh context or after a failure on it, a submission that
+// prepares the device caches. Where the batch reads nothing, the CPU's one
 // correction is still available. The two can therefore succeed on different
 // frames of one sequence, where Decode is held to the same outcome on both.
 //

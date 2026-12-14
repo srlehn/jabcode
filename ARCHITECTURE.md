@@ -611,10 +611,12 @@ of the frame's clutter competing for its candidate budget.
   family's batch is recorded in parts: a frame submits its first finder pass
   and first geometry, then the retry passes and the later geometries only
   where the batch status shows the device would run them, one more
-  submission and download each, so at most three. The next frame submits a
-  needed part with its head until a frame's result shows the head alone
-  would have settled it. The rule that host and device reach the same
-  outcome binds the single-image decode, not the stream. After the first
+  submission and download each, so at most three, besides a cache
+  preparation submitted before a part is recorded on a fresh context or
+  after a failure on it. The next frame submits a needed part with its head
+  until a frame's result shows the head alone would have settled it. The
+  rule that host and device reach the same outcome binds the single-image
+  decode, not the stream. After the first
   frame that replays, a goroutine records the session's other level batches,
   so a frame that loses its lock pays only for their device work; it ends
   when the session closes.
