@@ -604,14 +604,20 @@ of the frame's clutter competing for its candidate budget.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
   capability. On a device, each level a frame scans replays at most one batch
-  per finder family, recorded once per session geometry. That one submission
-  tries the batch's quad alternatives, its alignment retry and their
-  corrections, so a device stream can read a frame the host's single
-  correction misses; a batch that reads nothing leaves the host its
-  correction. The rule that host and device reach the same outcome binds the
-  single-image decode, not the stream. After the first frame that replays, a
-  goroutine records the session's other level batches, so a frame that loses
-  its lock pays only for their device work; it ends when the session closes.
+  per finder family, recorded once per session geometry. That one batch
+  tries its quad alternatives, its alignment retry and their corrections, so
+  a device stream can read a frame the host's single correction misses; a
+  batch that reads nothing leaves the host its correction. The current
+  family's batch is recorded in parts: a frame submits its first finder pass
+  and first geometry, then the retry passes and the later geometries only
+  where the batch status shows the device would run them, one more
+  submission and download each, so at most three. The next frame submits a
+  needed part with its head until a frame's result shows the head alone
+  would have settled it. The rule that host and device reach the same
+  outcome binds the single-image decode, not the stream. After the first
+  frame that replays, a goroutine records the session's other level batches,
+  so a frame that loses its lock pays only for their device work; it ends
+  when the session closes.
 - **`evidencegroup.go`** - the separate fixed-anchor content state for 4- and
   8-colour primary symbols: retained immutable observations, reject-only layout and
   wire-variant and spatial compatibility, bounded signed evidence,

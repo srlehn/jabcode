@@ -4,6 +4,7 @@ package detect
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -197,6 +198,68 @@ func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
 	for _, path := range []string{"heads", "heads,geometry-head"} {
 		if !paths[path] {
 			t.Errorf("no frame took %s, only %v", path, slices.Sorted(maps.Keys(paths)))
+		}
+	}
+}
+
+// TestReplayPartsGiveTheHeadBack walks one level's replay through frames whose
+// heads miss and settle, on results built by hand. The frame after a miss runs
+// the part with its head, and the frame after one whose result shows the head
+// alone would have settled it tries the head again. A decline does not say
+// which pass made it, so it gives nothing back.
+func TestReplayPartsGiveTheHeadBack(t *testing.T) {
+	type decision struct{ have, consistent, declined, alternatives, pass uint32 }
+	result := func(d decision) []byte {
+		out := make([]byte, (gpuPrimaryResultBatchStatus+gpuPrimaryBatchStateWords)*4)
+		put := func(index int, value uint32) {
+			binary.LittleEndian.PutUint32(out[(gpuPrimaryResultBatchStatus+index)*4:], value)
+		}
+		put(gpuFinderDecisionHave, d.have)
+		put(gpuFinderDecisionConsistent, d.consistent)
+		put(gpuFinderDecisionDeclined, d.declined)
+		put(gpuFinderDecisionAlternatives, d.alternatives)
+		put(gpuFinderDecisionMode, d.pass)
+		return out
+	}
+	// A scene is the decision as the first pass leaves it and as all the
+	// passes leave it.
+	type scene struct{ head, passes decision }
+	laterPass := scene{decision{have: 1}, decision{have: 1, consistent: 1, pass: 1}}
+	declined := scene{decision{declined: 1}, decision{declined: 1}}
+	firstPass := scene{decision{have: 1, consistent: 1}, decision{have: 1, consistent: 1}}
+	constructed := decision{have: 1, consistent: 1, alternatives: 2}
+	alternatives := scene{constructed, constructed}
+	replay := &gpuLevelReplay{families: FinderFamilyCurrent.Mask()}
+	for i, frame := range []struct {
+		scene
+		want string
+	}{
+		{laterPass, "heads,geometry-head"},
+		{declined, "geometry-head"},
+		{firstPass, "geometry-head"},
+		{firstPass, "heads"},
+		{alternatives, "heads,geometry-tail"},
+		{alternatives, "pass-head"},
+		{firstPass, "pass-head"},
+		{firstPass, "heads"},
+	} {
+		var parts []string
+		var last []byte
+		if _, err := replay.readParts(func(part gpuBatchPart) ([]byte, error) {
+			parts = append(parts, part.String())
+			switch {
+			case part.geometryTail:
+			case part.passHead:
+				last = result(frame.head)
+			default:
+				last = result(frame.passes)
+			}
+			return last, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(parts, ","); got != frame.want {
+			t.Errorf("frame %d submitted %s, want %s", i, got, frame.want)
 		}
 	}
 }

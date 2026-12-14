@@ -119,8 +119,9 @@ func (frame *preparedFrame) detectorChannels() [3]*core.Bitmap {
 // cap, and the exhaustive ladder's host stages (regions of interest,
 // alignment-pattern fallback) never run. A device batch is bounded by its own
 // fixed graph instead: its quad alternatives, alignment retry and corrections
-// share one submission, so a batch that reads nothing leaves correctionChains
+// share one replay, so a batch that reads nothing leaves correctionChains
 // alone and one that reads counts as a single correction, which ends the frame.
+// A replay counts once however many submissions its parts take.
 type streamWork struct {
 	levelsBuilt         int // pyramid levels materialized
 	replayAttempts      int // remembered-hypothesis replays (cap 1)
@@ -564,12 +565,13 @@ type streamDeviceRead struct {
 }
 
 // readDevice reads one retained level on the replayed device batch: locate,
-// sampling, metadata and correction in one submission, with one result
-// download. The current family goes first and the historical families run in
-// their own batch only on a level where the current one located nothing, as
-// an ordinary read runs them only after the current pyramid fails: their lane
-// and recursive secondary queue would otherwise be paid by every frame. A
-// family the batch did not weigh is left unjudged for the host canvas to read.
+// sampling, metadata and correction in one replay, whose parts are submitted
+// as its batch status asks for them, each with its result download. The
+// current family goes first and the historical families run in their own
+// batch only on a level where the current one located nothing, as an ordinary
+// read runs them only after the current pyramid fails: their lane and
+// recursive secondary queue would otherwise be paid by every frame. A family
+// the batch did not weigh is left unjudged for the host canvas to read.
 func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 	wanted detect.FinderFamilySet, capabilities wire.Capabilities) (read streamDeviceRead) {
 	read.unjudged = wanted

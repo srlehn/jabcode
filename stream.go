@@ -24,11 +24,11 @@ import (
 //
 // What a frame's budget buys depends on where it is read. On the CPU the
 // scheduler chooses at most one irreducible wire correction per frame. A GPU
-// reads each scale the frame scans in at most one submission per finder
-// signature, which corrects every symbol outline it located there; where that
-// reads nothing, the CPU's one correction is still available. The two can
-// therefore succeed on different frames of one sequence, where Decode is held
-// to the same outcome on both.
+// reads each scale the frame scans in at most one recorded batch per finder
+// signature, which corrects every symbol outline it located there and takes
+// at most three device submissions; where that reads nothing, the CPU's one
+// correction is still available. The two can therefore succeed on different
+// frames of one sequence, where Decode is held to the same outcome on both.
 //
 // The zero value is ready to use. A Stream is not safe for concurrent use;
 // decode one coherent frame sequence in order. Results are deterministic for
