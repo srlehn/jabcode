@@ -2,64 +2,122 @@ package ecc
 
 import (
 	"math"
+	"math/rand"
 	"slices"
 	"testing"
 )
 
 // TestDecodeLDPCSoft checks the soft-decision decoder on a clean codeword and on
-// one with a single flipped bit (exercising belief propagation).
+// one with a single flipped bit the reliabilities distrust, at every position.
 func TestDecodeLDPCSoft(t *testing.T) {
 	const Pn, wc, wr = 100, 4, 9
 	in := make([]byte, Pn)
 	for i := range in {
 		in[i] = ldpcInputBit(i)
 	}
-	ecc := EncodeLDPC(in, wc, wr)
-	gross := len(ecc)
-
-	// reliab builds confident, correct soft inputs, optionally corrupting one bit
-	// to a low-confidence wrong value (as a noisy channel would).
-	reliab := func(flip int) ([]float64, []byte) {
-		enc := make([]float64, gross)
-		dec := make([]byte, gross)
-		for i, b := range ecc {
-			if b == 0 {
-				enc[i] = 4.0
-			} else {
-				enc[i] = -4.0
-			}
-			dec[i] = b
-		}
+	codeword := EncodeLDPC(in, wc, wr)
+	for flip := -1; flip < len(codeword); flip++ {
+		hard := slices.Clone(codeword)
+		rel := slices.Repeat([]float64{4}, len(codeword))
 		if flip >= 0 {
-			enc[flip] = -enc[flip] / 16 // small magnitude, wrong sign
-			dec[flip] ^= 1
+			hard[flip] ^= 1
+			rel[flip] = 0.25
 		}
-		return enc, dec
+		if dec, ok := DecodeLDPCSoft(rel, hard, wc, wr); !ok || !slices.Equal(dec, in) {
+			t.Fatalf("flip %d: ok %v, recovered the wrong message", flip, ok)
+		}
 	}
+}
 
-	// Clean input: belief propagation is not invoked and the message is
-	// recovered exactly (matches the reference decodeLDPC).
-	enc, dec := reliab(-1)
-	if got := decodeLDPC(enc, gross, wc, wr, dec); got != Pn {
-		t.Fatalf("clean: decoded length %d, want %d", got, Pn)
+// noisyCodeword sends a message over a Gaussian channel strong enough that
+// bit flipping gives up, and returns it with the received hard decisions and
+// their reliabilities.
+func noisyCodeword(t *testing.T) (in, hard []byte, rel []float64, wc, wr int) {
+	t.Helper()
+	const pn, sigma = 3000, 0.62
+	wc, wr = 4, 9
+	in = make([]byte, pn)
+	for i := range in {
+		in[i] = ldpcInputBit(i)
 	}
-	for i := 0; i < Pn; i++ {
-		if dec[i] != in[i] {
-			t.Fatalf("clean: bit %d = %d, want %d", i, dec[i], in[i])
+	rng := rand.New(rand.NewSource(3))
+	hard = EncodeLDPC(in, wc, wr)
+	rel = make([]float64, len(hard))
+	for i, bit := range hard {
+		received := 1 - 2*float64(bit) + sigma*rng.NormFloat64()
+		rel[i] = math.Abs(received)
+		hard[i] = 0
+		if received < 0 {
+			hard[i] = 1
 		}
 	}
+	if _, ok := DecodeLDPCHard(hard, wc, wr); ok {
+		t.Fatal("bit flipping reads the codeword; the test needs the soft decoder")
+	}
+	return in, hard, rel, wc, wr
+}
 
-	// Pathological single low-confidence flip: belief propagation runs and
-	// collapses to the all-zero codeword, verified to match the C reference
-	// oracle bit for bit, confirming a faithful port.
-	enc, dec = reliab(3)
-	if got := decodeLDPC(enc, gross, wc, wr, dec); got != Pn {
-		t.Fatalf("flip: decoded length %d, want %d", got, Pn)
-	}
-	for i := 0; i < Pn; i++ {
-		if dec[i] != 0 {
-			t.Fatalf("flip: bit %d = %d, want 0 (reference behavior)", i, dec[i])
+// TestDecodeLDPCSoftAnyUnit scales one codeword's reliabilities: the colour
+// metrics they come from differ by orders of magnitude between colour counts,
+// and their unit says nothing about the channel.
+func TestDecodeLDPCSoftAnyUnit(t *testing.T) {
+	in, hard, rel, wc, wr := noisyCodeword(t)
+	for _, unit := range []float64{1e-6, 1e-2, 1, 1e2, 27000, 1e9} {
+		scaled := slices.Clone(rel)
+		for i := range scaled {
+			scaled[i] *= unit
 		}
+		if dec, ok := DecodeLDPCSoft(scaled, slices.Clone(hard), wc, wr); !ok || !slices.Equal(dec, in) {
+			t.Errorf("unit %g: ok %v, message not recovered", unit, ok)
+		}
+	}
+}
+
+// TestDecodeLDPCSoftOutliers makes some right bits stand out far: neither one
+// nor a third of them may drown the evidence of the rest.
+func TestDecodeLDPCSoftOutliers(t *testing.T) {
+	in, hard, rel, wc, wr := noisyCodeword(t)
+	codeword := EncodeLDPC(in, wc, wr)
+	for _, every := range []int{len(rel), 3} {
+		for _, factor := range []float64{1e2, 1e6} {
+			strong := slices.Clone(rel)
+			for i := 0; i < len(strong); i += every {
+				if hard[i] == codeword[i] {
+					strong[i] *= factor
+				}
+			}
+			if dec, ok := DecodeLDPCSoft(strong, slices.Clone(hard), wc, wr); !ok || !slices.Equal(dec, in) {
+				t.Errorf("every %d times %g: ok %v, message not recovered", every, factor, ok)
+			}
+		}
+	}
+}
+
+// TestDecodeLDPCSoftUndecidedBits gives wrong bits no evidence at all, as a
+// module halfway between two colours does, whatever value they should have.
+func TestDecodeLDPCSoftUndecidedBits(t *testing.T) {
+	in, hard, rel, wc, wr := noisyCodeword(t)
+	undecided := 0
+	for i, bit := range EncodeLDPC(in, wc, wr) {
+		if hard[i] != bit && rel[i] < 0.1 {
+			rel[i] = 0
+			undecided++
+		}
+	}
+	if undecided < 10 {
+		t.Fatalf("only %d undecided bits", undecided)
+	}
+	if dec, ok := DecodeLDPCSoft(rel, hard, wc, wr); !ok || !slices.Equal(dec, in) {
+		t.Fatalf("%d undecided bits: ok %v, message not recovered", undecided, ok)
+	}
+}
+
+// TestDecodeLDPCSoftRefusesNoEvidence pins that a codeword without any evidence
+// is refused: every parity check accepts the all-zero word.
+func TestDecodeLDPCSoftRefusesNoEvidence(t *testing.T) {
+	_, hard, rel, wc, wr := noisyCodeword(t)
+	if _, ok := DecodeLDPCSoft(make([]float64, len(rel)), hard, wc, wr); ok {
+		t.Fatal("a codeword without evidence was read")
 	}
 }
 

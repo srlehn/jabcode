@@ -2,66 +2,90 @@ package ecc
 
 import (
 	"math"
+	"slices"
 
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-// decodeMessageBP performs iterative log-domain belief-propagation decoding of a
-// sub-block, refining the hard decisions in dec from the per-bit reliabilities in
-// enc. length is the sub-block size, checkbits the matrix rank, height the number
-// of parity-check rows; the matrix is given as its edge adjacency.
-//
-// Messages live only on the edges of the Tanner graph, so they are stored per
-// edge (idx.rowOff[row]+slot) instead of in a rows x columns buffer; entries
-// off the edges would stay exactly zero, so the variable-node sums over the
-// column's edge list equal the reference's sums over every row.
-func decodeMessageBP(enc []float64, idx *ldpcIndex, length, checkbits, height, maxIter int, isCorrect *bool, startPos int, dec []byte) int {
-	// Ports decodeMessageBP in ldpc.c.
-	// Fix the parity bits that carry no information.
-	for i := length - 1; i >= length-(height-checkbits); i-- {
-		enc[startPos+i] = 1.0
+const (
+	// medianEvidence is the channel evidence a block's median reliability
+	// stands for.
+	medianEvidence = 2.0
+	// minEvidence stands in for no evidence at all. At zero the check update's
+	// product vanishes with the bit's own share in it, and the bit's checks
+	// could never decide it.
+	minEvidence = 1e-9
+)
+
+// softChannel turns the reliabilities and hard decisions of a block's observed
+// bits into signed channel evidence, positive for zero. Reliabilities are
+// distances in whatever metric ranked the colours, so only their size relative
+// to each other means anything. The median carries the scale because a single
+// far outlier moves a block's mean and variance but not its median. ok is false
+// when the median is zero and the block has no scale to take.
+func softChannel(rel []float64, hard []byte) (channel []float64, ok bool) {
+	channel = slices.Clone(rel)
+	slices.Sort(channel)
+	median := channel[len(channel)/2]
+	if median <= 0 {
+		return nil, false
+	}
+	for i, r := range rel {
+		channel[i] = max(r/median*medianEvidence, minEvidence)
+		if hard[i] != 0 {
+			channel[i] = -channel[i]
+		}
+	}
+	return channel, true
+}
+
+// decodeMessageBP refines the hard decisions of one sub-block in dec by belief
+// propagation, weighing them with the matching non-negative reliabilities in
+// rel. length is the sub-block size, checkbits the matrix rank, height the
+// number of parity-check rows; the matrix is given as its edge adjacency. A
+// block without evidence keeps its decisions.
+func decodeMessageBP(rel []float64, idx *ldpcIndex, length, checkbits, height, maxIter int, isCorrect *bool, startPos int, dec []byte) int {
+	observed := length - (height - checkbits)
+	channel, ok := softChannel(rel[startPos:startPos+observed], dec[startPos:startPos+observed])
+	if !ok {
+		*isCorrect = false
+		return 0
+	}
+	channel = pinDependentParity(channel, length, startPos, dec)
+	return decodeMessageBPChannel(channel, idx, length, height, maxIter, isCorrect, startPos, dec)
+}
+
+// pinDependentParity extends a block's observed evidence over its dependent
+// parity positions. They carry a structurally known zero rather than observed
+// channel evidence; infinite positive evidence represents that exact constraint
+// without inventing a calibration-dependent constant.
+func pinDependentParity(channel []float64, length, startPos int, dec []byte) []float64 {
+	for i := len(channel); i < length; i++ {
+		channel = append(channel, math.Inf(1))
 		dec[startPos+i] = 0
 	}
-	meansum := 0.0
-	for i := 0; i < length; i++ {
-		meansum += enc[startPos+i]
-	}
-	meansum /= float64(length)
-	variance := 0.0
-	for i := 0; i < length; i++ {
-		d := enc[startPos+i] - meansum
-		variance += d * d
-	}
-	variance /= float64(length - 1)
-	channel := make([]float64, length)
-	for i := 0; i < length; i++ {
-		if dec[startPos+i] != 0 {
-			enc[startPos+i] = -enc[startPos+i]
-		}
-		channel[i] = 2.0 * enc[startPos+i] / variance
-	}
-	return decodeMessageBPChannel(channel, idx, length, height, maxIter, isCorrect, startPos, dec)
+	return channel
 }
 
 // decodeMessageBPSigned consumes channel values that are already signed and
 // calibrated, positive for zero and negative for one. Unlike decodeMessageBP,
-// it does not estimate a scale from variation across unrelated bit positions.
+// it does not derive a scale from the block.
 func decodeMessageBPSigned(llr []float64, idx *ldpcIndex, length, checkbits, height, maxIter int, isCorrect *bool, startPos int, dec []byte) int {
-	channel := append([]float64(nil), llr[startPos:startPos+length]...)
-	// Dependent parity positions carry a structurally known zero rather than
-	// observed channel evidence. Infinite positive evidence represents that
-	// exact constraint without inventing a calibration-dependent constant.
-	for i := length - 1; i >= length-(height-checkbits); i-- {
-		channel[i] = math.Inf(1)
-		dec[startPos+i] = 0
-	}
+	observed := length - (height - checkbits)
+	channel := pinDependentParity(slices.Clone(llr[startPos:startPos+observed]), length, startPos, dec)
 	return decodeMessageBPChannel(channel, idx, length, height, maxIter, isCorrect, startPos, dec)
 }
 
 // decodeMessageBPChannel is the shared Tanner-graph iteration after channel
 // values have been prepared. channel is one sub-block and is not modified.
+//
+// Messages live only on the edges of the Tanner graph, so they are stored per
+// edge (idx.rowOff[row]+slot) instead of in a rows x columns buffer; entries
+// off the edges would stay exactly zero, so the variable-node sums over the
+// column's edge list equal the reference's sums over every row.
 func decodeMessageBPChannel(channel []float64, idx *ldpcIndex, length, height, maxIter int, isCorrect *bool, startPos int, dec []byte) int {
+	// Ports decodeMessageBP in ldpc.c.
 	lambda := append([]float64(nil), channel...)
 	oldNu := make([]float64, idx.maxColDeg)
 	nu := make([]float64, idx.rowOff[height])
@@ -148,10 +172,10 @@ func decodeMessageBPChannel(channel []float64, idx *ldpcIndex, length, height, m
 
 // DecodeLDPCSoft runs soft-decision (belief-propagation) decoding of a gross
 // codeword: hard holds the initial hard bit decisions (one bit per byte) and rel
-// the matching non-negative per-bit reliabilities. It returns the recovered net
-// message (written to the front of hard) and whether every sub-block satisfied
-// its parity checks afterwards. rel and hard must share the gross length; both
-// are modified in place.
+// the matching non-negative per-bit reliabilities, in any unit. It returns the
+// recovered net message (written to the front of hard) and whether every
+// sub-block satisfied its parity checks afterwards. rel and hard must share the
+// gross length; hard is modified in place.
 //
 // The data path calls this only after hard-decision decoding gives up, so a
 // clean capture never reaches it.
@@ -175,7 +199,7 @@ func DecodeLDPCSoftVariant(rel []float64, hard []byte, wc, wr int, variant wire.
 // DecodeLDPCSigned decodes a gross codeword from additive signed channel
 // evidence, positive for bit zero and negative for bit one. The evidence is
 // consumed directly by belief propagation without the single-frame soft
-// path's in-block variance normalization. The input is retained evidence and
+// path's scaling by the block's median. The input is retained evidence and
 // is never modified; hard decisions and all decoder work buffers are private
 // copies.
 func DecodeLDPCSigned(llr []float64, wc, wr int) (dec []byte, ok bool) {

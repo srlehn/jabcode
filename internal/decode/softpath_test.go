@@ -6,6 +6,7 @@ import (
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // softPathSymbol renders an 8-colour symbol and returns its pixel-exact
@@ -90,6 +91,43 @@ func TestSoftPathRecoversAmbiguousModules(t *testing.T) {
 	}
 	wantPayload := append([]byte("]j1"), payload...)
 	if got := DecodeData(sym.Data); !bytes.Equal(got, wantPayload) {
+		t.Fatalf("recovered wrong payload %q", got)
+	}
+}
+
+// TestSoftPathRecoversHighColorModules is the same retry above eight colours,
+// where the reliabilities are distances in absolute RGB. A third of the data
+// modules is blended just past the midpoint toward the neighbouring red level,
+// the closest pair of a sixteen-colour palette.
+func TestSoftPathRecoversHighColorModules(t *testing.T) {
+	payload := bytes.Repeat([]byte("soft path end-to-end "), 3)
+	r, err := encode.Render(encode.Config{Colors: 16, ModuleSize: 1, ECCLevel: 10, SymbolNumber: 1, Format: wire.EncodeISOHighColor}, payload)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	w, h := r.SideSize.X, r.SideSize.Y
+	bm := core.NewBitmap(w, h, 4)
+	for i, idx := range r.Matrix {
+		copy(bm.Pix[i*4:], r.Palette[int(idx)*3:int(idx)*3+3])
+		bm.Pix[i*4+3] = 255
+	}
+	obs, ret := ObservePrimary(bm, &core.DecodedSymbol{WireVariant: wire.ISOHighColor})
+	if ret != core.Success || obs == nil {
+		t.Fatalf("clean observation failed: %d", ret)
+	}
+	dataMap := obs.dataMap
+	fillDataMap(dataMap, w, h, 0)
+	for i := 0; i < len(dataMap); i += 3 {
+		if dataMap[i] == 0 {
+			blendModule(bm, r.Palette, i%w, i/w, int(r.Matrix[i])^4, 0.52)
+		}
+	}
+
+	sym := &core.DecodedSymbol{WireVariant: wire.ISOHighColor}
+	if ret := DecodePrimary(bm, sym); ret != core.Success {
+		t.Fatalf("soft path did not recover the ambiguous modules: %d", ret)
+	}
+	if got := DecodeData(sym.Data); !bytes.Contains(got, payload) {
 		t.Fatalf("recovered wrong payload %q", got)
 	}
 }

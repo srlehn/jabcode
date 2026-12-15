@@ -68,34 +68,13 @@ func denseDecodeMessage(data []byte, matrix *bitMatrix, length, height, maxIter,
 	}
 }
 
-// denseDecodeMessageBP is the pre-rewrite decodeMessageBP.
-func denseDecodeMessageBP(enc []float64, matrix *bitMatrix, length, checkbits, height, maxIter int, isCorrect *bool, startPos int, dec []byte) int {
-	lambda := make([]float64, length)
+// denseDecodeMessageBP is the pre-rewrite belief propagation over signed
+// channel values.
+func denseDecodeMessageBP(channel []float64, matrix *bitMatrix, length, height, maxIter int, isCorrect *bool, dec []byte) {
+	lambda := slices.Clone(channel)
 	oldNuRow := make([]float64, length)
 	nu := make([]float64, length*height)
 	index := make([]int, length)
-
-	for i := length - 1; i >= length-(height-checkbits); i-- {
-		enc[startPos+i] = 1.0
-		dec[startPos+i] = 0
-	}
-	meansum := 0.0
-	for i := 0; i < length; i++ {
-		meansum += enc[startPos+i]
-	}
-	meansum /= float64(length)
-	variance := 0.0
-	for i := 0; i < length; i++ {
-		d := enc[startPos+i] - meansum
-		variance += d * d
-	}
-	variance /= float64(length - 1)
-	for i := 0; i < length; i++ {
-		if dec[startPos+i] != 0 {
-			enc[startPos+i] = -enc[startPos+i]
-		}
-		lambda[i] = 2.0 * enc[startPos+i] / variance
-	}
 
 	for kl := 0; kl < maxIter; kl++ {
 		for j := 0; j < height; j++ {
@@ -147,11 +126,11 @@ func denseDecodeMessageBP(enc []float64, matrix *bitMatrix, length, checkbits, h
 					nu[k*length+i] = lambda[i] + (sum - oldNuRow[k])
 				}
 			}
-			lambda[i] = 2.0*enc[startPos+i]/variance + sum
+			lambda[i] = channel[i] + sum
 			if lambda[i] < 0 {
-				dec[startPos+i] = 1
+				dec[i] = 1
 			} else {
-				dec[startPos+i] = 0
+				dec[i] = 0
 			}
 		}
 
@@ -159,7 +138,7 @@ func denseDecodeMessageBP(enc []float64, matrix *bitMatrix, length, checkbits, h
 		for i := 0; i < height; i++ {
 			temp := 0
 			for j := 0; j < length; j++ {
-				if matrix.get(i, j) && dec[startPos+j]&1 == 1 {
+				if matrix.get(i, j) && dec[j]&1 == 1 {
 					temp ^= 1
 				}
 			}
@@ -174,7 +153,6 @@ func denseDecodeMessageBP(enc []float64, matrix *bitMatrix, length, checkbits, h
 			break
 		}
 	}
-	return 1
 }
 
 // equivCode names one (wc, wr, capacity) family under test. bpHeight mirrors
@@ -250,23 +228,21 @@ func TestDecodeMessageBPSparseEquivalence(t *testing.T) {
 			for i := range rel {
 				rel[i] = rng.Float64()
 			}
-			denseEnc, sparseEnc := slices.Clone(rel), slices.Clone(rel)
 			denseDec, sparseDec := slices.Clone(vec), slices.Clone(vec)
+			observed := c.capacity - (height - rank)
+			channel, ok := softChannel(rel[:observed], vec[:observed])
+			if !ok {
+				t.Fatalf("%s vector %d: no channel from random reliabilities", c.name, vi)
+			}
+			channel = pinDependentParity(channel, c.capacity, 0, denseDec)
 			var denseOK, sparseOK bool
-			denseDecodeMessageBP(denseEnc, A, c.capacity, rank, height, maxIter, &denseOK, 0, denseDec)
-			decodeMessageBP(sparseEnc, idx, c.capacity, rank, height, maxIter, &sparseOK, 0, sparseDec)
+			denseDecodeMessageBP(channel, A, c.capacity, height, maxIter, &denseOK, denseDec)
+			decodeMessageBP(rel, idx, c.capacity, rank, height, maxIter, &sparseOK, 0, sparseDec)
 			if denseOK != sparseOK {
 				t.Errorf("%s vector %d: isCorrect diverges (dense %v, sparse %v)", c.name, vi, denseOK, sparseOK)
 			}
 			if !slices.Equal(denseDec, sparseDec) {
 				t.Errorf("%s vector %d: BP hard decisions diverge", c.name, vi)
-			}
-			for i := range denseEnc {
-				if math.Float64bits(denseEnc[i]) != math.Float64bits(sparseEnc[i]) {
-					t.Errorf("%s vector %d: enc[%d] diverges bitwise (dense %x, sparse %x)",
-						c.name, vi, i, math.Float64bits(denseEnc[i]), math.Float64bits(sparseEnc[i]))
-					break
-				}
 			}
 		}
 	}
