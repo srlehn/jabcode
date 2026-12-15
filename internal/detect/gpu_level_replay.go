@@ -264,16 +264,7 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 		return nil, PrimaryBatch{}, nil, err
 	}
 	out, err := replay.readParts(func(part gpuBatchPart) ([]byte, error) {
-		// A part no frame has needed before is recorded here, and takes back
-		// memory from the recordings made ahead as the first part did.
-		_, err := workspace.replayPart(replay, part)
-		if gpuReplayLacksMemory(err) && session.yieldRecordedAhead(workspace.contexts) {
-			_, err = workspace.replayPart(replay, part)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return workspace.submitReplayPart(replay, part)
+		return session.demandReplayPart(workspace, replay, part)
 	})
 	if err != nil {
 		// A failed submission leaves the resident caches in an unknown state,
@@ -297,6 +288,22 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 		replay.width, replay.height, mode, nil, channels, materialize,
 	)
 	return detector, batch, func() {}, nil
+}
+
+// demandReplayPart submits a part of the replay a frame is reading. A part no
+// frame has needed before is recorded first, and takes back memory from the
+// recordings made ahead as the replay's first part did.
+func (session *GPUDecodeSession) demandReplayPart(
+	workspace *gpuDecodeWorkspace, replay *gpuLevelReplay, part gpuBatchPart,
+) ([]byte, error) {
+	_, err := workspace.replayPart(replay, part)
+	if gpuReplayLacksMemory(err) && session.yieldRecordedAhead(workspace.contexts) {
+		_, err = workspace.replayPart(replay, part)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return workspace.submitReplayPart(replay, part)
 }
 
 // PrepareLevelReplay records a level's batch for ReplayLevelBatch before a
@@ -536,7 +543,7 @@ func (workspace *gpuDecodeWorkspace) replayPart(
 	if err != nil {
 		return fail(err)
 	}
-	recording, err := recorder.Seal()
+	recording, err := workspace.sealReplay(recorder)
 	if err != nil {
 		return fail(fmt.Errorf("jabcode: seal GPU level %d replay: %w", replay.level, err))
 	}

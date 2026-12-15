@@ -373,6 +373,9 @@ type gpuDecodeWorkspace struct {
 	ownsKernels   bool
 	ladder        *gpuCanvasLadder
 	contexts      *gpuRouteContextPool
+	// sealReplay ends the recording of a level replay's part; tests inject
+	// failures through it.
+	sealReplay func(*vulki.Recorder) (*vulki.Recording, error)
 	// primaryResults joins one winning attempt and the finder state from each
 	// level before the sole host-facing result download.
 	primaryResults *vulki.Buffer
@@ -427,6 +430,7 @@ func newGPUDecodeWorkspace(
 			device, kernels, ladder,
 			uint64(levelCount*gpuPrimaryCompactBytes), historicalBytes,
 		),
+		sealReplay:        (*vulki.Recorder).Seal,
 		primaryResults:    primaryResults,
 		historicalResults: historicalResults,
 		primarySuccess:    primarySuccess,

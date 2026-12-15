@@ -5,11 +5,13 @@ package detect
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -444,5 +446,168 @@ func TestReplayTakesBackMemoryRecordedAhead(t *testing.T) {
 				t.Fatal("level 1 was recorded ahead again after its memory was taken back")
 			}
 		})
+	}
+}
+
+// failReplaySeals runs the device out of memory at the next seals of a replay
+// part, with everything the part records already recorded, and counts every
+// seal. The workspace outlives the session in the cache, so it gets its own
+// seal back.
+func failReplaySeals(t *testing.T, session *GPUDecodeSession, failures int) *int {
+	t.Helper()
+	workspace, seal := session.workspace, session.workspace.sealReplay
+	t.Cleanup(func() { workspace.sealReplay = seal })
+	seals := new(int)
+	workspace.sealReplay = func(recorder *vulki.Recorder) (*vulki.Recording, error) {
+		*seals++
+		if *seals <= failures {
+			return nil, fmt.Errorf("end command buffer: %w", vulki.ErrOutOfDeviceMemory)
+		}
+		return seal(recorder)
+	}
+	return seals
+}
+
+// TestReplayTakesBackMemoryForALaterPart runs out of memory in the middle of a
+// frame: its first part is recorded, and the retry passes it turns out to need
+// are not. One failure has to take back the level recorded ahead and end with
+// the whole batch's result. A second one has to reach the caller, which reads
+// the level on its CPU route, and leave no recording and no pinned context
+// behind. Nothing is left to give back then, so the next failure is not
+// retried, and the first frame the device has room for reads as before.
+func TestReplayTakesBackMemoryForALaterPart(t *testing.T) {
+	variants := []wire.Variant{wire.ISO23634}
+	families := FinderFamilyCurrent.Mask()
+	key := func(level int) gpuReplayKey { return gpuReplayKey{level: level, families: families} }
+	for _, test := range []struct {
+		name     string
+		failures int
+	}{{"given back", 1}, {"still short", 3}} {
+		t.Run(test.name, func(t *testing.T) {
+			session, symbol := openReplayTestSession(t, 2)
+			pool := emptyReplayTestPool(t, session)
+			blank := image.NewNRGBA(symbol.Bounds())
+			draw.Draw(blank, blank.Bounds(), image.White, image.Point{}, draw.Src)
+			read := func(frame image.Image) (PrimaryBatch, error) {
+				t.Helper()
+				if err := session.ReplaceBase(core.BitmapFromImage(frame)); err != nil {
+					t.Fatalf("replace base: %v", err)
+				}
+				_, batch, _, err := session.ReplayLevelBatch(0, variants, nil, families, IntensiveDetect)
+				return batch, err
+			}
+			want, err := read(symbol)
+			if err != nil || len(want.Attempts) == 0 {
+				t.Fatalf("read the symbol: %d attempts, %v", len(want.Attempts), err)
+			}
+			if err := session.PrepareLevelReplay(1, variants, nil, families, IntensiveDetect); err != nil {
+				t.Fatalf("prepare level 1: %v", err)
+			}
+
+			seals := failReplaySeals(t, session, test.failures)
+			_, err = read(blank)
+			if *seals != 2 {
+				t.Fatalf("the part was recorded %d times, want once more after the failure", *seals)
+			}
+			if session.replays[key(1)] != nil {
+				t.Fatal("the level recorded ahead kept its memory")
+			}
+			if test.failures == 1 {
+				if err != nil {
+					t.Fatalf("read with the memory given back: %v", err)
+				}
+				replay := session.replays[key(0)]
+				part := replay.parts[gpuBatchPart{geometryHead: true}]
+				if part == nil {
+					t.Fatal("the blank frame did not need the retry passes")
+				}
+				got := bytes.Clone(part.out)
+				whole, err := session.workspace.submitReplayPart(replay, gpuBatchPart{})
+				if err != nil {
+					t.Fatalf("whole batch: %v", err)
+				}
+				if !bytes.Equal(got, whole) {
+					t.Fatal("the part recorded again ends with a result unlike the whole batch's")
+				}
+			} else {
+				outOfMemory := func(err error) {
+					t.Helper()
+					if !errors.Is(err, vulki.ErrOutOfDeviceMemory) {
+						t.Fatalf("read without memory: %v, want it out of device memory", err)
+					}
+					if len(session.replays) != 0 || len(session.recording) != 0 || pool.pinned != 0 || pool.outstanding != 0 {
+						t.Fatalf("%d recordings, %d under way, %d pinned and %d leased contexts left behind",
+							len(session.replays), len(session.recording), pool.pinned, pool.outstanding)
+					}
+				}
+				outOfMemory(err)
+				_, err = read(symbol)
+				outOfMemory(err)
+				if *seals != 3 {
+					t.Fatalf("recorded %d times with nothing to give back, want once", *seals-2)
+				}
+			}
+
+			got, err := read(symbol)
+			if err != nil {
+				t.Fatalf("read the symbol again: %v", err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("the symbol reads as %+v, want %+v", got, want)
+			}
+			if len(session.replays) != 1 || pool.pinned != 1 || len(pool.live) != 1 {
+				t.Fatalf("%d recordings, %d pinned and %d live contexts, want level 0's alone",
+					len(session.replays), pool.pinned, len(pool.live))
+			}
+			if err := session.PrepareLevelReplay(1, variants, nil, families, IntensiveDetect); err == nil {
+				t.Fatal("level 1 was recorded ahead again after its memory was taken back")
+			}
+		})
+	}
+}
+
+// TestReplayTailRecordedAgainContinuesFromItsHead runs out of memory while the
+// geometry tail is recorded, after its head ran. Recording it again clears the
+// payload caches in between, and the tail still has to continue from what the
+// head left on the device and end with the whole batch's result.
+func TestReplayTailRecordedAgainContinuesFromItsHead(t *testing.T) {
+	session, _ := openReplayTestSession(t, 2)
+	variants := []wire.Variant{wire.ISO23634}
+	families := FinderFamilyCurrent.Mask()
+	if err := session.PrepareLevelReplay(1, variants, nil, families, IntensiveDetect); err != nil {
+		t.Fatalf("prepare level 1: %v", err)
+	}
+	workspace, err := session.enter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.leave()
+	replay, err := session.levelReplay(
+		workspace, gpuReplayKey{level: 0, families: families}, variants, nil, IntensiveDetect, true,
+	)
+	if err != nil {
+		t.Fatalf("record level 0: %v", err)
+	}
+	whole, err := workspace.submitReplayPart(replay, gpuBatchPart{})
+	if err != nil {
+		t.Fatalf("whole batch: %v", err)
+	}
+	whole = bytes.Clone(whole)
+	head, err := workspace.submitReplayPart(replay, gpuBatchPart{passHead: true, geometryHead: true})
+	if err != nil || !gpuBatchPassesSettled(head) {
+		t.Fatalf("the head did not settle its passes: %v", err)
+	}
+
+	seals := failReplaySeals(t, session, 1)
+	out, err := session.demandReplayPart(workspace, replay, gpuBatchPart{geometryTail: true})
+	if err != nil {
+		t.Fatalf("geometry tail: %v", err)
+	}
+	if *seals != 2 || session.replays[gpuReplayKey{level: 1, families: families}] != nil {
+		t.Fatalf("recorded %d times, level 1 given up %t, want twice and given up",
+			*seals, session.replays[gpuReplayKey{level: 1, families: families}] == nil)
+	}
+	if !bytes.Equal(out, whole) {
+		t.Fatal("the tail recorded again ends with a result unlike the whole batch's")
 	}
 }
