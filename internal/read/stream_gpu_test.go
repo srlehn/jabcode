@@ -105,6 +105,18 @@ func checkStreamBatchedRead(t *testing.T, frame image.Image, payload []byte, sta
 	if s.work.correctionChains != 1 || len(s.ring) != 1 || !s.ring[0].f.located {
 		t.Fatalf("work %+v, ring %+v", s.work, s.ring)
 	}
+	if !s.LastReadOnGPU() {
+		t.Fatal("a frame the device read does not say so")
+	}
+	if _, err := s.Decode(frame); err != nil || s.LastReadOnGPU() {
+		t.Fatalf("a frame read at the remembered position: %v, read on the GPU %t", err, s.LastReadOnGPU())
+	}
+	detect.SetGPURoutesDisabled(true)
+	defer detect.SetGPURoutesDisabled(false)
+	var cpu Stream
+	if got, err := cpu.Decode(frame); err != nil || !bytes.Equal(got, isoPayload(payload)) || cpu.LastReadOnGPU() {
+		t.Fatalf("a frame read on the CPU: %q, %v, read on the GPU %t", got, err, cpu.LastReadOnGPU())
+	}
 }
 
 // TestStreamReplaysTheLevelBatchOnTheNextFrame holds a replayed recording to

@@ -54,6 +54,7 @@ type Stream struct {
 	gpuHeight     int
 	gpuLevelCount int
 	gpuPreparing  bool // the session's level batches are being recorded ahead
+	readOnGPU     bool // the GPU read the current frame's message
 }
 
 // streamPrior is a remembered hypothesis: the level scale that read (or
@@ -136,6 +137,9 @@ const (
 	streamRingCap    = 3  // remembered hypotheses kept
 	streamPendingCap = 16 // carried hypotheses kept
 )
+
+// LastReadOnGPU reports whether the GPU read the last frame's message.
+func (s *Stream) LastReadOnGPU() bool { return s.readOnGPU }
 
 // NewStreamOnly returns an empty stream restricted to variant for internal
 // oracle tests. The zero Stream uses every decoder compiled into this build.
@@ -364,6 +368,7 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 	}
 	s.gen++
 	s.work = streamWork{}
+	s.readOnGPU = false
 	capabilities := s.capabilitySet()
 	wantedFinders := streamFinderFamilies(capabilities)
 	if wantedFinders == 0 {
@@ -433,6 +438,7 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 		if gpuSession != nil && !hyp.enlarged {
 			read := s.readDevice(gpuSession, streamGPULevel(p, hyp.side), wanted, capabilities)
 			if read.data != nil {
+				s.readOnGPU = true
 				s.work.correctionChains++
 				s.selectDeviceRoute(capabilities, read.f.family, read.data.Variant)
 				// The group's evidence predates a read that needed none of it.

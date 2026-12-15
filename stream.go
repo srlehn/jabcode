@@ -43,6 +43,12 @@ type Stream struct {
 // NewStream returns a Stream ready for its first frame.
 func NewStream() *Stream { return &Stream{} }
 
+// LastReadOnGPU reports whether the GPU read the message of the last frame. A
+// frame the stream reads at the symbol position an earlier frame found is read
+// on the CPU, as are frames without a GPU. It stands in for a per-frame report
+// and is removed when that exists.
+func (st *Stream) LastReadOnGPU() bool { return st.s.LastReadOnGPU() }
+
 // Reset discards retained geometry, pending searches, and cross-frame evidence.
 // Call it before reusing a Stream for a different coherent frame sequence.
 func (st *Stream) Reset() { st.s.Reset() }

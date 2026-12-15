@@ -76,6 +76,8 @@ is deliberately small:
   capability compiled into the build through the same integrated finder and
   physical-family sampling graph as single-image decode. `Reset` clears every
   retained search and content state before an unrelated sequence.
+  `LastReadOnGPU` says whether the GPU read the last frame, until a per-frame
+  report replaces it.
 
 Everything else lives under `internal/`.
 
