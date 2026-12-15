@@ -5,8 +5,10 @@ package detect
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"math"
+	"math/rand/v2"
 	"regexp"
 	"slices"
 	"strconv"
@@ -735,6 +737,110 @@ func TestGPUMetadataCorrectionCounts(t *testing.T) {
 	})
 }
 
+// TestGPUMetadataClosestHeader damages Part II beyond what its code repairs, on
+// every wire and colour count that carries it, and holds the device's decision
+// to the host's. Up to a third of the modules leaning to a wrong colour leaves
+// the header certain and equal to the clean one; modules of random colour leave
+// whatever message is closest, which both must name alike.
+func TestGPUMetadataClosestHeader(t *testing.T) {
+	type damage struct {
+		clean   gpuMetadataWalk
+		certain bool
+	}
+	var cases []gpuMetadataWalkCase
+	var damages []damage
+	rng := rand.New(rand.NewPCG(38, 19))
+	for _, format := range []wire.Encoding{wire.EncodeISO23634, wire.EncodeCurrentC, wire.EncodeISOHighColor} {
+		for _, colors := range format.Variant().ColorModes() {
+			if format == wire.EncodeISOHighColor && colors <= 8 {
+				continue
+			}
+			const eccLevel = 6
+			variant := format.Variant()
+			rendered, err := encode.Render(encode.Config{
+				Colors: colors, ModuleSize: 1, ECCLevel: eccLevel, SymbolNumber: 1, Format: format,
+			}, bytes.Repeat([]byte("closest header "), 4))
+			if err != nil {
+				t.Fatalf("render %d-colour %v symbol: %v", colors, variant, err)
+			}
+			fixture := gpuPayloadFixtureOf(t, rendered, colors, eccLevel)
+			clean := hostMetadataWalk(t, fixture.modules, variant)
+			modules := metadataPartIIModules(t, fixture.modules, variant, colors)
+			add := func(name string, certain bool, recolour func(at int, module image.Point) ([3]byte, bool)) {
+				damaged := fixture
+				damaged.frame = &core.Bitmap{
+					Width: fixture.frame.Width, Height: fixture.frame.Height, Channels: fixture.frame.Channels,
+					Pix: slices.Clone(fixture.frame.Pix),
+				}
+				for at, module := range modules {
+					if rgb, ok := recolour(at, module); ok {
+						paintGPUPayloadModule(damaged.frame, module, rgb)
+					}
+				}
+				cases = append(cases, gpuMetadataWalkCase{
+					fmt.Sprintf("%v %d colours, %s", variant, colors, name), damaged, variant,
+				})
+				damages = append(damages, damage{clean, certain})
+			}
+			// A module six tenths of the way to another colour reads as it.
+			// Flipping a module's top bit moves its colour the furthest.
+			add("leaning", true, func(at int, module image.Point) ([3]byte, bool) {
+				if at >= min(len(modules)/3, 4) {
+					return [3]byte{}, false
+				}
+				index := int(rendered.Matrix[module.Y*rendered.SideSize.X+module.X])
+				var rgb [3]byte
+				for k := range rgb {
+					own := float64(rendered.Palette[index*3+k])
+					other := float64(rendered.Palette[(index^colors/2)*3+k])
+					rgb[k] = byte(own + 0.6*(other-own))
+				}
+				return rgb, true
+			})
+			for range 3 {
+				add("random", false, func(int, image.Point) ([3]byte, bool) {
+					return [3]byte{byte(rng.IntN(256)), byte(rng.IntN(256)), byte(rng.IntN(256))}, true
+				})
+			}
+		}
+	}
+	testGPUMetadataWalks(t, cases, func(
+		t *testing.T, at int, _ *gpuResidentBinarizer, matrix *core.Bitmap, got gpuMetadataWalk,
+	) {
+		compareMetadataWalk(t, got, hostMetadataWalk(t, matrix, cases[at].variant))
+		if clean := damages[at].clean; damages[at].certain && (!got.PartIISyndromeOK || got.SideVersion != clean.SideVersion ||
+			got.ECL != clean.ECL || got.MaskType != clean.MaskType) {
+			t.Errorf("certain=%t version %v ECC %v mask %d, the symbol states version %v ECC %v mask %d",
+				got.PartIISyndromeOK, got.SideVersion, got.ECL, got.MaskType,
+				clean.SideVersion, clean.ECL, clean.MaskType)
+		}
+	})
+}
+
+// metadataPartIIModules lists the modules Part II of a clean grid occupies.
+func metadataPartIIModules(t *testing.T, modules *core.Bitmap, variant wire.Variant, colors int) []image.Point {
+	t.Helper()
+	at, count := metadataPartIIStart(t, modules, variant)
+	var out []image.Point
+	for bit := 0; bit < spec.PrimaryMetadataPart2Length; bit += spec.Log2Int(colors) {
+		out = append(out, at)
+		count++
+		spec.NextMetadataModuleInPrimary(modules.Height, modules.Width, count, &at.X, &at.Y)
+	}
+	return out
+}
+
+// paintGPUPayloadModule recolours one module of a rendered fixture's frame.
+func paintGPUPayloadModule(frame *core.Bitmap, module image.Point, rgb [3]byte) {
+	const margin = 2 * gpuPayloadTestModule
+	for py := range gpuPayloadTestModule {
+		for px := range gpuPayloadTestModule {
+			at := frame.Offset(margin+module.X*gpuPayloadTestModule+px, margin+module.Y*gpuPayloadTestModule+py)
+			copy(frame.Pix[at:], rgb[:])
+		}
+	}
+}
+
 // withPartIBitFlipped flips one bit of the Part I codeword. A module pair
 // stores three codeword bits as the NcColorEncode entry of their value, so
 // writing the entry of the value with that bit flipped is one codeword bit.
@@ -797,6 +903,61 @@ func testGPUMetadataCorrectionCounts(
 	host func(t *testing.T, matrix *core.Bitmap, got gpuMetadataWalk),
 ) {
 	t.Helper()
+	var walks []gpuMetadataWalkCase
+	for _, c := range cases {
+		walks = append(walks, gpuMetadataWalkCase{c.name, c.fixture, variant})
+	}
+	testGPUMetadataWalks(t, walks, func(
+		t *testing.T, at int, resident *gpuResidentBinarizer, matrix *core.Bitmap, got gpuMetadataWalk,
+	) {
+		c := cases[at]
+		if got.Defaulted || got.Rejected != c.rejected {
+			t.Fatalf("device walk defaulted=%t rejected=%t, want rejected=%t",
+				got.Defaulted, got.Rejected, c.rejected)
+		}
+		record := make([]byte, gpuMetadataRecordWords*4)
+		if err := resident.metadataRecord.Download(record); err != nil {
+			t.Fatalf("download GPU metadata record: %v", err)
+		}
+		word := func(index int) uint32 {
+			return binary.LittleEndian.Uint32(record[index*4:])
+		}
+		for _, part := range []struct {
+			name                 string
+			initial, corrections int
+			want                 uint32
+		}{
+			{"Part I", gpuMetadataRecordPart1Initial, gpuMetadataRecordPart1Corrections, c.part1},
+			{"Part II", gpuMetadataRecordPart2Initial, gpuMetadataRecordPart2Corrections, c.part2},
+		} {
+			if corrections := word(part.corrections); corrections != part.want {
+				t.Errorf("device %s corrections = %d, want %d", part.name, corrections, part.want)
+			}
+			if initial := word(part.initial); (initial != 0) != (part.want != 0) {
+				t.Errorf("device %s initial syndrome weight = %d, want %d corrections",
+					part.name, initial, part.want)
+			}
+		}
+		host(t, matrix, got)
+	})
+}
+
+// gpuMetadataWalkCase is one symbol for the device's metadata walk and the wire
+// it is read as.
+type gpuMetadataWalkCase struct {
+	name    string
+	fixture gpuPayloadFixture
+	variant wire.Variant
+}
+
+// testGPUMetadataWalks samples each case on the device, walks its metadata
+// there and hands the walk and the sampled grid to check.
+func testGPUMetadataWalks(
+	t *testing.T,
+	cases []gpuMetadataWalkCase,
+	check func(t *testing.T, at int, resident *gpuResidentBinarizer, matrix *core.Bitmap, got gpuMetadataWalk),
+) {
+	t.Helper()
 	width, height := 0, 0
 	for _, c := range cases {
 		width = max(width, c.fixture.frame.Width)
@@ -830,7 +991,7 @@ func testGPUMetadataCorrectionCounts(
 			t.Errorf("close GPU metadata test device: %v", err)
 		}
 	})
-	for _, c := range cases {
+	for at, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			w, h := c.fixture.frame.Width, c.fixture.frame.Height
 			frame := make([]byte, frameBytes)
@@ -850,38 +1011,11 @@ func testGPUMetadataCorrectionCounts(
 			if matrix == nil {
 				t.Fatal("GPU sampler rejected the fixture geometry")
 			}
-			got, err := resident.WalkMetadata(c.fixture.side, variant)
+			got, err := resident.WalkMetadata(c.fixture.side, c.variant)
 			if err != nil {
 				t.Fatalf("device metadata walk: %v", err)
 			}
-			if got.Defaulted || got.Rejected != c.rejected {
-				t.Fatalf("device walk defaulted=%t rejected=%t, want rejected=%t",
-					got.Defaulted, got.Rejected, c.rejected)
-			}
-			record := make([]byte, gpuMetadataRecordWords*4)
-			if err := resident.metadataRecord.Download(record); err != nil {
-				t.Fatalf("download GPU metadata record: %v", err)
-			}
-			word := func(index int) uint32 {
-				return binary.LittleEndian.Uint32(record[index*4:])
-			}
-			for _, part := range []struct {
-				name                 string
-				initial, corrections int
-				want                 uint32
-			}{
-				{"Part I", gpuMetadataRecordPart1Initial, gpuMetadataRecordPart1Corrections, c.part1},
-				{"Part II", gpuMetadataRecordPart2Initial, gpuMetadataRecordPart2Corrections, c.part2},
-			} {
-				if corrections := word(part.corrections); corrections != part.want {
-					t.Errorf("device %s corrections = %d, want %d", part.name, corrections, part.want)
-				}
-				if initial := word(part.initial); (initial != 0) != (part.want != 0) {
-					t.Errorf("device %s initial syndrome weight = %d, want %d corrections",
-						part.name, initial, part.want)
-				}
-			}
-			host(t, matrix, got)
+			check(t, at, resident, matrix, got)
 		})
 	}
 }
@@ -936,16 +1070,9 @@ func castPartIBlackModules(t *testing.T, fixture gpuPayloadFixture) *core.Bitmap
 	x, y := spec.PrimaryMetadataX, spec.PrimaryMetadataY
 	cast := 0
 	for count := range spec.PrimaryMetadataPart1ModuleNumber {
-		at := (margin + y*gpuPayloadTestModule) * frame.Width
-		at = (at + margin + x*gpuPayloadTestModule) * 4
+		at := frame.Offset(margin+x*gpuPayloadTestModule, margin+y*gpuPayloadTestModule)
 		if decode.DecodeModuleNC(frame.Pix[at:at+3]) == 0 {
-			for py := range gpuPayloadTestModule {
-				row := (margin + y*gpuPayloadTestModule + py) * frame.Width
-				for px := range gpuPayloadTestModule {
-					offset := (row + margin + x*gpuPayloadTestModule + px) * 4
-					copy(frame.Pix[offset:], []byte{100, 0, 0, 255})
-				}
-			}
+			paintGPUPayloadModule(frame, image.Pt(x, y), [3]byte{100, 0, 0})
 			cast++
 		}
 		spec.NextMetadataModuleInPrimary(fixture.side.Y, fixture.side.X, count+1, &x, &y)

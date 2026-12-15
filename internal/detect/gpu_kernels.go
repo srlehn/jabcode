@@ -1121,14 +1121,15 @@ var gpuKernelLayoutFinderDecision = []vulki.BindingLayout{
 	{Binding: 10, Access: vulki.BufferReadOnly},
 }
 
-// gpuKernelLayoutMetadataFinish is the field stage's layout: parameters and the
-// corrector's output in, the record out. It needs no grid; by then every module
-// it depends on has already been read.
+// gpuKernelLayoutMetadataFinish is the field stage's layout: parameters, the
+// corrector's output and the costs of Part II's modules in, the record out. It
+// needs no grid; by then every module it depends on has already been read.
 var gpuKernelLayoutMetadataFinish = []vulki.BindingLayout{
 	{Binding: 0, Access: vulki.BufferReadOnly},
 	{Binding: 1, Access: vulki.BufferReadOnly},
 	{Binding: 2, Access: vulki.BufferReadWrite},
 	{Binding: 3, Access: vulki.BufferReadOnly},
+	{Binding: 4, Access: vulki.BufferReadOnly},
 }
 
 var gpuKernelLayoutMetadataPayload = []vulki.BindingLayout{

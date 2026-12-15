@@ -84,6 +84,7 @@ var gpuShaderOverrideValues = func() map[string]float64 {
 		{"ADMIT_MIN_CHECKED_PATTERNS", core.AdmitMinCheckedPatterns},
 		{"ADMIT_FIXED_AGREEMENT_NUMERATOR", core.AdmitFixedAgreementNumerator},
 		{"ADMIT_FIXED_AGREEMENT_DENOMINATOR", core.AdmitFixedAgreementDenominator},
+		{"PART2_RANDOM_SHARE", core.PartIIRandomShare},
 	} {
 		values[value.name] = float64(value.value)
 	}
@@ -116,6 +117,7 @@ var gpuShaderPrelude = func() string {
 		{"METADATA_PARAM_PAYLOAD_AP_POS_X", gpuMetadataParamPayloadAPPosX},
 		{"METADATA_PARAM_PAYLOAD_AP_POS_Y", gpuMetadataParamPayloadAPPosY},
 		{"METADATA_PARAM_PROFILE", gpuMetadataParamProfile},
+		{"METADATA_PARAM_PART2_WORDS", gpuMetadataParamPart2Words},
 
 		{"METADATA_RECORD_STATUS", gpuMetadataRecordStatus},
 		{"METADATA_RECORD_MODULES", gpuMetadataRecordModules},

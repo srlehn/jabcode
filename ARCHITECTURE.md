@@ -544,6 +544,9 @@ of the frame's clutter competing for its candidate budget.
 - **`decsym.go`** - symbol metadata decode (Part I/II) and the data-map of
   reserved modules; Part I retries classification against finder-core colour
   references when absolute thresholds fail under a colour cast.
+- **`closest_header.go`** - the closest legal Part II message as one decision
+  over all its modules, for a part whose own code gave up;
+  `metadata_finish.wgsl` takes the same one on the device.
 - **`paldecode.go`** - embedded-palette reading, palette-referenced module
   classification, and the finder-core reference synthesis.
 - **`decoder.go`** - sampled modules to bits: demask -> deinterleave -> LDPC ->
@@ -940,6 +943,11 @@ failure, or reduce to the C behaviour on clean pixels):
   colour thresholds fail under a display cast, the Nc modules are re-classified
   against references synthesized from the symbol's own finder cores (offset
   from the black cores, per-channel gains from the cyan/yellow cores).
+- **Part II as one decision** - the C reader classifies each metadata module
+  alone and repairs the bits. Where that fails, every legal Part II message is
+  compared as the colours it would print, and the closest one is taken. It
+  counts as certain only when the runner-up lies at least twice as far;
+  otherwise the symbol goes through the admission of one with failed checks.
 - **Region-of-interest retry** - as the last resort the read repeats per
   proposed region (joint chroma-variance x gradient-energy tile score), so
   binarization and the finder scan work against the region's statistics

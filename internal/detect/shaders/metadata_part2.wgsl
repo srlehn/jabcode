@@ -1,5 +1,7 @@
 // Reads Part II of the primary metadata off the resident module grid and emits
-// its bits for the hard corrector.
+// its bits for the hard corrector, and behind them what every colour would have
+// cost each module, for the field stage to weigh whole messages by where the
+// corrector gives up.
 //
 // Unlike Part I this is the ordinary palette classification, because by now the
 // palette exists: the stage before this one read it, normalized it and derived
@@ -160,6 +162,28 @@ fn classify(rgb: vec3<u32>, x: u32, y: u32, colors: u32, copies: u32) -> u32 {
     return index;
 }
 
+// emit_costs stores one module's squared distance to every palette colour in
+// absolute RGB, as the host does in every mode. The part ends inside its last
+// module, whose low bits carry nothing, so there a colour takes the least cost
+// of all that agree with it on the bits above.
+fn emit_costs(rgb: vec3<u32>, x: u32, y: u32, colors: u32, copies: u32, module: u32, padding: u32) {
+    let copy = nearest_palette(x, y) % copies;
+    let value = vec3<i32>(rgb);
+    let base = PART2_LENGTH + module * colors;
+    for (var entry = 0u; entry < colors; entry += 1u) {
+        let at = RECORD_PALETTE + (copy * colors + entry) * 3u;
+        let delta = vec3<i32>(
+            i32(record[at]), i32(record[at + 1u]), i32(record[at + 2u]),
+        ) - value;
+        let cost = u32(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+        bits[base + entry] = cost;
+        let low = entry & ((1u << padding) - 1u);
+        if low != 0u {
+            bits[base + entry - low] = min(bits[base + entry - low], cost);
+        }
+    }
+}
+
 fn advance_metadata_module(position: ptr<function, vec2<i32>>, count: i32) {
     let width = i32(params[PARAM_SIDE_X]);
     let height = i32(params[PARAM_SIDE_Y]);
@@ -212,15 +236,20 @@ fn main() {
     var position = vec2<i32>(i32(record[RECORD_WALK_X]), i32(record[RECORD_WALK_Y]));
     var taken = record[RECORD_MODULES];
     var emitted = 0u;
+    var module = 0u;
     while emitted < PART2_LENGTH {
         if position.x < 0 || position.y < 0 || position.x >= width || position.y >= height {
             record[RECORD_STATUS] = 3u;
             return;
         }
-        let value = classify(
-            module_rgb(position.x, position.y),
-            u32(position.x), u32(position.y), colors, copies,
+        let rgb = module_rgb(position.x, position.y);
+        let value = classify(rgb, u32(position.x), u32(position.y), colors, copies);
+        let end = (module + 1u) * per_module;
+        emit_costs(
+            rgb, u32(position.x), u32(position.y), colors, copies, module,
+            select(0u, end - PART2_LENGTH, end > PART2_LENGTH),
         );
+        module += 1u;
         for (var i = 0u; i < per_module && emitted < PART2_LENGTH; i += 1u) {
             bits[emitted] = (value >> (per_module - 1u - i)) & 1u;
             emitted += 1u;

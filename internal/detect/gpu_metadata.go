@@ -139,8 +139,12 @@ const (
 	// slot, with bit gross/2-1 set where the part of that gross length is read
 	// without it.
 	gpuMetadataParamNoRepair = gpuMetadataParamMaxRowWeight + 1
-	gpuMetadataParamWords    = gpuMetadataParamNoRepair +
+
+	// The codewords of Part II's one-bit messages, two words each with the first
+	// codeword bit on top, for the profiles that carry the part.
+	gpuMetadataParamPart2Words = gpuMetadataParamNoRepair +
 		2*gpuMetadataRepairParts*gpuMetadataRepairColorSlots
+	gpuMetadataParamWords = gpuMetadataParamPart2Words + spec.PrimaryMetadataPart2Length
 )
 
 // The repair table's extent: metadata parts per symbol, and the colour counts a
@@ -400,6 +404,7 @@ func (resident *gpuResidentBinarizer) initializeMetadata() error {
 		vulki.BindBuffer(1, resident.ldpcNet),
 		vulki.BindBuffer(2, resident.metadataRecord),
 		vulki.BindBuffer(3, resident.ldpcNet),
+		vulki.BindBuffer(4, resident.ldpcBits),
 	)
 	if err != nil {
 		return fmt.Errorf("jabcode: bind resident GPU metadata fields: %w", err)
@@ -551,6 +556,12 @@ func gpuMetadataParams(side image.Point, variant wire.Variant) [gpuMetadataParam
 				}
 				put(gpuMetadataRepairWord(secondary, part, slot), off)
 			}
+		}
+	}
+	if variant.UsesISO23634Base() || variant == wire.CurrentC {
+		for bit, word := range ecc.MetadataUnitWords(spec.PrimaryMetadataPart2Length/2, variant) {
+			put(gpuMetadataParamPart2Words+2*bit, uint32(word>>32))
+			put(gpuMetadataParamPart2Words+2*bit+1, uint32(word))
 		}
 	}
 	vx, vy := spec.SizeToVersion(side.X)-1, spec.SizeToVersion(side.Y)-1

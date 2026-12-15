@@ -176,15 +176,18 @@ func DecodePrimaryMetadataPartI(matrix *core.Bitmap, symbol *core.DecodedSymbol,
 }
 
 // DecodePrimaryMetadataPartII decodes the version, ECC level and mask reference
-// from Part II of the primary metadata. syndromeOK reports whether the
-// hard-decoded part satisfied its LDPC parity checks - recorded for the
-// caller's observation, not enforced here.
+// from Part II of the primary metadata. syndromeOK reports whether the part was
+// read for certain: its corrected word satisfied the LDPC parity checks, or the
+// closest legal message was clearly closer than any other. It is recorded for
+// the caller's observation, not enforced here.
 func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []byte, normPalette, palThs []float64, moduleCount, x, y *int) (ret int, syndromeOK bool) {
-	// Ports decodePrimaryMetadataPartII in decoder.c.
+	// Ports decodePrimaryMetadataPartII in decoder.c, plus the closest-message
+	// fallback.
 	part2 := make([]byte, spec.PrimaryMetadataPart2Length)
 	colorNumber := 1 << (symbol.Meta.NC + 1)
 	bitsPerModule := spec.Log2Int(colorNumber)
 
+	var modules []image.Point
 	bitCount := 0
 	for bitCount < spec.PrimaryMetadataPart2Length {
 		bits := DecodeModuleHD(matrix, symbol.Palette, colorNumber, normPalette, palThs, *x, *y)
@@ -192,6 +195,7 @@ func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol
 			part2[bitCount] = (bits >> (bitsPerModule - 1 - i)) & 1
 			bitCount++
 		}
+		modules = append(modules, image.Pt(*x, *y))
 		dataMap[(*y)*matrix.Width+(*x)] = 1
 		(*moduleCount)++
 		spec.NextMetadataModuleInPrimary(matrix.Height, matrix.Width, *moduleCount, x, y)
@@ -207,32 +211,16 @@ func DecodePrimaryMetadataPartII(matrix *core.Bitmap, symbol *core.DecodedSymbol
 	if len(dec) == 0 {
 		return MetadataFailed, false
 	}
-
-	const vLen, eLen = 10, spec.ErrorCorrectionBits
-	v := 0
-	for i := range vLen / 2 {
-		v += int(dec[i]) << (vLen/2 - 1 - i)
+	message := uint32(0)
+	for _, bit := range dec {
+		message = message<<1 | uint32(bit)
 	}
-	symbol.Meta.SideVersion.X = v + 1
-	v = 0
-	for i := range vLen / 2 {
-		v += int(dec[i+vLen/2]) << (vLen/2 - 1 - i)
+	if !syndromeOK {
+		if closest, clear, found := closestPartII(matrix, symbol, modules); found {
+			message, syndromeOK = closest, clear
+		}
 	}
-	symbol.Meta.SideVersion.Y = v + 1
-
-	e := 0
-	for i := range eLen / 2 {
-		e += int(dec[vLen+i]) << (eLen/2 - 1 - i)
-	}
-	symbol.Meta.ECL.X = e + spec.MinColWeight
-	e = 0
-	for i := range eLen / 2 {
-		e += int(dec[vLen+eLen/2+i]) << (eLen/2 - 1 - i)
-	}
-	symbol.Meta.ECL.Y = e + spec.MinRowWeight
-
-	bi := vLen + eLen
-	symbol.Meta.MaskType = int(dec[bi])<<2 + int(dec[bi+1])<<1 + int(dec[bi+2])
+	symbol.Meta.SideVersion, symbol.Meta.ECL, symbol.Meta.MaskType = partIIMessageFields(message)
 	symbol.Meta.DockedPosition = 0
 
 	symbol.SideSize = image.Pt(spec.VersionToSize(symbol.Meta.SideVersion.X), spec.VersionToSize(symbol.Meta.SideVersion.Y))

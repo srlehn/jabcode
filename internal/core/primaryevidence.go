@@ -22,6 +22,13 @@ const (
 	AdmitFixedAgreementDenominator = 5
 )
 
+// PartIIRandomShare is how many times cheaper than a random message the closest
+// Part II message has to be where the part's own code gave up. Above that the
+// modules hold no Part II of the wire: they belong to another one or to no
+// symbol. The limit also ends the search for them early. The host and the device
+// both read it.
+const PartIIRandomShare = 4
+
 // FixedPatternsAdmitted reports whether enough format-fixed modules were
 // classified, and enough of them agree, to clear the fixed-pattern floor.
 func FixedPatternsAdmitted(agree, checked uint64) bool {
