@@ -87,9 +87,9 @@ const (
 )
 
 // evidenceAccumulator is the deterministic reduction of compatible snapshot
-// evidence in input order. signed is the additive channel value consumed by
-// belief propagation. weight and weightSquared retain enough information for
-// the effective sample count (sum(w)^2/sum(w^2)); samples distinguishes no
+// evidence in input order. signed is the additive channel value consumed by the
+// soft decoder. weight and weightSquared retain enough information for the
+// effective sample count (sum(w)^2/sum(w^2)); samples distinguishes no
 // opinion from weak observations. frames excludes suppressed duplicates.
 type evidenceAccumulator struct {
 	signed        []float64

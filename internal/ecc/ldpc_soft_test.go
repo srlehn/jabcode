@@ -18,10 +18,10 @@ func TestDecodeLDPCSoft(t *testing.T) {
 	codeword := EncodeLDPC(in, wc, wr)
 	for flip := -1; flip < len(codeword); flip++ {
 		hard := slices.Clone(codeword)
-		rel := slices.Repeat([]float64{4}, len(codeword))
+		rel := slices.Repeat([]float64{1}, len(codeword))
 		if flip >= 0 {
 			hard[flip] ^= 1
-			rel[flip] = 0.25
+			rel[flip] = 1.0 / 16
 		}
 		if dec, ok := DecodeLDPCSoft(rel, hard, wc, wr); !ok || !slices.Equal(dec, in) {
 			t.Fatalf("flip %d: ok %v, recovered the wrong message", flip, ok)
@@ -34,7 +34,7 @@ func TestDecodeLDPCSoft(t *testing.T) {
 // their reliabilities.
 func noisyCodeword(t *testing.T) (in, hard []byte, rel []float64, wc, wr int) {
 	t.Helper()
-	const pn, sigma = 3000, 0.62
+	const pn, sigma, strongest = 3000, 0.62, 4
 	wc, wr = 4, 9
 	in = make([]byte, pn)
 	for i := range in {
@@ -45,7 +45,7 @@ func noisyCodeword(t *testing.T) (in, hard []byte, rel []float64, wc, wr int) {
 	rel = make([]float64, len(hard))
 	for i, bit := range hard {
 		received := 1 - 2*float64(bit) + sigma*rng.NormFloat64()
-		rel[i] = math.Abs(received)
+		rel[i] = math.Abs(received) / strongest
 		hard[i] = 0
 		if received < 0 {
 			hard[i] = 1
@@ -57,38 +57,21 @@ func noisyCodeword(t *testing.T) (in, hard []byte, rel []float64, wc, wr int) {
 	return in, hard, rel, wc, wr
 }
 
-// TestDecodeLDPCSoftAnyUnit scales one codeword's reliabilities: the colour
-// metrics they come from differ by orders of magnitude between colour counts,
-// and their unit says nothing about the channel.
-func TestDecodeLDPCSoftAnyUnit(t *testing.T) {
-	in, hard, rel, wc, wr := noisyCodeword(t)
-	for _, unit := range []float64{1e-6, 1e-2, 1, 1e2, 27000, 1e9} {
-		scaled := slices.Clone(rel)
-		for i := range scaled {
-			scaled[i] *= unit
-		}
-		if dec, ok := DecodeLDPCSoft(scaled, slices.Clone(hard), wc, wr); !ok || !slices.Equal(dec, in) {
-			t.Errorf("unit %g: ok %v, message not recovered", unit, ok)
-		}
-	}
-}
-
 // TestDecodeLDPCSoftOutliers makes some right bits stand out far: neither one
 // nor a third of them may drown the evidence of the rest.
 func TestDecodeLDPCSoftOutliers(t *testing.T) {
 	in, hard, rel, wc, wr := noisyCodeword(t)
 	codeword := EncodeLDPC(in, wc, wr)
 	for _, every := range []int{len(rel), 3} {
-		for _, factor := range []float64{1e2, 1e6} {
-			strong := slices.Clone(rel)
-			for i := 0; i < len(strong); i += every {
-				if hard[i] == codeword[i] {
-					strong[i] *= factor
-				}
+		strong := slices.Clone(rel)
+		for i := range strong {
+			strong[i] /= 100
+			if i%every == 0 && hard[i] == codeword[i] {
+				strong[i] = 1
 			}
-			if dec, ok := DecodeLDPCSoft(strong, slices.Clone(hard), wc, wr); !ok || !slices.Equal(dec, in) {
-				t.Errorf("every %d times %g: ok %v, message not recovered", every, factor, ok)
-			}
+		}
+		if dec, ok := DecodeLDPCSoft(strong, slices.Clone(hard), wc, wr); !ok || !slices.Equal(dec, in) {
+			t.Errorf("every %d: ok %v, message not recovered", every, ok)
 		}
 	}
 }
@@ -99,7 +82,7 @@ func TestDecodeLDPCSoftUndecidedBits(t *testing.T) {
 	in, hard, rel, wc, wr := noisyCodeword(t)
 	undecided := 0
 	for i, bit := range EncodeLDPC(in, wc, wr) {
-		if hard[i] != bit && rel[i] < 0.1 {
+		if hard[i] != bit && rel[i] < 0.025 {
 			rel[i] = 0
 			undecided++
 		}
@@ -109,6 +92,20 @@ func TestDecodeLDPCSoftUndecidedBits(t *testing.T) {
 	}
 	if dec, ok := DecodeLDPCSoft(rel, hard, wc, wr); !ok || !slices.Equal(dec, in) {
 		t.Fatalf("%d undecided bits: ok %v, message not recovered", undecided, ok)
+	}
+}
+
+// TestDecodeLDPCSoftKeepsHardCorrection gives one sub-block a single wrong bit
+// and no evidence to find it by, beside sub-blocks that need theirs: what hard
+// correction repairs is not left to the evidence.
+func TestDecodeLDPCSoftKeepsHardCorrection(t *testing.T) {
+	in, hard, rel, wc, wr := noisyCodeword(t)
+	first := HardBlockSplit(len(hard), wc, wr).GrossSub
+	copy(hard[:first], EncodeLDPC(in, wc, wr))
+	hard[17] ^= 1
+	clear(rel[:first])
+	if dec, ok := DecodeLDPCSoft(rel, hard, wc, wr); !ok || !slices.Equal(dec, in) {
+		t.Fatalf("ok %v, message not recovered", ok)
 	}
 }
 
@@ -139,8 +136,8 @@ func TestDecodeLDPCSigned(t *testing.T) {
 			llr[i] = -4
 		}
 	}
-	// One low-confidence wrong bit forces belief propagation while the rest
-	// of the signed channel remains trustworthy.
+	// One low-confidence wrong bit forces the correction while the rest of the
+	// signed channel remains trustworthy.
 	llr[17] = -llr[17] / 32
 	wantInput := slices.Clone(llr)
 
@@ -154,6 +151,24 @@ func TestDecodeLDPCSigned(t *testing.T) {
 	for i := range llr {
 		if math.Float64bits(llr[i]) != math.Float64bits(wantInput[i]) {
 			t.Fatalf("signed decoder mutated input at %d", i)
+		}
+	}
+}
+
+// TestDecodeLDPCSignedAnyUnit scales one codeword's evidence: pooled evidence
+// grows with the frames behind it, and its size says nothing about the channel.
+func TestDecodeLDPCSignedAnyUnit(t *testing.T) {
+	in, hard, rel, wc, wr := noisyCodeword(t)
+	for _, unit := range []float64{1e-6, 1e-2, 1, 1e3} {
+		signed := make([]float64, len(rel))
+		for i, r := range rel {
+			signed[i] = r * unit
+			if hard[i] != 0 {
+				signed[i] = -signed[i]
+			}
+		}
+		if dec, ok := DecodeLDPCSigned(signed, wc, wr); !ok || !slices.Equal(dec, in) {
+			t.Errorf("unit %g: ok %v, message not recovered", unit, ok)
 		}
 	}
 }

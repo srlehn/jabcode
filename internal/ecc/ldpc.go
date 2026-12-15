@@ -4,6 +4,7 @@ import (
 	"iter"
 	"math"
 	"math/bits"
+	"slices"
 
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -408,8 +409,7 @@ func (layout HardBlockLayout) TrailingGrossSub() int {
 // up. No metadata part any supported format produces reaches 36 - ISO Part II
 // is 19 net and the longest, BSI Part III, is 30 - so the boundary itself is
 // unreachable. It is written the way the annex writes it so it cannot be read
-// as the other rule, and it lives here alone because the hard and soft decoders
-// both rebind wc and must not drift onto opposite sides of it.
+// as the other rule.
 func metadataColumnWeight(netLength int) int {
 	if netLength >= 36 {
 		return 3
@@ -464,7 +464,6 @@ func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant, repair
 	// the single-error repair are additions (the reference never verifies what
 	// decodeMessage produced).
 	length := len(data)
-	const maxIter = 25
 
 	layout := HardBlockSplit(length, wc, wr)
 	Pg, Pn, wc := layout.Pg, layout.Pn, layout.WC
@@ -494,12 +493,8 @@ func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant, repair
 			A, rank, idx = systematicParityCheckIndexedVariant(wc, wr, grossSub, variant)
 		}
 		start := it * oldGrossSub
-		if !syndromeOK(work, A, grossSub, rank, start) {
-			decodeMessage(work, idx, grossSub, rank, maxIter, start)
-			if !syndromeOK(work, A, grossSub, rank, start) && (!repair ||
-				!repairSingleError(work[start:start+grossSub], data[start:start+grossSub], idx, rank)) {
-				ok = false
-			}
+		if !correctHard(work[start:start+grossSub], A, idx, rank, repair) {
+			ok = false
 		}
 		// Compact the systematic message bits to the front of work.
 		for loop := 0; loop < netSub; loop++ {
@@ -507,6 +502,19 @@ func DecodeLDPCHardVariant(data []byte, wc, wr int, variant wire.Variant, repair
 		}
 	}
 	return work[:decodedLen], ok
+}
+
+// correctHard corrects one sub-block from its hard decisions alone and reports
+// whether it ends as a codeword.
+func correctHard(block []byte, A *bitMatrix, idx *ldpcIndex, rank int, repair bool) bool {
+	const maxIter = 25
+	if syndromeOK(block, A, len(block), rank, 0) {
+		return true
+	}
+	received := slices.Clone(block)
+	decodeMessage(block, idx, len(block), rank, maxIter, 0)
+	return syndromeOK(block, A, len(block), rank, 0) ||
+		repair && repairSingleError(block, received, idx, rank)
 }
 
 // syndromeOK reports whether the first rank parity checks of A are satisfied by

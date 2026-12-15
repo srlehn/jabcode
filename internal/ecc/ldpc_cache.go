@@ -127,14 +127,13 @@ func systematicEntryVariant(wc, wr, capacity int, encode bool, variant wire.Vari
 // so a message-code row holds exactly wr set bits and a column exactly wc -
 // walking these lists replaces the dense (row x column) bit probing of the
 // iterative decoders with identical results at a fraction of the work, and
-// lets belief propagation store its per-edge messages contiguously
+// lets the soft decoder store its per-edge messages contiguously
 // (rowOff[r]+slot) instead of in a rows x columns buffer.
 type ldpcIndex struct {
-	rowCols   [][]int32 // per row: ascending set columns
-	rowOff    []int32   // per row: cumulative edge offset; rowOff[rows] = total edges
-	colRows   [][]int32 // per column: ascending rows containing the column
-	colSlots  [][]int32 // per column: slot of the column in that row's rowCols
-	maxColDeg int
+	rowCols  [][]int32 // per row: ascending set columns
+	rowOff   []int32   // per row: cumulative edge offset; rowOff[rows] = total edges
+	colRows  [][]int32 // per column: ascending rows containing the column
+	colSlots [][]int32 // per column: slot of the column in that row's rowCols
 }
 
 func (m *bitMatrix) decoderIndex() *ldpcIndex {
@@ -156,7 +155,6 @@ func (m *bitMatrix) decoderIndex() *ldpcIndex {
 		for slot, c := range cols {
 			idx.colRows[c] = append(idx.colRows[c], int32(r))
 			idx.colSlots[c] = append(idx.colSlots[c], int32(slot))
-			idx.maxColDeg = max(idx.maxColDeg, len(idx.colRows[c]))
 		}
 	}
 	return idx

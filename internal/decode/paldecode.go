@@ -209,7 +209,7 @@ func decodeModuleAbs(rgb [3]byte, palette []byte, colorNumber, pIndex int) byte 
 // distance DecodeModuleHD ranks by (normalized RGB for the eight-colour palette,
 // absolute RGB for the higher modes, matching the hard classifier so the seed
 // bits and their confidences share one metric): a wide gap is a confident bit, a
-// near-tie an uncertain one. Belief propagation uses these to correct colour
+// near-tie an uncertain one. The soft decoder uses these to correct colour
 // confusions the hard decoder cannot. The magnitude is independent of the data
 // mask (an XOR only flips the hard bit, not its confidence), so it needs no
 // demasking before it rides the deinterleave alongside the bits.
@@ -243,24 +243,26 @@ func moduleReliabilities(matrix *core.Bitmap, colorNumber int, palette []byte, n
 			dist[i] = dr*dr + dg*dg + db*db
 		}
 	}
-	bpm := spec.Log2Int(colorNumber)
-	for p := range bpm {
-		shift := uint(bpm - 1 - p)
-		min0, min1 := math.Inf(1), math.Inf(1)
-		for c := range colorNumber {
-			if (c>>shift)&1 == 0 {
-				if dist[c] < min0 {
-					min0 = dist[c]
-				}
-			} else if dist[c] < min1 {
-				min1 = dist[c]
-			}
+	return appendBitReliabilities(dst, dist)
+}
+
+// appendBitReliabilities appends how reliable each bit of one module is, most
+// significant first: how much farther the nearest colour with the bit flipped
+// lies than the nearest colour, as a share of the largest distance the metric
+// of that colour count can give. payload_reliability.wgsl ranks the same way.
+func appendBitReliabilities(dst, distances []float64) []float64 {
+	largest := 3.0 // normalized channels
+	if len(distances) > 8 {
+		largest *= 255 * 255
+	}
+	bits := spec.Log2Int(len(distances))
+	for bit := range bits {
+		nearest := [2]float64{math.Inf(1), math.Inf(1)}
+		for color, d := range distances {
+			value := color >> (bits - 1 - bit) & 1
+			nearest[value] = min(nearest[value], d)
 		}
-		rel := min1 - min0
-		if rel < 0 {
-			rel = -rel
-		}
-		dst = append(dst, rel)
+		dst = append(dst, math.Abs(nearest[1]-nearest[0])/largest)
 	}
 	return dst
 }

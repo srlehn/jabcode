@@ -550,20 +550,7 @@ func appendBSIModuleReliabilities(dst []float64, matrix *core.Bitmap, palette []
 			distances[i] = dr*dr + dg*dg + db*db
 		}
 	}
-	bitsPerModule := spec.Log2Int(colorNumber)
-	for bit := range bitsPerModule {
-		shift := uint(bitsPerModule - 1 - bit)
-		minimum0, minimum1 := math.Inf(1), math.Inf(1)
-		for colorIndex := range colorNumber {
-			if colorIndex>>shift&1 == 0 {
-				minimum0 = min(minimum0, distances[colorIndex])
-			} else {
-				minimum1 = min(minimum1, distances[colorIndex])
-			}
-		}
-		dst = append(dst, math.Abs(minimum1-minimum0))
-	}
-	return dst
+	return appendBitReliabilities(dst, distances)
 }
 
 func fillBSIDataMap(dataMap []byte, width, height, symbolType int) {

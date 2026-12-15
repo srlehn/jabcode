@@ -592,18 +592,5 @@ func appendPreV2CModuleReliabilities(dst []float64, matrix *core.Bitmap, palette
 			dist[i] = dr*dr + dg*dg + db*db
 		}
 	}
-	bitsPerModule := spec.Log2Int(colorNumber)
-	for bit := range bitsPerModule {
-		shift := uint(bitsPerModule - 1 - bit)
-		min0, min1 := math.Inf(1), math.Inf(1)
-		for colorIndex := range colorNumber {
-			if colorIndex>>shift&1 == 0 {
-				min0 = min(min0, dist[colorIndex])
-			} else {
-				min1 = min(min1, dist[colorIndex])
-			}
-		}
-		dst = append(dst, math.Abs(min1-min0))
-	}
-	return dst
+	return appendBitReliabilities(dst, dist)
 }

@@ -9,6 +9,8 @@ import (
 	"image"
 	"math"
 	"math/bits"
+	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -763,5 +765,79 @@ func TestGPUPayloadChainMatchesHost(t *testing.T) {
 					deviceSymbol.Meta.DockedPosition, hostSymbol.Meta.DockedPosition)
 			}
 		})
+	}
+}
+
+// TestGPUSoftCorrectionMatchesHost holds the soft retries of both routes to one
+// outcome on symbols at the edge of what they can correct: every data module is
+// off by its own random amount, and a symbol reads on both routes or on neither.
+func TestGPUSoftCorrectionMatchesHost(t *testing.T) {
+	var cases []gpuMetadataWalkCase
+	rng := rand.New(rand.NewPCG(25, 24))
+	// edge is about the reach beyond which neither route reads the symbol.
+	for _, c := range []struct{ colors, edge int }{{4, 155}, {8, 147}, {16, 81}, {32, 67}, {64, 58}} {
+		clean := gpuPayloadRender(t, c.colors, 6, bytes.Repeat([]byte("soft correction edge "), 12))
+		variant := gpuPayloadVariant(c.colors)
+		obs, result := decode.ObservePrimary(clean.modules, &core.DecodedSymbol{WireVariant: variant})
+		if result != core.Success || obs == nil {
+			t.Fatalf("observe clean %d-colour modules: %d", c.colors, result)
+		}
+		dataMap := obs.Snapshot().DataMap
+		for step := range 41 {
+			reach := c.edge * (180 + step) / 200
+			noisy := clean
+			noisy.frame = &core.Bitmap{
+				Width: clean.frame.Width, Height: clean.frame.Height, Channels: clean.frame.Channels,
+				Pix: slices.Clone(clean.frame.Pix),
+			}
+			for module, reserved := range dataMap {
+				if reserved != 0 {
+					continue
+				}
+				at := image.Pt(module%clean.side.X, module/clean.side.X)
+				// Two equal channels can put a module exactly between two colours,
+				// where rounding alone decides the classification on each route.
+				var rgb [3]byte
+				for rgb[0] == rgb[1] || rgb[1] == rgb[2] || rgb[2] == rgb[0] {
+					for k := range rgb {
+						own := int(clean.modules.Pix[clean.modules.Offset(at.X, at.Y)+k])
+						rgb[k] = byte(max(0, min(255, own+rng.IntN(2*reach+1)-reach)))
+					}
+				}
+				paintGPUPayloadModule(noisy.frame, at, rgb)
+			}
+			cases = append(cases, gpuMetadataWalkCase{
+				fmt.Sprintf("%d colours off by up to %d, %d", c.colors, reach, step), noisy, variant,
+			})
+		}
+	}
+	read := 0
+	testGPUMetadataWalks(t, cases, func(t *testing.T, at int, resident *gpuResidentBinarizer, matrix *core.Bitmap, _ gpuMetadataWalk) {
+		host := &core.DecodedSymbol{WireVariant: cases[at].variant}
+		obs, ret := decode.ObservePrimary(matrix, host)
+		if ret != core.Success || obs == nil {
+			t.Fatalf("host observation failed: %d", ret)
+		}
+		if ret = core.Failure; obs.AdmitPayloadCorrection() {
+			ret = obs.CorrectPayload()
+		}
+		device := &core.DecodedSymbol{WireVariant: cases[at].variant}
+		got, handled, err := resident.DecodePrimary(matrix, device)
+		if err != nil || !handled {
+			t.Fatalf("device primary decode: handled=%v: %v", handled, err)
+		}
+		if got != ret {
+			t.Fatalf("device outcome %d, host %d", got, ret)
+		}
+		if ret != core.Success {
+			return
+		}
+		read++
+		if !bytes.Equal(device.Data, host.Data) {
+			t.Fatal("device and host read different messages")
+		}
+	})
+	if read == 0 || read == len(cases) {
+		t.Errorf("%d of %d symbols read; the test needs some on each side of the edge", read, len(cases))
 	}
 }

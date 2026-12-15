@@ -1,7 +1,6 @@
 package ecc
 
 import (
-	"math"
 	"math/rand"
 	"slices"
 	"testing"
@@ -68,106 +67,10 @@ func denseDecodeMessage(data []byte, matrix *bitMatrix, length, height, maxIter,
 	}
 }
 
-// denseDecodeMessageBP is the pre-rewrite belief propagation over signed
-// channel values.
-func denseDecodeMessageBP(channel []float64, matrix *bitMatrix, length, height, maxIter int, isCorrect *bool, dec []byte) {
-	lambda := slices.Clone(channel)
-	oldNuRow := make([]float64, length)
-	nu := make([]float64, length*height)
-	index := make([]int, length)
-
-	for kl := 0; kl < maxIter; kl++ {
-		for j := 0; j < height; j++ {
-			product := 1.0
-			count := 0
-			for i := 0; i < length; i++ {
-				if matrix.get(j, i) {
-					if kl == 0 {
-						product *= math.Tanh(lambda[i] * 0.5)
-					} else {
-						product *= math.Tanh(nu[j*length+i] * 0.5)
-					}
-					index[count] = i
-					count++
-				}
-			}
-			for i := 0; i < count; i++ {
-				idx := index[i]
-				var num, denum float64
-				switch {
-				case matrix.get(j, idx) && math.Tanh(nu[j*length+idx]*0.5) != 0.0 && kl > 0:
-					t := math.Tanh(nu[j*length+idx] * 0.5)
-					num, denum = 1+product/t, 1-product/t
-				case matrix.get(j, idx) && math.Tanh(lambda[idx]*0.5) != 0.0 && kl == 0:
-					t := math.Tanh(lambda[idx] * 0.5)
-					num, denum = 1+product/t, 1-product/t
-				default:
-					num, denum = 1+product, 1-product
-				}
-				switch {
-				case num == 0.0:
-					nu[j*length+idx] = -1
-				case denum == 0.0:
-					nu[j*length+idx] = 1
-				default:
-					nu[j*length+idx] = math.Log(num / denum)
-				}
-			}
-		}
-
-		for i := 0; i < length; i++ {
-			sum := 0.0
-			for k := 0; k < height; k++ {
-				sum += nu[k*length+i]
-				oldNuRow[k] = nu[k*length+i]
-			}
-			for k := 0; k < height; k++ {
-				if matrix.get(k, i) {
-					nu[k*length+i] = lambda[i] + (sum - oldNuRow[k])
-				}
-			}
-			lambda[i] = channel[i] + sum
-			if lambda[i] < 0 {
-				dec[i] = 1
-			} else {
-				dec[i] = 0
-			}
-		}
-
-		*isCorrect = true
-		for i := 0; i < height; i++ {
-			temp := 0
-			for j := 0; j < length; j++ {
-				if matrix.get(i, j) && dec[j]&1 == 1 {
-					temp ^= 1
-				}
-			}
-			if temp != 0 {
-				*isCorrect = false
-				break
-			}
-		}
-		if !*isCorrect && kl < maxIter-1 {
-			*isCorrect = true
-		} else {
-			break
-		}
-	}
-}
-
-// equivCode names one (wc, wr, capacity) family under test. bpHeight mirrors
-// decodeLDPC's height choice; hard decoding uses the matrix rank as height,
-// mirroring DecodeLDPCHard.
+// equivCode names one (wc, wr, capacity) family under test.
 type equivCode struct {
 	name             string
 	wc, wr, capacity int
-}
-
-func (c equivCode) bpHeight() int {
-	if c.wr > 3 {
-		return c.capacity / c.wr * c.wc
-	}
-	return c.capacity / 2
 }
 
 var equivCodes = []equivCode{
@@ -209,40 +112,6 @@ func TestDecodeMessageSparseEquivalence(t *testing.T) {
 			decodeMessage(sparse, idx, c.capacity, rank, maxIter, 0)
 			if !slices.Equal(dense, sparse) {
 				t.Errorf("%s vector %d: hard decode diverges", c.name, vi)
-			}
-		}
-	}
-}
-
-func TestDecodeMessageBPSparseEquivalence(t *testing.T) {
-	for _, c := range equivCodes {
-		if c.capacity > 1000 {
-			continue // the dense reference allocates length*height floats
-		}
-		rng := rand.New(rand.NewSource(2))
-		A, rank, idx := systematicParityCheckIndexed(c.wc, c.wr, c.capacity)
-		height := c.bpHeight()
-		for vi, vec := range equivVectors(rng, c.capacity) {
-			const maxIter = 25
-			rel := make([]float64, c.capacity)
-			for i := range rel {
-				rel[i] = rng.Float64()
-			}
-			denseDec, sparseDec := slices.Clone(vec), slices.Clone(vec)
-			observed := c.capacity - (height - rank)
-			channel, ok := softChannel(rel[:observed], vec[:observed])
-			if !ok {
-				t.Fatalf("%s vector %d: no channel from random reliabilities", c.name, vi)
-			}
-			channel = pinDependentParity(channel, c.capacity, 0, denseDec)
-			var denseOK, sparseOK bool
-			denseDecodeMessageBP(channel, A, c.capacity, height, maxIter, &denseOK, denseDec)
-			decodeMessageBP(rel, idx, c.capacity, rank, height, maxIter, &sparseOK, 0, sparseDec)
-			if denseOK != sparseOK {
-				t.Errorf("%s vector %d: isCorrect diverges (dense %v, sparse %v)", c.name, vi, denseOK, sparseOK)
-			}
-			if !slices.Equal(denseDec, sparseDec) {
-				t.Errorf("%s vector %d: BP hard decisions diverge", c.name, vi)
 			}
 		}
 	}

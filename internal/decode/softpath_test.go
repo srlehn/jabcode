@@ -39,7 +39,7 @@ func softPathSymbol(t *testing.T, payload []byte) (*core.Bitmap, []byte, *core.D
 // blendModule moves a module's pixel a fraction toward the given palette
 // colour: past one half the hard classifier reads the wrong colour, but the
 // small distance gap leaves the soft reliabilities low - an ambiguous bit
-// belief propagation can overrule.
+// soft decoding can overrule.
 func blendModule(bm *core.Bitmap, palette []byte, x, y, toColor int, frac float64) {
 	o := bm.Offset(x, y)
 	for k := range 3 {
@@ -51,7 +51,7 @@ func blendModule(bm *core.Bitmap, palette []byte, x, y, toColor int, frac float6
 
 // TestSoftPathRecoversAmbiguousModules exercises the production soft path
 // end to end - sample, demask, deinterleave, hard-decode failure, module
-// reliabilities, belief propagation - by blending a spread of data modules
+// reliabilities, soft decoding - by blending a spread of data modules
 // just past the classification boundary. The corrupted bit fraction sits
 // above the measured hard bit-flipping ceiling (about seven percent), so the
 // recovery must come from the soft retry weighting the ambiguous bits down.

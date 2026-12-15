@@ -693,8 +693,9 @@ remain open Stream work rather than a claim of this platform proof.
 
 - **`ldpc.go`** - LDPC code construction (Gallager + Gauss-Jordan), encoding,
   hard-decision decoding and read-only syndrome measurement.
-  **`ldpc_soft.go`** - log-domain belief propagation for the single-frame
-  fallback plus a direct signed-channel entry for accumulated evidence.
+  **`ldpc_soft.go`** - min-sum decoding, the update of `ldpc_soft.wgsl`, for
+  the single-frame fallback on the device's integer evidence scale, and for
+  accumulated signed evidence in any unit.
   **`bitmatrix.go`** - dense GF(2) matrix.
 - **`interleave.go`**, **`random.go`** - fixed-seed PRNG-driven (de)interleaving.
 

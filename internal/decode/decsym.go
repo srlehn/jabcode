@@ -481,7 +481,7 @@ func decodeSymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []byt
 	dec, eccOK := ecc.DecodeLDPCHardVariant(rawData, wc, wr, symbol.WireVariant, true)
 	if !eccOK || len(dec) != Pn {
 		// Hard decoding failed. Retry with soft decoding: the classification
-		// margins give belief propagation per-bit confidences that recover
+		// margins give the soft decoder per-bit confidences that recover
 		// colour confusions (from misregistration, ink spread) the hard
 		// decoder cannot. A clean capture decodes hard and never reaches here,
 		// so the clean path stays byte-identical.
@@ -494,7 +494,7 @@ func decodeSymbol(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []byt
 }
 
 // decodeSymbolSoft re-decodes the data modules with soft-decision LDPC, reusing
-// the deinterleaved hard bits as belief propagation's starting point and the
+// the deinterleaved hard bits as the soft decoder's starting point and the
 // classification margins as its per-bit reliabilities. It returns the net data
 // stream, or nil when soft decoding also fails.
 func decodeSymbolSoft(matrix *core.Bitmap, symbol *core.DecodedSymbol, dataMap []byte, normPalette []float64, hard []byte, wc, wr, Pn int, evidence *moduleEvidence) []byte {
