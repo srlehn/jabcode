@@ -5,6 +5,7 @@ package detect
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"sync"
 
 	"github.com/srlehn/vulki"
@@ -54,7 +55,7 @@ func (cache *gpuDeviceCache) deviceFor(width, height int) (*vulki.Device, error)
 			cache.err = fmt.Errorf("jabcode: open automatic GPU device: %w", err)
 			return
 		}
-		if !automaticGPUAdapter(device.Info()) {
+		if !automaticGPUAdapter(device.Info(), runtime.GOOS) {
 			info := device.Info()
 			cache.err = fmt.Errorf(
 				"jabcode: Vulkan adapter %q has unsupported automatic device type %d",
@@ -107,16 +108,24 @@ func automaticGPUWorkload(width, height int) bool {
 	return uint64(width)*uint64(height) >= automaticGPUMinPixels
 }
 
-func automaticGPUAdapter(info vulki.DeviceInfo) bool {
-	return info.DeviceType == vulki.DeviceTypeDiscreteGPU
+// automaticGPUAdapter admits a discrete adapter on every system, and on iOS
+// also the integrated GPU, the only kind an iPhone or iPad has.
+func automaticGPUAdapter(info vulki.DeviceInfo, goos string) bool {
+	switch info.DeviceType {
+	case vulki.DeviceTypeDiscreteGPU:
+		return true
+	case vulki.DeviceTypeIntegratedGPU:
+		return goos == "ios"
+	}
+	return false
 }
 
 // AutomaticGPURouteAvailable reports why the automatic device route cannot
 // engage for an image of this size, or nil when it can.
 //
-// vulki.Open answers a different question. It succeeds on a software or
-// integrated adapter, which the route then declines for not being discrete, so
-// a caller that probes only for Vulkan concludes the device route is live where
+// vulki.Open answers a different question. It succeeds on a software adapter,
+// and outside iOS on an integrated one, which the route then declines, so a
+// caller that probes only for Vulkan concludes the device route is live where
 // it is not. Callers asserting on device work ask here instead of restating the
 // route's rule and drifting from it.
 //

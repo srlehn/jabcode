@@ -297,8 +297,8 @@ func TestGPUDecodePyramidReusesSessionState(t *testing.T) {
 
 	// Every assertion below counts transfers the automatic route makes, so the
 	// test has to skip wherever that route declines rather than fail. Whether
-	// Vulkan opens is a different question: a software or integrated adapter
-	// opens fine and is then rejected for not being discrete, so probing for
+	// Vulkan opens is a different question: a software adapter, or outside
+	// iOS an integrated one, opens fine and is then rejected, so probing for
 	// Vulkan alone left this test failing on every such machine. Ask the route.
 	if err := detect.AutomaticGPURouteAvailable(base.Dx(), base.Dy()); err != nil {
 		t.Skipf("automatic device route unavailable: %v", err)

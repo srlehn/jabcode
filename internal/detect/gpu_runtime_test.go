@@ -49,18 +49,24 @@ func TestAutomaticGPUAdapterClassification(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		deviceType vulki.DeviceType
+		goos       string
 		want       bool
 	}{
-		{name: "other", deviceType: vulki.DeviceTypeOther},
-		{name: "integrated", deviceType: vulki.DeviceTypeIntegratedGPU},
-		{name: "discrete", deviceType: vulki.DeviceTypeDiscreteGPU, want: true},
-		{name: "virtual", deviceType: vulki.DeviceTypeVirtualGPU},
-		{name: "CPU", deviceType: vulki.DeviceTypeCPU},
+		{name: "other", deviceType: vulki.DeviceTypeOther, goos: "linux"},
+		{name: "integrated", deviceType: vulki.DeviceTypeIntegratedGPU, goos: "linux"},
+		{name: "integrated on macOS", deviceType: vulki.DeviceTypeIntegratedGPU, goos: "darwin"},
+		{name: "integrated on iOS", deviceType: vulki.DeviceTypeIntegratedGPU, goos: "ios", want: true},
+		{name: "discrete", deviceType: vulki.DeviceTypeDiscreteGPU, goos: "linux", want: true},
+		{name: "virtual", deviceType: vulki.DeviceTypeVirtualGPU, goos: "linux"},
+		{name: "virtual on iOS", deviceType: vulki.DeviceTypeVirtualGPU, goos: "ios"},
+		{name: "CPU", deviceType: vulki.DeviceTypeCPU, goos: "linux"},
+		{name: "CPU on iOS", deviceType: vulki.DeviceTypeCPU, goos: "ios"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got := automaticGPUAdapter(vulki.DeviceInfo{DeviceType: test.deviceType})
+			got := automaticGPUAdapter(vulki.DeviceInfo{DeviceType: test.deviceType}, test.goos)
 			if got != test.want {
-				t.Fatalf("automaticGPUAdapter(%d) = %v, want %v", test.deviceType, got, test.want)
+				t.Fatalf("automaticGPUAdapter(%d, %q) = %v, want %v",
+					test.deviceType, test.goos, got, test.want)
 			}
 		})
 	}

@@ -230,8 +230,9 @@ jabcode encode --symbols 0:4x4,2:4x4 --output cascade.png < payload.bin
 - `Decode` is intended to return errors, not panic, on malformed or hostile
   images. Callers should still bound untrusted image dimensions before decoding.
 - Native large resolution-pyramid reads use Vulkan preprocessing automatically
-  when the selected adapter reports a discrete-GPU device type. There is no GPU
-  build tag or required runtime configuration; smaller images, unavailable
+  when the selected adapter reports a discrete-GPU device type, or on iOS an
+  integrated one. There is no GPU build tag or required runtime
+  configuration; smaller images, unavailable
   Vulkan and software implementations such as llvmpipe use the CPU path
   transparently. `GOOS=js` builds run the same reader over a WebGPU session
   when a large enough frame has a browser GPU, and over the CPU path otherwise;

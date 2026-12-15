@@ -221,7 +221,8 @@ files without implying a GopherJS runtime compatibility claim. Regular Go
 `js/wasm` is the tested browser execution path.
 For a native frame of at least 1024 by 1024 pixels, automatic selection lazily
 opens Vulkan once and uses it only when the selected adapter reports a
-discrete-GPU device type; smaller work, unavailable Vulkan and CPU
+discrete-GPU device type, or on iOS an integrated one; smaller work,
+unavailable Vulkan and CPU
 implementations such as llvmpipe use the CPU path. One retained
 GPU workspace is leased to a decode and cached for another same-sized call. A
 `Stream` keeps its lease and recorded level batches between frames but parks

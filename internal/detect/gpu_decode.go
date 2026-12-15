@@ -100,8 +100,8 @@ type gpuPreparedPrimaryLevel struct {
 }
 
 // NewAutomaticGPUDecodeSession starts a resident decode workspace when the
-// image crosses the measured GPU threshold and a measured discrete Vulkan
-// adapter is available. A nil session means the caller should use the CPU path.
+// image crosses the measured GPU threshold and an admitted Vulkan adapter is
+// available: a discrete one, or on iOS the integrated GPU. A nil session means the caller should use the CPU path.
 func NewAutomaticGPUDecodeSession(base *core.Bitmap, levelCount int) (*GPUDecodeSession, error) {
 	return automaticGPUDecode.begin(base, levelCount)
 }
