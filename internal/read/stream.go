@@ -121,6 +121,7 @@ type streamSearch struct {
 	enlargedGen   uint64
 	work          streamWork
 	writes        uint64
+	epoch         uint64
 }
 
 func (s *Stream) saveSearch() streamSearch {
@@ -130,16 +131,19 @@ func (s *Stream) saveSearch() streamSearch {
 		routeCursor: s.routeCursor, routeFailures: s.routeFailures,
 		ring: s.ring, pending: s.pending, group: s.group,
 		gen: s.gen, enlargedGen: s.enlargedGen, work: s.work, writes: s.writes,
+		epoch: s.epoch,
 	}
 }
 
 // restoreSearch puts back the state from before frame f, when f made every
 // write since. Another frame's writes since then stand, f's partial ones with
-// them: each write leaves the state consistent on its own.
+// them: each write leaves the state consistent on its own. A Reset since the
+// snapshot, even one before f began, leaves the state as the Reset made it:
+// the snapshot belongs to the discarded sequence.
 func (s *Stream) restoreSearch(before streamSearch, f *streamFrame) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.writes-before.writes != f.writes || s.epoch != f.epoch {
+	if s.writes-before.writes != f.writes || s.epoch != before.epoch || f.epoch != before.epoch {
 		return
 	}
 	s.routeCursor, s.routeFailures = before.routeCursor, before.routeFailures
