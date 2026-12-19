@@ -1235,23 +1235,26 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 // frame. answered reports that the group settled the frame: a confirmed
 // payload, an aggregate correction whichever way it went, or evidence the
 // group holds back from a single-frame correction because it already carries
-// it or now outweighs it. Its caller holds s.mu, through an aggregate
+// it or now outweighs it. A frame whose own evidence is more consistent than
+// the pool's corrects its own. Its caller holds s.mu, through an aggregate
 // correction too, so the group a correction reads is the one it confirms.
 func (f *streamFrame) groupEvidence(s *Stream, snap *decode.ObservationSnapshot, found finding,
 	src image.Point) (data *Message, ok, answered bool) {
 	grouped, changed := false, false
-	if found.located && !f.banked && len(snapshotFrameEvidence(snap)) > 0 {
+	frame := snapshotFrameEvidence(snap)
+	if found.located && !f.banked && len(frame) > 0 {
 		f.banked = true
 		grouped, changed = s.group.admit(snap, found, src)
 	}
 	if !grouped {
 		return nil, false, false
 	}
-	if s.group.confirmedMatch(snapshotFrameEvidence(snap)) {
+	if s.group.confirmedMatch(frame) {
 		return cloneMessage(s.group.confirmedMessage), true, true
 	}
 	a := s.group.accumulatedEvidence()
-	if changed && s.group.correctionDue(&a) {
+	own := s.group.frameMoreConsistent(frame, &a)
+	if !own && changed && s.group.correctionDue(&a) {
 		f.work.correctionChains++
 		s.group.recordAttempt(&a)
 		symbol, ret := snap.CorrectEvidence(a.signed)
@@ -1279,7 +1282,7 @@ func (f *streamFrame) groupEvidence(s *Stream, snap *decode.ObservationSnapshot,
 	// group cannot know that what it carries failed, and with frames in
 	// flight a duplicate of a frame still correcting would otherwise fail
 	// unread.
-	if (!changed || a.frames > 1) && s.ownCorrecting == 0 {
+	if !own && (!changed || a.frames > 1) && s.ownCorrecting == 0 {
 		return nil, false, true
 	}
 	s.ownCorrecting++

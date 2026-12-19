@@ -17,13 +17,14 @@ import (
 // several goroutines at once, with resets racing them. Under the race
 // detector it checks that frames share the search state only under the
 // stream's lock; in any run, that a frame reads only the payload it shows,
-// never one a concurrent frame showed, and that clean frames still read.
+// never one a concurrent frame showed, and that every undamaged frame reads
+// on every attempt, whatever the frames beside it left in the shared state.
 func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
-	frames, shows, _ := mixedStreamFrames(t)
+	frames, shows, undamaged := mixedStreamFrames(t)
 	const workers, rounds = 4, 3
 	var stream Stream
 	defer func() { _ = stream.Close() }()
-	var reads atomic.Int32
+	reads := make([]atomic.Int32, len(frames))
 	type wrongRead struct {
 		frame int
 		data  []byte
@@ -39,7 +40,7 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 					if err != nil {
 						continue
 					}
-					reads.Add(1)
+					reads[j].Add(1)
 					if shows[j] == nil || !bytes.Equal(message.Data, shows[j]) {
 						wrong <- wrongRead{j, message.Data}
 					}
@@ -57,8 +58,10 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 	for w := range wrong {
 		t.Errorf("frame %d read bytes it does not show: %x", w.frame, w.data)
 	}
-	if reads.Load() == 0 {
-		t.Fatal("no frame read")
+	for j := range undamaged {
+		if got := reads[j].Load(); shows[j] != nil && got != workers*rounds {
+			t.Errorf("undamaged frame %d read %d of %d times", j, got, workers*rounds)
+		}
 	}
 }
 

@@ -209,6 +209,20 @@ func hardDecisions(signed []float64) []byte {
 	return hard
 }
 
+// frameMoreConsistent reports whether one frame's own hard decisions satisfy
+// more of the group's parity checks than the pooled evidence does. The
+// content gate admits a different code whose strong bits mostly agree, so
+// pooled evidence can be a mixture; the frame then corrects its own
+// observation rather than spending its one correction on the mixture.
+func (g *evidenceGroup) frameMoreConsistent(frame []float64, a *evidenceAccumulator) bool {
+	if a.frames < 2 || len(frame) != len(a.signed) {
+		return false
+	}
+	own, _, ownValid := ecc.LDPCSyndromeWeight(hardDecisions(frame), g.meta.ecl.X, g.meta.ecl.Y)
+	pooled, _, pooledValid := ecc.LDPCSyndromeWeight(a.hardBits(), g.meta.ecl.X, g.meta.ecl.Y)
+	return ownValid && pooledValid && own < pooled
+}
+
 // accumulatedEvidence reduces every usable snapshot currently retained by
 // the group. Recomputing from the bounded window avoids order-changing
 // subtraction when the oldest snapshot is evicted.
