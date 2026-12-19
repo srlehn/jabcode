@@ -95,6 +95,47 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 	}
 }
 
+// TestStreamSimultaneousDuplicateFramesAllRead starts the same clean frame
+// on several goroutines of a fresh stream at once, as frames of a code held
+// still arrive while earlier ones are still decoding. The evidence group
+// holds back a duplicate of evidence it carries, which is sound only once the
+// frame that carried it in has finished its own correction; every copy must
+// read.
+func TestStreamSimultaneousDuplicateFramesAllRead(t *testing.T) {
+	payload := bytes.Repeat([]byte{0x00, 0x5c, 0x41, 0xff}, 24)
+	version := image.Pt(7, 7)
+	clean, err := encode.Run(encode.Config{
+		Colors: 8, ModuleSize: 5, ECCLevel: spec.DefaultECCLevel,
+		Format: wire.EncodeISO23634, Opaque: true, SymbolNumber: 1,
+		SymbolPositions: []int{0}, SymbolVersions: []image.Point{version},
+		SymbolECCLevels: []int{spec.DefaultECCLevel},
+	}, payload)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	const runs, copies = 20, 4
+	var failed atomic.Int32
+	for range runs {
+		var stream Stream
+		var start, wg sync.WaitGroup
+		start.Add(1)
+		for range copies {
+			wg.Go(func() {
+				start.Wait()
+				message, err := stream.DecodeMessage(clean)
+				if err != nil || !bytes.Equal(message.Data, payload) {
+					failed.Add(1)
+				}
+			})
+		}
+		start.Done()
+		wg.Wait()
+	}
+	if n := failed.Load(); n != 0 {
+		t.Errorf("%d of %d simultaneous copies did not read", n, runs*copies)
+	}
+}
+
 // TestStreamDecodeLetsImageMethodsUseTheStream decodes a frame whose Bounds
 // method closes the stream, as a caller's image may run any code in its
 // methods. The stream must call no method of the caller's image under its

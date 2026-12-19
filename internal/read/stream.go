@@ -61,6 +61,7 @@ type Stream struct {
 	ring          []streamPrior     // remembered hypotheses, most recent first
 	pending       []streamHyp       // untried hypotheses carried across frames, FIFO
 	group         evidenceGroup     // fixed-anchor content evidence, separate from the search ring
+	ownCorrecting int               // frames correcting their own observation the group also holds
 	gen           uint64            // frames begun, monotonic: a frame's number
 	enlargedGen   uint64            // generation that last spent the enlarged attempt, 0 for none
 	epoch         uint64            // advanced by Reset; a frame begun before it no longer writes
@@ -89,6 +90,10 @@ type streamFrame struct {
 	work      streamWork
 	readOnGPU bool
 	banked    bool
+	// ownCorrecting is set while the frame corrects its own observation
+	// after banking it in the evidence group, counted in the stream's
+	// ownCorrecting.
+	ownCorrecting bool
 
 	// The device session the frame's current device step holds, and the
 	// detach count it took it at. base is the frame's image as the device
@@ -259,7 +264,7 @@ func (s *Stream) Reset() {
 		s.capabilities = 0
 	}
 	s.routeCursor, s.routeFailures = 0, 0
-	s.ring, s.pending, s.group = nil, nil, evidenceGroup{}
+	s.ring, s.pending, s.group, s.ownCorrecting = nil, nil, evidenceGroup{}, 0
 	s.gen, s.enlargedGen, s.work = 0, 0, streamWork{}
 	s.epoch++
 	s.mu.Unlock()
@@ -1146,6 +1151,12 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 	if answered {
 		return data, ok
 	}
+	if f.ownCorrecting {
+		// Deferred so a panicking correction still ends the count, and after
+		// the confirmation below, so a duplicate finds the payload confirmed
+		// rather than held back.
+		defer f.write(func(s *Stream) { s.ownCorrecting-- })
+	}
 
 	f.work.correctionChains++
 	if correctPrimaryPayload(obs, nil) != core.Success {
@@ -1213,7 +1224,17 @@ func (f *streamFrame) groupEvidence(s *Stream, snap *decode.ObservationSnapshot,
 	if s.group.aggregateDisabled {
 		return nil, false, false
 	}
-	return nil, false, !changed || a.frames > 1
+	// Holding evidence back is sound only once every frame that went on to
+	// correct its own observation from the group has finished: until then the
+	// group cannot know that what it carries failed, and with frames in
+	// flight a duplicate of a frame still correcting would otherwise fail
+	// unread.
+	if (!changed || a.frames > 1) && s.ownCorrecting == 0 {
+		return nil, false, true
+	}
+	s.ownCorrecting++
+	f.ownCorrecting = true
+	return nil, false, false
 }
 
 // latestPrior reads the ring's front, the hypothesis the frame replays.
