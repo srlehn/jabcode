@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/encode"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -92,35 +93,67 @@ func TestStreamCleanFramesReadAfterFailedCorrections(t *testing.T) {
 // where the build reads them. The route order starts on ISO, which admits a C
 // frame's metadata, and turns to the C interpretation after failed
 // corrections; from there the ISO interpretation goes first only where its
-// payload bits are plausible, so every later C frame reads.
+// payload bits are plausible, so every later C frame reads. A byte alone in the
+// largest symbol is nearly all zeros, which satisfy most parity checks under
+// either interpretation.
 func TestStreamReadsCurrentCCodes(t *testing.T) {
 	if !currentCReadEnabled {
 		t.Skip("current C-reference reading is not compiled")
 	}
-	payloads := [][]byte{
-		bytes.Repeat([]byte{0x00, 0x5c, 0x41, 0xff}, 24),
-		bytes.Repeat([]byte{0x00, 0x5c, 0x42, 0x80}, 24),
+	for _, test := range []struct {
+		name     string
+		side     int
+		payloads [][]byte
+	}{
+		{"filled", 7, [][]byte{
+			bytes.Repeat([]byte{0x00, 0x5c, 0x41, 0xff}, 24),
+			bytes.Repeat([]byte{0x00, 0x5c, 0x42, 0x80}, 24),
+		}},
+		{"padded", 32, [][]byte{{0x41}, {0x42}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			defer detect.SetGPURoutesDisabled(detect.GPURoutesDisabled())
+			detect.SetGPURoutesDisabled(true)
+			var codes []image.Image
+			for _, payload := range test.payloads {
+				codes = append(codes, encodeStreamTestSide(t, wire.EncodeCurrentC, payload, test.side))
+			}
+			var stream Stream
+			defer func() { _ = stream.Close() }()
+			const frames = 8
+			firstRead := -1
+			for i := range frames {
+				message, err := stream.DecodeMessage(codes[i%2])
+				switch {
+				case err != nil && firstRead >= 0:
+					t.Errorf("frame %d: C-reference code did not read after frame %d did: %v", i, firstRead, err)
+				case err != nil:
+				case !bytes.Equal(message.Data, test.payloads[i%2]) || message.Variant != wire.CurrentC:
+					t.Errorf("frame %d: read %d bytes as %v, want the C-reference payload", i, len(message.Data), message.Variant)
+				case firstRead < 0:
+					firstRead = i
+				}
+			}
+			if firstRead < 0 {
+				t.Fatalf("no C-reference code read in %d frames", frames)
+			}
+		})
 	}
-	var codes []image.Image
-	for _, payload := range payloads {
-		codes = append(codes, encodeStreamTestCode(t, wire.EncodeCurrentC, payload))
+}
+
+// TestRestrictedStreamReadsNoOtherVariant shows a stream restricted to the C
+// interpretation a clean ISO code, which it must leave unread.
+func TestRestrictedStreamReadsNoOtherVariant(t *testing.T) {
+	if !currentCReadEnabled {
+		t.Skip("current C-reference reading is not compiled")
 	}
-	var stream Stream
+	code := encodeStreamTestCode(t, wire.EncodeISO23634, bytes.Repeat([]byte{0x00, 0x5c, 0x41, 0xff}, 24))
+	stream := NewStreamOnly(wire.CurrentC)
 	defer func() { _ = stream.Close() }()
-	const frames = 8
-	firstRead := -1
-	for i := range frames {
-		message, err := stream.DecodeMessage(codes[i%2])
-		read := err == nil && bytes.Equal(message.Data, payloads[i%2])
-		switch {
-		case read && firstRead < 0:
-			firstRead = i
-		case !read && firstRead >= 0:
-			t.Errorf("frame %d: C-reference code did not read after frame %d did: %v", i, firstRead, err)
+	for i := range 4 {
+		if message, err := stream.DecodeMessage(code); err == nil {
+			t.Fatalf("frame %d read as %v", i, message.Variant)
 		}
-	}
-	if firstRead < 0 {
-		t.Fatalf("no C-reference code read in %d frames", frames)
 	}
 }
 
@@ -156,7 +189,12 @@ func mixedStreamFrames(t *testing.T) (frames []image.Image, shows [][]byte, unda
 
 func encodeStreamTestCode(t *testing.T, format wire.Encoding, payload []byte) image.Image {
 	t.Helper()
-	version := image.Pt(7, 7)
+	return encodeStreamTestSide(t, format, payload, 7)
+}
+
+func encodeStreamTestSide(t *testing.T, format wire.Encoding, payload []byte, side int) image.Image {
+	t.Helper()
+	version := image.Pt(side, side)
 	img, err := encode.Run(encode.Config{
 		Colors: 8, ModuleSize: 5, ECCLevel: spec.DefaultECCLevel,
 		Format: format, Opaque: true, SymbolNumber: 1,

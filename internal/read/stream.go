@@ -2,6 +2,7 @@ package read
 
 import (
 	"image"
+	"math"
 	"sync"
 	"sync/atomic"
 
@@ -1027,7 +1028,8 @@ func observeStreamRoute(sample streamSample, route streamRoute, capabilities wir
 		// first wherever its payload bits sit nearer a codeword than chance.
 		if !route.variant.UsesISO23634Base() {
 			var iso streamObservation
-			if observeCurrentRoute(sample, isoCurrentRoute(capabilities), capabilities, &iso) &&
+			if isoRoute, compiled := isoCurrentRoute(capabilities); compiled &&
+				observeCurrentRoute(sample, isoRoute, capabilities, &iso) &&
 				isoCodewordPlausible(iso.primary) {
 				*observed = iso
 				return true
@@ -1065,32 +1067,44 @@ func observeCurrentRoute(sample streamSample, route streamRoute, capabilities wi
 	return true
 }
 
-// isoCurrentRoute is the compiled ISO-base route of the current finder
-// family, or a zero-family route when the build compiles none.
-func isoCurrentRoute(capabilities wire.Capabilities) streamRoute {
+// isoCurrentRoute is the ISO-base route of the current finder family among the
+// stream's capabilities. The zero route is itself a valid ISO route, so whether
+// there is one is told apart from which.
+func isoCurrentRoute(capabilities wire.Capabilities) (route streamRoute, ok bool) {
 	variants, n := currentObservationVariants(capabilities)
 	for _, variant := range variants[:n] {
 		if variant.UsesISO23634Base() {
-			return streamRoute{family: detect.FinderFamilyCurrent, variant: variant}
+			return streamRoute{family: detect.FinderFamilyCurrent, variant: variant}, true
 		}
 	}
-	return streamRoute{}
+	return streamRoute{}, false
 }
 
 // isoCodewordPlausible reports whether an ISO-base observation's payload
 // hard decisions sit nearer a codeword than chance. Under a wrong
-// interpretation or on a misread grid each parity check holds by chance, so
-// half of them fail; a correct read fails far fewer. The midpoint between
-// the two separates them without spending a correction.
+// interpretation or on a misread grid the bits a parity check takes are
+// unrelated, so it fails as often as their number of ones is odd; a correct
+// read fails far fewer checks. The midpoint between the two separates them
+// without spending a correction.
+//
+// That chance is half only where ones and zeros are even. A short message in a
+// large symbol leaves mostly zeros, which satisfy most checks under any
+// interpretation, so the chance is taken at the share of ones the bits have.
 func isoCodewordPlausible(obs *decode.PrimaryObservation) bool {
 	snap := obs.Snapshot()
 	frame := snapshotFrameEvidence(snap)
 	if len(frame) == 0 {
 		return false
 	}
-	unsatisfied, checks, valid := ecc.LDPCSyndromeWeight(hardDecisions(frame), snap.Meta.ECL.X, snap.Meta.ECL.Y)
-	chance := checks / 2
-	return valid && unsatisfied < chance/2
+	bits := hardDecisions(frame)
+	unsatisfied, checks, valid := ecc.LDPCSyndromeWeight(bits, snap.Meta.ECL.X, snap.Meta.ECL.Y)
+	ones := 0
+	for _, bit := range bits {
+		ones += int(bit)
+	}
+	balance := 1 - 2*float64(ones)/float64(len(bits))
+	oddParity := (1 - math.Pow(balance, float64(snap.Meta.ECL.Y))) / 2
+	return valid && float64(unsatisfied) < oddParity*float64(checks)/2
 }
 
 // replayQuad seeds a read directly from a remembered frame-coordinate quad
