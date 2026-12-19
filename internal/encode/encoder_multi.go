@@ -13,11 +13,8 @@ import (
 
 // codeParamsMulti holds the geometry of a multi-symbol code.
 type codeParamsMulti struct {
-	dimension           int
-	codeSize            image.Point
-	minX, minY          int
-	rows, cols          int
-	rowHeight, colWidth []int
+	dimension int
+	codeSize  image.Point
 }
 
 // generateMulti runs the encoding pipeline for a multi-symbol code.
@@ -126,6 +123,44 @@ func (e *encoder) initSymbols() error {
 		e.symbols[i].index = i
 		e.symbols[i].sideSize = image.Pt(spec.VersionToSize(e.symbolVersions[i].X), spec.VersionToSize(e.symbolVersions[i].Y))
 	}
+	return e.placeSymbols()
+}
+
+// placeSymbols sets each symbol's origin in the code, against the edge of the
+// host it docks to. That is where a reader looks for it, and only a docked edge
+// makes two symbols share a size: those that merely follow each other in the
+// position grid can differ, so rows and columns have no common one.
+func (e *encoder) placeSymbols() error {
+	area := func(i int) image.Rectangle {
+		return image.Rectangle{Max: e.symbols[i].sideSize}.Add(e.symbols[i].origin)
+	}
+	bounds := area(0)
+	for i := 1; i < e.symbolNumber; i++ {
+		s := &e.symbols[i]
+		host := area(s.host)
+		s.origin = host.Min
+		switch i {
+		case e.symbols[s.host].docked[0]: // top
+			s.origin.Y -= s.sideSize.Y
+		case e.symbols[s.host].docked[1]: // bottom
+			s.origin.Y = host.Max.Y
+		case e.symbols[s.host].docked[2]: // left
+			s.origin.X -= s.sideSize.X
+		case e.symbols[s.host].docked[3]: // right
+			s.origin.X = host.Max.X
+		}
+		for k := range i {
+			if area(i).Overlaps(area(k)) {
+				return fmt.Errorf("jabcode: the symbols at positions %d and %d overlap at these versions",
+					e.symbolPositions[k], e.symbolPositions[i])
+			}
+		}
+		bounds = bounds.Union(area(i))
+	}
+	for i := range e.symbols {
+		e.symbols[i].origin = e.symbols[i].origin.Sub(bounds.Min)
+	}
+	e.codeSize = bounds.Size()
 	return nil
 }
 
@@ -433,60 +468,9 @@ func (e *encoder) fillSymbol(i int, message []byte, length int) {
 	}
 }
 
-// codeParaMulti computes the multi-symbol code geometry.
+// codeParaMulti returns the multi-symbol code geometry.
 func (e *encoder) codeParaMulti() codeParamsMulti {
-	// Ports getCodePara in encoder.c.
-	var cp codeParamsMulti
-	if e.symbolNumber == 1 {
-		// no master width/height override is exposed; use the module size
-	}
-	cp.dimension = e.moduleSize
-
-	maxX, maxY := 0, 0
-	for i := 0; i < e.symbolNumber; i++ {
-		p := tables.SymbolPos[e.symbolPositions[i]]
-		cp.minX = min(cp.minX, p.X)
-		cp.minY = min(cp.minY, p.Y)
-		maxX = max(maxX, p.X)
-		maxY = max(maxY, p.Y)
-	}
-	cp.rows = maxY - cp.minY + 1
-	cp.cols = maxX - cp.minX + 1
-	cp.rowHeight = make([]int, cp.rows)
-	cp.colWidth = make([]int, cp.cols)
-
-	for x := cp.minX; x <= maxX; x++ {
-		for i := 0; i < e.symbolNumber; i++ {
-			if tables.SymbolPos[e.symbolPositions[i]].X == x {
-				cp.colWidth[x-cp.minX] = e.symbols[i].sideSize.X
-				cp.codeSize.X += cp.colWidth[x-cp.minX]
-				break
-			}
-		}
-	}
-	for y := cp.minY; y <= maxY; y++ {
-		for i := 0; i < e.symbolNumber; i++ {
-			if tables.SymbolPos[e.symbolPositions[i]].Y == y {
-				cp.rowHeight[y-cp.minY] = e.symbols[i].sideSize.Y
-				cp.codeSize.Y += cp.rowHeight[y-cp.minY]
-				break
-			}
-		}
-	}
-	return cp
-}
-
-// symbolStart returns the top-left module coordinate of symbol k in the code.
-func (e *encoder) symbolStart(k int, cp *codeParamsMulti) (startx, starty int) {
-	col := tables.SymbolPos[e.symbolPositions[k]].X - cp.minX
-	row := tables.SymbolPos[e.symbolPositions[k]].Y - cp.minY
-	for c := range col {
-		startx += cp.colWidth[c]
-	}
-	for r := range row {
-		starty += cp.rowHeight[r]
-	}
-	return startx, starty
+	return codeParamsMulti{dimension: e.moduleSize, codeSize: e.codeSize}
 }
 
 // maskSymbolsMulti masks the data modules of all symbols. With a buffer it
@@ -497,11 +481,8 @@ func (e *encoder) maskSymbolsMulti(maskType int, masked []int, cp *codeParamsMul
 		e.mask = maskType
 	}
 	for k := 0; k < e.symbolNumber; k++ {
-		startx, starty := 0, 0
-		if masked != nil && cp != nil {
-			startx, starty = e.symbolStart(k, cp)
-		}
 		s := &e.symbols[k]
+		startx, starty := s.origin.X, s.origin.Y
 		w, h := s.sideSize.X, s.sideSize.Y
 		for y := range h {
 			for x := range w {
@@ -549,8 +530,8 @@ func (e *encoder) createBitmapMulti(cp codeParamsMulti) {
 	height := cp.dimension * cp.codeSize.Y
 	img := image.NewPaletted(image.Rect(0, 0, width, height), rgbPalette(e.palette))
 	for k := 0; k < e.symbolNumber; k++ {
-		startx, starty := e.symbolStart(k, &cp)
 		s := &e.symbols[k]
+		startx, starty := s.origin.X, s.origin.Y
 		w, h := s.sideSize.X, s.sideSize.Y
 		for x := startx; x < startx+w; x++ {
 			for y := starty; y < starty+h; y++ {

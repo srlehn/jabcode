@@ -68,14 +68,17 @@ type encoder struct {
 
 	palette []byte
 	symbols []symbol
-	bitmap  *image.Paletted
-	mask    int
+	// codeSize is a multi-symbol code's size in modules.
+	codeSize image.Point
+	bitmap   *image.Paletted
+	mask     int
 }
 
 // symbol is the internal per-symbol working state.
 type symbol struct {
 	index    int
 	sideSize image.Point
+	origin   image.Point // top-left module in the code
 	host     int
 	docked   [4]int
 	wcwr     [2]int
