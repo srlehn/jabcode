@@ -10,15 +10,17 @@ import (
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/ecc"
+	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/tables"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // Stream decodes one ordered, coherent frame sequence under a fixed per-frame
 // work quota. Unlike the single-image Decode, which escalates
-// through regions of interest and an alignment-pattern fallback until
-// everything failed, a Stream frame spends at most one replay of a remembered
-// hypothesis, one whole-frame scan, one queued scale attempt and one
-// admission-gated payload correction on the host, then returns and waits
+// through regions of interest until everything failed, a Stream frame spends at
+// most one replay of a remembered hypothesis, one whole-frame scan, one queued
+// scale attempt and one admission-gated payload correction on the host, with one
+// retry of that correction along the alignment patterns, then returns and waits
 // for the next frame: in a coherent sequence the next frame is usually cheaper
 // than searching this one harder. Hypotheses the budget could not try carry over
 // to the following frames in deterministic order, so a hard first lock
@@ -106,6 +108,11 @@ type streamFrame struct {
 	gpuDetached uint64
 	base        *core.Bitmap
 	noGPU       bool
+
+	// deviceAligned is set while the level being read had a device batch judge
+	// the current family, whose graph has its own alignment retry. A batch that
+	// failed to run, or did not weigh everything, leaves the retry to the host.
+	deviceAligned bool
 }
 
 // write runs fn on the stream's shared state under its lock and counts it. A
@@ -224,8 +231,7 @@ func (frame *preparedFrame) detectorChannels() [3]*core.Bitmap {
 
 // streamWork counts the work one frame actually spent. The scheduler's
 // budget is a testable contract: every scheduler counter has a hard per-frame
-// cap, and the exhaustive ladder's host stages (regions of interest,
-// alignment-pattern fallback) never run. A device batch is bounded by its own
+// cap, and the exhaustive ladder's regions of interest never run. A device batch is bounded by its own
 // fixed graph instead: its quad alternatives, alignment retry and corrections
 // share one replay, so a batch that reads nothing leaves correctionChains
 // alone and one that reads counts as a single correction, which ends the frame.
@@ -236,6 +242,7 @@ type streamWork struct {
 	frameScans          int // fresh whole-frame scans (cap 1)
 	queuedScaleAttempts int // carried-queue scale attempts (cap 1)
 	enlargedAttempts    int // enlarged single-scale attempts (cap 1)
+	alignmentRetries    int // host alignment-pattern resamples after a failed correction (cap 1)
 	correctionChains    int // payload corrections spent, a reading batch as one (cap 1)
 	deviceReplays       int // level batches replayed on the device (cap 2 a scan)
 }
@@ -693,7 +700,9 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 			found.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
 		}
 		wanted := wantedFinders
+		f.deviceAligned = false // the level before may have had a batch, this one not
 		if read, ok := f.deviceRead(img, p, hyp, wanted, capabilities); ok {
+			f.deviceAligned = wanted.Has(detect.FinderFamilyCurrent) && !read.unjudged.Has(detect.FinderFamilyCurrent)
 			if read.data != nil {
 				f.readOnGPU = true
 				f.work.correctionChains++
@@ -1111,8 +1120,8 @@ func isoCodewordPlausible(obs *decode.PrimaryObservation) bool {
 // on a prepared, already balanced canvas of the remembered level: no finder
 // search, one direct sample, and a strict validity pre-check as the cheap
 // miss - a drifted or stale quad is refused before any payload correction.
-// There is no alignment-pattern fallback; a miss falls to the re-locating scan
-// on the same canvas.
+// A miss before the correction falls to the re-locating scan on the same
+// canvas.
 func (f *streamFrame) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPrior, capabilities wire.Capabilities) (data *Message, ok bool) {
 	bm := frame.bitmap
 	// The canvas is the level itself, so scaling the frame-coordinate quad
@@ -1212,7 +1221,7 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 	}
 	answered := false
 	f.write(func(s *Stream) { data, ok, answered = f.groupEvidence(s, snap, found, src) })
-	if answered {
+	if answered && (ok || f.work.correctionChains == 0) {
 		return data, ok
 	}
 	if f.ownCorrecting {
@@ -1222,9 +1231,16 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 		defer f.write(func(s *Stream) { s.ownCorrecting-- })
 	}
 
-	f.work.correctionChains++
-	if correctPrimaryPayload(obs, nil) != core.Success {
-		return nil, false
+	corrected := false
+	if !answered {
+		f.work.correctionChains++
+		corrected = correctPrimaryPayload(obs, nil) == core.Success
+	}
+	if !corrected {
+		if obs = f.correctAligned(bm, chFn, &symbols[0]); obs == nil {
+			return nil, false
+		}
+		snap = obs.Snapshot()
 	}
 	var ch [3]*core.Bitmap
 	if symbols[0].Meta.DockedPosition != 0 {
@@ -1243,6 +1259,38 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 		}
 	})
 	return data, true
+}
+
+// correctAligned resamples a primary whose correction failed along its alignment
+// patterns and corrects that sample, returning its observation, or nil where it
+// does not correct either. The finder quad alone places the modules of a large
+// symbol through one perspective, which a lens's distortion or a display's
+// slight bend pulls off them between the corners; dense colors read wrong there
+// first. A device batch makes the same retry, so a frame that had one does not
+// repeat it.
+func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitmap, symbol *core.DecodedSymbol) *decode.PrimaryObservation {
+	version := symbol.Meta.SideVersion
+	if f.deviceAligned || f.work.alignmentRetries > 0 || version.X < 1 || version.X > 32 || version.Y < 1 || version.Y > 32 ||
+		max(version.X, version.Y) < tables.FirstAlignmentVersion {
+		return nil
+	}
+	f.work.alignmentRetries++
+	finders := make([]detect.FinderPattern, len(symbol.PatternPositions))
+	for i, center := range symbol.PatternPositions {
+		finders[i] = detect.FinderPattern{Typ: i, FoundCount: 1, Center: center, ModuleSize: symbol.ModuleSize}
+	}
+	symbol.SideSize = image.Pt(spec.VersionToSize(version.X), spec.VersionToSize(version.Y))
+	d := &detect.PrimaryDetector{BM: bm, Ch: chFn(), FPs: finders, Mode: detect.IntensiveDetect}
+	matrix := samplePrimaryByAlignment(d.SampleByAlignment, symbol, d.FPs, nil, nil)
+	if matrix == nil {
+		return nil
+	}
+	obs, ret := decode.ObservePrimary(matrix, symbol)
+	if ret != core.Success || obs == nil || !obs.AdmitPayloadCorrection() ||
+		correctPrimaryPayload(obs, nil) != core.Success {
+		return nil
+	}
+	return obs
 }
 
 // groupEvidence admits one frame's observation to the evidence group, once per

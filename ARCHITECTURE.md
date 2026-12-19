@@ -606,7 +606,8 @@ of the frame's clutter competing for its candidate budget.
   byte agreement or, for a locate-only finding, on its own decode.
 - **`stream.go`** - `Stream`: deterministic frame-sequence decoding under one
   replay, one upright scan, one carried finer-scale attempt and one host
-  correction chain per frame. Recent winning quads and unused hypotheses are
+  correction chain per frame, retried once along the alignment patterns where
+  no device batch made that retry. Recent winning quads and unused hypotheses are
   bounded search state; a miss never falls through to the exhaustive
   single-image ladder. One capability mask determines the finder signatures in
   the shared traversal; each physical family is sampled at most once per scan,
@@ -657,6 +658,7 @@ ordered frame
        -> BSI signature     -> one sample -> BSI/pre-v2.0 rules
   -> deterministic route cursor
   -> at most one payload correction
+       -> on failure, one alignment-pattern sample and correction
   -> payload or bounded miss
 ```
 
