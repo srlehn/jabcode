@@ -75,9 +75,11 @@ is deliberately small:
   exhaustive single-image ladder. It automatically consumes every decoder
   capability compiled into the build through the same integrated finder and
   physical-family sampling graph as single-image decode. `Reset` clears every
-  retained search and content state before an unrelated sequence.
-  `LastReadOnGPU` says whether the GPU read the last frame, until a per-frame
-  report replaces it.
+  retained search and content state before an unrelated sequence. It is safe
+  for concurrent use: concurrent calls decode in parallel, frames are
+  numbered as their calls begin, and results complete in any order.
+  `LastReadOnGPU` says whether the GPU read the frame that completed last,
+  until a per-frame report replaces it.
 
 Everything else lives under `internal/`.
 
@@ -625,7 +627,14 @@ of the frame's clutter competing for its candidate budget.
   decode, not the stream. After the first
   frame that replays, a goroutine records the session's other level batches,
   so a frame that loses its lock pays only for their device work; it ends
-  when the session closes.
+  when the session closes. Concurrent frames share the retained search state
+  and the evidence group under one lock, held only to read or write them,
+  with a pooled correction inside it; each frame keeps its own work counters
+  and canvases. The device session serves one frame at a time, and a frame
+  that finds it held reads on the host instead of waiting. A reset during
+  frames in flight discards their later writes. Called one frame at a time,
+  the stream is deterministic as described; concurrent frames depend on
+  timing for which state each reads and which holds the device.
 - **`evidencegroup.go`** - the separate fixed-anchor content state for 4- and
   8-colour primary symbols: retained immutable observations, reject-only layout and
   wire-variant and spatial compatibility, bounded signed evidence,

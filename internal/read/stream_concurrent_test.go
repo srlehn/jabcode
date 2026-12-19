@@ -1,0 +1,84 @@
+package read
+
+import (
+	"bytes"
+	"image"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/srlehn/jabcode/internal/encode"
+	"github.com/srlehn/jabcode/internal/spec"
+	"github.com/srlehn/jabcode/internal/wire"
+)
+
+// TestStreamConcurrentFramesReadOnlyTheirPayloads feeds one stream from
+// several goroutines at once, with resets racing them. Under the race
+// detector it checks that frames share the search state only under the
+// stream's lock; in any run, that a read never returns bytes no frame
+// showed and that clean frames still read.
+func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
+	payloadA := bytes.Repeat([]byte{0x00, 0x5c, 0x41, 0xff}, 24)
+	payloadB := bytes.Repeat([]byte{0x00, 0x5c, 0x42, 0x80}, 24)
+	version := image.Pt(7, 7)
+	cfg := encode.Config{
+		Colors: 8, ModuleSize: 5, ECCLevel: spec.DefaultECCLevel,
+		Format: wire.EncodeISO23634, Opaque: true, SymbolNumber: 1,
+		SymbolPositions: []int{0}, SymbolVersions: []image.Point{version},
+		SymbolECCLevels: []int{spec.DefaultECCLevel},
+	}
+	cleanA, err := encode.Run(cfg, payloadA)
+	if err != nil {
+		t.Fatalf("encode A: %v", err)
+	}
+	cleanB, err := encode.Run(cfg, payloadB)
+	if err != nil {
+		t.Fatalf("encode B: %v", err)
+	}
+	frames := []image.Image{
+		cleanA,
+		offsetFrame(cleanA, image.Pt(-17, 23)),
+		deterministicNoise(image.Rect(0, 0, 301, 217), 3),
+		cleanB,
+		finderLikeFrame(image.Rect(13, -9, 332, 232)),
+		offsetFrame(cleanB, image.Pt(31, -15)),
+	}
+	frames = append(frames, complementaryDamageFrames(t, payloadA)...)
+	frames = append(frames, complementaryDamageFrames(t, payloadB)...)
+
+	const workers, rounds = 4, 3
+	var stream Stream
+	defer func() { _ = stream.Close() }()
+	var reads atomic.Int32
+	foreign := make(chan []byte, workers*rounds*len(frames))
+	var wg sync.WaitGroup
+	for worker := range workers {
+		wg.Go(func() {
+			for round := range rounds {
+				for i := range frames {
+					message, err := stream.DecodeMessage(frames[(i+worker+round)%len(frames)])
+					if err != nil {
+						continue
+					}
+					reads.Add(1)
+					if !bytes.Equal(message.Data, payloadA) && !bytes.Equal(message.Data, payloadB) {
+						foreign <- message.Data
+					}
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for range rounds {
+			stream.Reset()
+		}
+	})
+	wg.Wait()
+	close(foreign)
+	for data := range foreign {
+		t.Errorf("a frame read bytes no frame showed: %x", data)
+	}
+	if reads.Load() == 0 {
+		t.Fatal("no frame read")
+	}
+}

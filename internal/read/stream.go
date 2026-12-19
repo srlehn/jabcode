@@ -2,6 +2,8 @@ package read
 
 import (
 	"image"
+	"sync"
+	"sync/atomic"
 
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
@@ -19,12 +21,23 @@ import (
 // than searching this one harder. Hypotheses the budget could not try carry over
 // to the following frames in deterministic order, so a hard first lock
 // (rotated, or small in the frame) is found across a few frames instead of
-// inside one. The zero value is ready to use; a Stream is not safe for
-// concurrent use (frames are supplied in sequence order).
+// inside one. The zero value is ready to use.
 //
-// Each frame's result is deterministic given the frames decoded before it:
-// the ring and the hypothesis queue are pure functions of the sequence, and
-// every attempt is deterministic.
+// A Stream is safe for concurrent use, and concurrent calls decode their
+// frames in parallel. A frame is numbered when its call begins, so a caller
+// that starts calls in capture order numbers frames in capture order; results
+// can complete in any order. The search state frames carry across (the ring,
+// the hypothesis queue, the route order and the evidence group) is shared
+// under one lock, held only to read or write it, so a frame sees what frames
+// completed before its read wrote. The stream's device session serves one
+// frame at a time; a frame that finds it held reads on the host instead of
+// waiting, since a device read keeps the device busy while the host idles.
+//
+// Called one frame at a time, each frame's result is deterministic given the
+// frames decoded before it: the ring and the hypothesis queue are pure
+// functions of the sequence, and every attempt is deterministic. Concurrent
+// calls give up that sequence determinism, since which frame reads which
+// state, and which holds the device, depends on timing.
 //
 // Emission is per frame. DecodeMessage returns the payload currently on screen
 // for every frame that yields one, and an error for a frame that does not,
@@ -34,10 +47,12 @@ import (
 // code that reappears later in the sequence is decoded afresh: the Stream never
 // withholds a payload because it emitted those bytes before. Cross-frame
 // deduplication, loop-occurrence identity and whole-message reassembly are the
-// caller's responsibility, above this decoder. Frame order is the caller's
-// supply order, which the Stream neither reorders nor tags, so a caller
-// correlates payloads to frames by the order it supplied them.
+// caller's responsibility, above this decoder. Frame order is the order calls
+// begin, which the Stream neither reorders nor tags, so a caller correlates
+// payloads to frames by the call that returned them.
 type Stream struct {
+	// mu guards every field after it but readOnGPU.
+	mu            sync.Mutex
 	capabilities  wire.Capabilities // zero selects every decoder compiled into this build
 	forced        bool              // capabilities is an explicit internal oracle selection
 	routeCursor   uint8             // next irreducible wire interpretation in deterministic order
@@ -45,16 +60,91 @@ type Stream struct {
 	ring          []streamPrior     // remembered hypotheses, most recent first
 	pending       []streamHyp       // untried hypotheses carried across frames, FIFO
 	group         evidenceGroup     // fixed-anchor content evidence, separate from the search ring
-	gen           uint64            // frame generation, monotonic
-	bankedGen     uint64            // generation whose one canonical observation was offered
+	gen           uint64            // frames begun, monotonic: a frame's number
 	enlargedGen   uint64            // generation that last spent the enlarged attempt, 0 for none
-	work          streamWork        // work counters of the current frame
+	epoch         uint64            // advanced by Reset; a frame begun before it no longer writes
+	writes        uint64            // writes to the shared state, frames begun included
+	work          streamWork        // work counters of the frame that completed last
 	gpuSession    *detect.GPUDecodeSession
 	gpuWidth      int
 	gpuHeight     int
 	gpuLevelCount int
-	gpuPreparing  bool // the session's level batches are being recorded ahead
-	readOnGPU     bool // the GPU read the current frame's message
+	gpuPreparing  bool        // the session's level batches are being recorded ahead
+	gpuHeld       bool        // a frame holds gpuSession
+	gpuDetached   uint64      // advanced each time Close or Reset takes the session away
+	readOnGPU     atomic.Bool // the GPU read the message of the frame that completed last
+}
+
+// streamFrame is one call's own part of a frame: its number, the work it
+// spends, and whether it offered its observation to the evidence group.
+// Everything it shares with other frames it reads and writes under the
+// stream's lock.
+type streamFrame struct {
+	s         *Stream
+	gen       uint64
+	epoch     uint64
+	writes    uint64 // the stream's writes this frame made
+	work      streamWork
+	readOnGPU bool
+	banked    bool
+
+	// The device session the frame holds, and the detach count it took it
+	// at; held is false when it decodes on the host only.
+	gpu         *detect.GPUDecodeSession
+	gpuHeld     bool
+	gpuDetached uint64
+}
+
+// write runs fn on the stream's shared state under its lock and counts it. A
+// frame begun before the last Reset writes nothing, so a stale frame cannot
+// bring back state the caller discarded.
+func (f *streamFrame) write(fn func(s *Stream)) {
+	s := f.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epoch != f.epoch {
+		return
+	}
+	fn(s)
+	s.writes++
+	f.writes++
+}
+
+// streamSearch is the shared state a frame that panics restores.
+type streamSearch struct {
+	routeCursor   uint8
+	routeFailures uint8
+	ring          []streamPrior
+	pending       []streamHyp
+	group         evidenceGroup
+	gen           uint64
+	enlargedGen   uint64
+	work          streamWork
+	writes        uint64
+}
+
+func (s *Stream) saveSearch() streamSearch {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return streamSearch{
+		routeCursor: s.routeCursor, routeFailures: s.routeFailures,
+		ring: s.ring, pending: s.pending, group: s.group,
+		gen: s.gen, enlargedGen: s.enlargedGen, work: s.work, writes: s.writes,
+	}
+}
+
+// restoreSearch puts back the state from before frame f, when f made every
+// write since. Another frame's writes since then stand, f's partial ones with
+// them: each write leaves the state consistent on its own.
+func (s *Stream) restoreSearch(before streamSearch, f *streamFrame) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writes-before.writes != f.writes || s.epoch != f.epoch {
+		return
+	}
+	s.routeCursor, s.routeFailures = before.routeCursor, before.routeFailures
+	s.ring, s.pending, s.group = before.ring, before.pending, before.group
+	s.gen, s.enlargedGen, s.work = before.gen, before.enlargedGen, before.work
 }
 
 // streamPrior is a remembered hypothesis: the level scale that read (or
@@ -138,45 +228,63 @@ const (
 	streamPendingCap = 16 // carried hypotheses kept
 )
 
-// LastReadOnGPU reports whether the GPU read the last frame's message.
-func (s *Stream) LastReadOnGPU() bool { return s.readOnGPU }
+// LastReadOnGPU reports whether the GPU read the message of the frame that
+// completed last.
+func (s *Stream) LastReadOnGPU() bool { return s.readOnGPU.Load() }
 
 // NewStreamOnly returns an empty stream restricted to variant for internal
 // oracle tests. The zero Stream uses every decoder compiled into this build.
-func NewStreamOnly(variant wire.Variant) Stream {
-	return Stream{capabilities: variant.Mask(), forced: true}
+func NewStreamOnly(variant wire.Variant) *Stream {
+	return &Stream{capabilities: variant.Mask(), forced: true}
 }
 
 // Reset discards every retained hypothesis and evidence group. An
 // oracle-restricted stream keeps its selected capability; an ordinary stream
-// returns to the same state as its zero value.
+// returns to the same state as its zero value. Frames still in flight finish
+// but write nothing back.
 func (s *Stream) Reset() {
-	_ = s.closeGPU()
+	s.mu.Lock()
+	session := s.detachGPULocked()
 	if !s.forced {
-		*s = Stream{}
-		return
+		s.capabilities = 0
 	}
-	*s = Stream{capabilities: s.capabilities, forced: true}
+	s.routeCursor, s.routeFailures = 0, 0
+	s.ring, s.pending, s.group = nil, nil, evidenceGroup{}
+	s.gen, s.enlargedGen, s.work = 0, 0, streamWork{}
+	s.epoch++
+	s.mu.Unlock()
+	s.readOnGPU.Store(false)
+	if session != nil {
+		_ = session.Close()
+	}
 }
 
 // Close releases the optional resident GPU workspace. The zero Stream remains
 // usable after Close and will reopen a session when a later frame qualifies.
+// A frame holding the session when Close takes it finishes on what its device
+// reads already returned, and closes whatever session it then holds.
 func (s *Stream) Close() error {
 	if s == nil {
 		return nil
 	}
-	return s.closeGPU()
-}
-
-func (s *Stream) closeGPU() error {
-	if s.gpuSession == nil {
+	s.mu.Lock()
+	session := s.detachGPULocked()
+	s.mu.Unlock()
+	if session == nil {
 		return nil
 	}
-	err := s.gpuSession.Close()
+	return session.Close()
+}
+
+// detachGPULocked takes the session away from the stream for the caller to
+// close, and frees the device for the next frame.
+func (s *Stream) detachGPULocked() *detect.GPUDecodeSession {
+	session := s.gpuSession
 	s.gpuSession = nil
 	s.gpuWidth, s.gpuHeight, s.gpuLevelCount = 0, 0, 0
-	s.gpuPreparing = false
-	return err
+	s.gpuPreparing, s.gpuHeld = false, false
+	s.gpuDetached++
+	return session
 }
 
 // prepareGPULevels records, off the frames' path, every level batch the
@@ -209,46 +317,105 @@ func prepareGPULevels(session *detect.GPUDecodeSession, levels int,
 	}()
 }
 
-func (s *Stream) parkGPU() {
-	if s.gpuSession != nil {
-		s.gpuSession.Park()
-	}
-}
-
-func (s *Stream) refreshGPU(img image.Image, p *pyramid) *detect.GPUDecodeSession {
+// takeGPU gives the frame the stream's device session, refreshed for img, or
+// nil: without a device, with the routes switched off, or while another frame
+// of the stream holds the session, so that frame never waits on this one and
+// this one reads on the host.
+func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSession {
 	levels := 1
 	if p != nil {
 		levels = p.count()
+	}
+	s := f.s
+	s.mu.Lock()
+	if s.gpuHeld {
+		s.mu.Unlock()
+		return nil
 	}
 	// A live session is refreshed rather than reacquired, so the acquisition
 	// switch would never be consulted again once a stream had one. Checking it
 	// here instead makes the switch take effect on the next frame, which is the
 	// only point a stream can change route without discarding coherence.
 	if detect.GPURoutesDisabled() {
-		_ = s.closeGPU()
+		session := s.detachGPULocked()
+		s.mu.Unlock()
+		if session != nil {
+			_ = session.Close()
+		}
 		return nil
 	}
+	s.gpuHeld = true
+	session, width, height, count := s.gpuSession, s.gpuWidth, s.gpuHeight, s.gpuLevelCount
+	f.gpuHeld, f.gpuDetached = true, s.gpuDetached
+	s.mu.Unlock()
+
 	base := core.BitmapFromImage(nrgbaBase(img))
-	if s.gpuSession != nil {
-		if s.gpuWidth == base.Width && s.gpuHeight == base.Height && s.gpuLevelCount == levels {
-			if err := s.gpuSession.ReplaceBase(base); err == nil {
-				return s.gpuSession
+	if session != nil {
+		if width == base.Width && height == base.Height && count == levels {
+			if err := session.ReplaceBase(base); err == nil {
+				f.gpu = session
+				return session
 			}
 		}
 		// The old session holds the workspace lease and, in the browser, its
 		// own pyramid; acquiring the new one before releasing them would wait
 		// on this stream.
-		_ = s.closeGPU()
+		_ = session.Close()
 	}
-	session, err := detect.NewAutomaticGPUDecodeSession(base, levels)
-	if err != nil || session == nil {
-		return nil
+	if session, err := detect.NewAutomaticGPUDecodeSession(base, levels); err == nil && session != nil {
+		f.gpu = session
 	}
-	s.gpuSession = session
-	s.gpuWidth, s.gpuHeight, s.gpuLevelCount = base.Width, base.Height, levels
-	return session
+	s.mu.Lock()
+	if s.gpuDetached == f.gpuDetached {
+		s.gpuSession = f.gpu
+		s.gpuWidth, s.gpuHeight, s.gpuLevelCount = 0, 0, 0
+		s.gpuPreparing = false
+		if f.gpu != nil {
+			s.gpuWidth, s.gpuHeight, s.gpuLevelCount = base.Width, base.Height, levels
+		}
+	}
+	s.mu.Unlock()
+	return f.gpu
 }
 
+// releaseGPU hands the frame's session back to the stream. Between frames the
+// stream keeps the session but lets another read take the workspace; the next
+// frame's ReplaceBase finds out which happened. Once a frame has replayed on
+// the device its kernels are compiled, and the levels it did not read are
+// recorded ahead while the caller is busy with other work. A session Close or
+// Reset took away meanwhile is the frame's to close.
+func (f *streamFrame) releaseGPU(capabilities wire.Capabilities, wanted detect.FinderFamilySet) {
+	if !f.gpuHeld {
+		return
+	}
+	s := f.s
+	session := f.gpu
+	s.mu.Lock()
+	if s.gpuDetached != f.gpuDetached {
+		s.mu.Unlock()
+		if session != nil {
+			_ = session.Close()
+		}
+		return
+	}
+	s.gpuHeld = false
+	prepare := session != nil && !s.gpuPreparing && f.work.deviceReplays > 0
+	if prepare {
+		s.gpuPreparing = true
+	}
+	levels := s.gpuLevelCount
+	s.mu.Unlock()
+	if session == nil {
+		return
+	}
+	if prepare {
+		prepareGPULevels(session, levels, capabilities, wanted)
+	}
+	session.Park()
+}
+
+// capabilitySet and the route methods after it read or write the shared
+// state; their callers hold s.mu.
 func (s *Stream) capabilitySet() wire.Capabilities {
 	compiled := compiledCapabilities()
 	if s.forced {
@@ -271,6 +438,13 @@ func streamRoutes(capabilities wire.Capabilities) ([4]streamRoute, int) {
 		n++
 	}
 	return routes, n
+}
+
+// orderedRoutes reads the route order the frames share.
+func (f *streamFrame) orderedRoutes(capabilities wire.Capabilities) ([4]streamRoute, int) {
+	f.s.mu.Lock()
+	defer f.s.mu.Unlock()
+	return f.s.orderedRoutes(capabilities)
 }
 
 func (s *Stream) orderedRoutes(capabilities wire.Capabilities) ([4]streamRoute, int) {
@@ -351,48 +525,58 @@ func (s *Stream) DecodeMessage(img image.Image) (*Message, error) {
 }
 
 func recoverStreamDecodeMessage(s *Stream, img image.Image) (message *Message, err error) {
-	before := *s
+	f := &streamFrame{s: s}
+	before := s.saveSearch()
 	defer func() {
 		if recover() != nil {
-			*s = before
+			s.restoreSearch(before, f)
 			message = nil
 			err = errInvalidImage
 		}
 	}()
-	return s.decodeMessage(img)
+	return f.decodeMessage(img)
 }
 
-func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
+// begin numbers the frame and returns the capabilities it reads with.
+func (f *streamFrame) begin() wire.Capabilities {
+	s := f.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gen++
+	s.writes++
+	f.gen, f.epoch, f.writes = s.gen, s.epoch, 1
+	return s.capabilitySet()
+}
+
+// finish publishes the frame's work and route as the last completed frame's.
+func (f *streamFrame) finish() {
+	s := f.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.epoch != f.epoch {
+		return
+	}
+	s.work = f.work
+	s.readOnGPU.Store(f.readOnGPU)
+}
+
+func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	if err := validateImage(img); err != nil {
 		return nil, err
 	}
-	s.gen++
-	s.work = streamWork{}
-	s.readOnGPU = false
-	capabilities := s.capabilitySet()
+	capabilities := f.begin()
+	defer f.finish()
 	wantedFinders := streamFinderFamilies(capabilities)
 	if wantedFinders == 0 {
 		return nil, errDecodeFailed
 	}
 
 	p := newPyramid(img)
-	gpuSession := s.refreshGPU(img, p)
-	// Between frames the stream keeps the session but lets another read take
-	// the workspace; the next frame's ReplaceBase finds out which happened.
-	defer s.parkGPU()
-	// Once a frame has replayed on the device its kernels are compiled, and
-	// the levels it did not read are recorded ahead while the caller is busy
-	// with other work.
-	defer func() {
-		if gpuSession != nil && gpuSession == s.gpuSession && !s.gpuPreparing &&
-			s.work.deviceReplays > 0 {
-			s.gpuPreparing = true
-			prepareGPULevels(gpuSession, s.gpuLevelCount, capabilities, wantedFinders)
-		}
-	}()
-	s.work.levelsBuilt = 1
+	gpuSession := f.takeGPU(img, p)
+	defer f.releaseGPU(capabilities, wantedFinders)
+	f.work.levelsBuilt = 1
 	if p != nil {
-		s.work.levelsBuilt = p.count()
+		f.work.levelsBuilt = p.count()
 	}
 	b := img.Bounds()
 	src := image.Pt(b.Dx(), b.Dy())
@@ -431,37 +615,39 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 			return nil, false
 		}
 		tried[key] = true
-		toFrame := func(f *finding) {
-			f.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
+		toFrame := func(found *finding) {
+			found.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
 		}
 		wanted := wantedFinders
 		if gpuSession != nil && !hyp.enlarged {
-			read := s.readDevice(gpuSession, streamGPULevel(p, hyp.side), wanted, capabilities)
+			read := f.readDevice(gpuSession, streamGPULevel(p, hyp.side), wanted, capabilities)
 			if read.data != nil {
-				s.readOnGPU = true
-				s.work.correctionChains++
-				s.selectDeviceRoute(capabilities, read.f.family, read.data.Variant)
-				// The group's evidence predates a read that needed none of it.
-				s.group = evidenceGroup{}
+				f.readOnGPU = true
+				f.work.correctionChains++
 				rf := read.f
 				toFrame(&rf)
 				rf.payload = nil
-				s.remember(streamPrior{side: key.side, f: rf, src: src})
+				f.write(func(s *Stream) {
+					s.selectDeviceRoute(capabilities, read.f.family, read.data.Variant)
+					// The group's evidence predates a read that needed none of it.
+					s.group = evidenceGroup{}
+					s.remember(streamPrior{side: key.side, f: rf, src: src})
+				})
 				return read.data, true
 			}
 			switch {
 			case read.sampled:
-				before := s.work.correctionChains
-				data, rf, ok := s.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
+				before := f.work.correctionChains
+				data, rf, ok := f.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
 				if ok {
 					rf.payload = nil
-					s.remember(streamPrior{side: key.side, f: rf, src: src})
+					f.remember(streamPrior{side: key.side, f: rf, src: src})
 					return data, true
 				}
 				// A seeded read that reached a correction has answered for the
 				// frame. One that could not sample or admit the batch's quad
 				// leaves the host's own locate.
-				if s.work.correctionChains > before {
+				if f.work.correctionChains > before {
 					return nil, false
 				}
 			case read.unjudged == 0:
@@ -474,14 +660,14 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 		// host locate that finds nothing leaves the frame its other scans.
 		var rf finding
 		host := frame()
-		observed := s.observePreparedFrame(host, &rf, capabilities, wanted)
+		observed := f.observePreparedFrame(host, &rf, capabilities, wanted)
 		if observed == nil {
 			return nil, false
 		}
 		if rf.located {
 			toFrame(&rf)
 		}
-		data, ok := s.finishStreamObservation(
+		data, ok := f.finishStreamObservation(
 			host.bitmap, host.detectorChannels, observed, rf, src, capabilities,
 		)
 		// An enlarged lock is not remembered: the ring replays on native-scale
@@ -491,7 +677,7 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 		// hypothesis on a later frame.
 		if ok && rf.located && !hyp.enlarged {
 			rf.payload = nil
-			s.remember(streamPrior{side: key.side, f: rf, src: src})
+			f.remember(streamPrior{side: key.side, f: rf, src: src})
 		}
 		return data, ok
 	}
@@ -505,51 +691,45 @@ func (s *Stream) decodeMessage(img image.Image) (*Message, error) {
 	// re-locating scan on the SAME prepared canvas - the finder search is
 	// what survives hand-held drift the stale quad cannot. A miss keeps the
 	// entry: geometry decays on repeated disagreement, not on one bad frame.
-	if len(s.ring) > 0 {
-		r := s.ring[0]
-		s.work.replayAttempts++
+	if r, ok := f.latestPrior(); ok {
+		f.work.replayAttempts++
 		hyp := streamHyp{side: r.side}
 		frame := canvas(hyp)
 		if r.f.located && r.src == src {
-			if data, ok := s.replayQuad(frame(), hypothesisBounds(img, p, hyp), r, capabilities); ok {
+			if data, ok := f.replayQuad(frame(), hypothesisBounds(img, p, hyp), r, capabilities); ok {
 				return data, nil
 			}
-			if s.work.correctionChains >= 1 {
+			if f.work.correctionChains >= 1 {
 				return nil, errDecodeFailed
 			}
 		}
 		if data, ok := scan(hyp, frame); ok {
 			return data, nil
 		}
-		if s.work.correctionChains >= 1 {
+		if f.work.correctionChains >= 1 {
 			return nil, errDecodeFailed
 		}
 	}
 
 	// One fresh whole-frame scan at the coarsest scale (deduplicated against
 	// the replay when that already was the coarse one).
-	s.work.frameScans++
+	f.work.frameScans++
 	if data, ok := attempt(streamHyp{side: coarsestSide(p, min(src.X, src.Y))}); ok {
 		return data, nil
 	}
-	if s.work.correctionChains >= 1 {
+	if f.work.correctionChains >= 1 {
 		return nil, errDecodeFailed
 	}
 
 	// One probe-selected rotated (or finer-level) attempt: carried
 	// hypotheses first, then a fresh probe of the coarse level. Whatever the
-	// budget cannot try now waits for the following frames.
-	if len(s.pending) == 0 {
-		s.refillPending(img, p, min(src.X, src.Y))
-	}
-	if len(s.pending) > 0 {
-		hyp := s.pending[0]
-		s.pending = s.pending[1:]
+	// budget cannot try now waits for the following frames. Concurrent frames
+	// take different carried hypotheses, so they search side by side.
+	if hyp, ok := f.nextPending(img, p, min(src.X, src.Y)); ok {
 		if hyp.enlarged {
-			s.work.enlargedAttempts++
-			s.enlargedGen = s.gen
+			f.work.enlargedAttempts++
 		} else {
-			s.work.queuedScaleAttempts++
+			f.work.queuedScaleAttempts++
 		}
 		if data, ok := attempt(hyp); ok {
 			return data, nil
@@ -578,7 +758,7 @@ type streamDeviceRead struct {
 // read runs them only after the current pyramid fails: their lane and
 // recursive secondary queue would otherwise be paid by every frame. A family
 // the batch did not weigh is left unjudged for the host canvas to read.
-func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
+func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 	wanted detect.FinderFamilySet, capabilities wire.Capabilities) (read streamDeviceRead) {
 	read.unjudged = wanted
 	if wanted.Has(detect.FinderFamilyCurrent) {
@@ -587,7 +767,7 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 			level, current[:count], nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect,
 		)
 		if err == nil {
-			s.work.deviceReplays++
+			f.work.deviceReplays++
 		}
 		if err != nil || d == nil || read.readCurrentBatch(d, batch, capabilities) {
 			return read
@@ -603,7 +783,7 @@ func (s *Stream) readDevice(session *detect.GPUDecodeSession, level int,
 	if err != nil || d == nil {
 		return read
 	}
-	s.work.deviceReplays++
+	f.work.deviceReplays++
 	if data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities); tried {
 		read.unjudged &^= detect.FinderFamilyBSI.Mask()
 		if data != nil {
@@ -653,7 +833,7 @@ func (read *streamDeviceRead) keepSampled(attempts []detect.PrimaryBatchAttempt,
 // selectDeviceRoute makes the family the device read the stream's first
 // route. The message names the variant it parsed under, which can be the
 // narrower one an observation route normalizes to, so the family's first
-// route stands in where no route carries that variant.
+// route stands in where no route carries that variant. Its caller holds s.mu.
 func (s *Stream) selectDeviceRoute(capabilities wire.Capabilities, family detect.FinderFamily, variant wire.Variant) {
 	routes, n := streamRoutes(capabilities)
 	selected, found := streamRoute{}, false
@@ -679,7 +859,7 @@ func (s *Stream) selectDeviceRoute(capabilities wire.Capabilities, family detect
 // offsets, then the frame's correction and the evidence group. It is the
 // stream's form of the CPU seeded route an ordinary read takes after a failed
 // batch, a different sampler and corrector rather than the batch again.
-func (s *Stream) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAttempt,
+func (f *streamFrame) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAttempt,
 	family detect.FinderFamily, toFrame func(*finding), src image.Point,
 	capabilities wire.Capabilities) (*Message, finding, bool) {
 	d := &detect.PrimaryDetector{BM: frame.bitmap, Mode: detect.IntensiveDetect}
@@ -687,7 +867,7 @@ func (s *Stream) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAtt
 	var rf finding
 	var sample streamSample
 	sampled := false
-	routes, n := s.orderedRoutes(capabilities)
+	routes, n := f.orderedRoutes(capabilities)
 	for _, route := range routes[:n] {
 		if route.family != family {
 			continue
@@ -703,7 +883,7 @@ func (s *Stream) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAtt
 		var observed streamObservation
 		if observeStreamRoute(sample, route, capabilities, &observed) {
 			toFrame(&rf)
-			data, ok := s.finishStreamObservation(
+			data, ok := f.finishStreamObservation(
 				frame.bitmap, frame.detectorChannels, &observed, rf, src, capabilities,
 			)
 			return data, rf, ok
@@ -717,18 +897,18 @@ func (s *Stream) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAtt
 // shared sample is then offered to applicable wire interpretations in the
 // stream's deterministic route order until one is plausible enough to spend
 // the frame's correction slot.
-func (s *Stream) observePreparedFrame(frame *preparedFrame, f *finding, capabilities wire.Capabilities,
+func (f *streamFrame) observePreparedFrame(frame *preparedFrame, rf *finding, capabilities wire.Capabilities,
 	wantedFinders detect.FinderFamilySet) *streamObservation {
 	ch := frame.detectorChannels()
 	d := &detect.PrimaryDetector{BM: frame.bitmap, Ch: ch, Mode: detect.IntensiveDetect}
 	found := d.LocateFinderFamilies(wantedFinders)
-	return s.observeLocatedDetector(frame.bitmap, d, found, f, capabilities)
+	return f.observeLocatedDetector(frame.bitmap, d, found, rf, capabilities)
 }
 
-func (s *Stream) observeLocatedDetector(bitmap *core.Bitmap, d *detect.PrimaryDetector,
-	found detect.FinderFamilySet, f *finding,
+func (f *streamFrame) observeLocatedDetector(bitmap *core.Bitmap, d *detect.PrimaryDetector,
+	found detect.FinderFamilySet, rf *finding,
 	capabilities wire.Capabilities) *streamObservation {
-	routes, routeCount := s.orderedRoutes(capabilities)
+	routes, routeCount := f.orderedRoutes(capabilities)
 	var samples [2]streamSample
 	var sampled, sampleOK [2]bool
 	observed := new(streamObservation)
@@ -747,7 +927,7 @@ func (s *Stream) observeLocatedDetector(bitmap *core.Bitmap, d *detect.PrimaryDe
 				continue
 			}
 			base := core.DecodedSymbol{}
-			matrix, stage := sampleLocatedPrimaryTraced(d, route.family, &base, f, nil)
+			matrix, stage := sampleLocatedPrimaryTraced(d, route.family, &base, rf, nil)
 			if stage != readSampled {
 				continue
 			}
@@ -797,7 +977,7 @@ func observeStreamRoute(sample streamSample, route streamRoute, capabilities wir
 // miss - a drifted or stale quad is refused before any payload correction.
 // There is no alignment-pattern fallback; a miss falls to the re-locating scan
 // on the same canvas.
-func (s *Stream) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPrior, capabilities wire.Capabilities) (data *Message, ok bool) {
+func (f *streamFrame) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPrior, capabilities wire.Capabilities) (data *Message, ok bool) {
 	bm := frame.bitmap
 	// The canvas is the level itself, so scaling the frame-coordinate quad
 	// into it is the whole mapping.
@@ -807,7 +987,7 @@ func (s *Stream) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPr
 	if !sampled {
 		return nil, false
 	}
-	routes, routeCount := s.orderedRoutes(capabilities)
+	routes, routeCount := f.orderedRoutes(capabilities)
 	if routeCount == 0 || routes[0].family != r.f.family {
 		return nil, false
 	}
@@ -841,7 +1021,7 @@ func (s *Stream) replayQuad(frame *preparedFrame, lb image.Rectangle, r streamPr
 	}
 	// The binarized channels are only needed once a docked secondary has to
 	// be detected; the direct sample reads the balanced bitmap.
-	return s.finishStreamObservation(
+	return f.finishStreamObservation(
 		bm, frame.detectorChannels, &observed, r.f, r.src, capabilities,
 	)
 }
@@ -861,20 +1041,21 @@ func sampleQuad(bm *core.Bitmap, f finding) (streamSample, bool) {
 	}}, true
 }
 
-func (s *Stream) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, observed *streamObservation,
-	f finding, src image.Point, capabilities wire.Capabilities) (data *Message, ok bool) {
-	correctionsBefore := s.work.correctionChains
+func (f *streamFrame) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, observed *streamObservation,
+	found finding, src image.Point, capabilities wire.Capabilities) (data *Message, ok bool) {
+	correctionsBefore := f.work.correctionChains
 	if observed.primary != nil {
-		data, ok = s.finishObservation(
-			bm, chFn, observed.symbols, observed.primary, f, src,
+		data, ok = f.finishObservation(
+			bm, chFn, observed.symbols, observed.primary, found, src,
 		)
 	} else {
-		data, ok = s.finishHistoricalObservation(bm, chFn, observed)
+		data, ok = f.finishHistoricalObservation(bm, chFn, observed)
 	}
-	if ok {
-		s.selectRoute(capabilities, observed.route)
-	} else if s.work.correctionChains > correctionsBefore {
-		s.failRoute(capabilities, observed.route)
+	switch {
+	case ok:
+		f.write(func(s *Stream) { s.selectRoute(capabilities, observed.route) })
+	case f.work.correctionChains > correctionsBefore:
+		f.write(func(s *Stream) { s.failRoute(capabilities, observed.route) })
 	}
 	return data, ok
 }
@@ -884,20 +1065,22 @@ func (s *Stream) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*core.B
 // spends the frame's single correction chain either on materially changed
 // aggregate evidence or on the current observation. Aggregate correction is
 // primary-only; a docked-symbol result disables it for that content group.
-func (s *Stream) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, symbols []core.DecodedSymbol,
-	obs *decode.PrimaryObservation, f finding, src image.Point) (data *Message, ok bool) {
-	if s.work.correctionChains >= 1 {
+func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, symbols []core.DecodedSymbol,
+	obs *decode.PrimaryObservation, found finding, src image.Point) (data *Message, ok bool) {
+	if f.work.correctionChains >= 1 {
 		return nil, false
 	}
 	snap := obs.Snapshot()
 	if snap == nil {
 		return nil, false
 	}
-	if data, ok, answered := s.groupEvidence(snap, f, src); answered {
+	answered := false
+	f.write(func(s *Stream) { data, ok, answered = f.groupEvidence(s, snap, found, src) })
+	if answered {
 		return data, ok
 	}
 
-	s.work.correctionChains++
+	f.work.correctionChains++
 	if correctPrimaryPayload(obs, nil) != core.Success {
 		return nil, false
 	}
@@ -909,12 +1092,14 @@ func (s *Stream) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
 	if !ok {
 		return nil, false
 	}
-	if symbols[0].Meta.DockedPosition == 0 && f.located && s.group.restart(snap, f, src) {
-		a := s.group.accumulatedEvidence()
-		s.group.confirm(data, &a)
-	} else if symbols[0].Meta.DockedPosition != 0 {
-		s.group = evidenceGroup{}
-	}
+	f.write(func(s *Stream) {
+		if symbols[0].Meta.DockedPosition == 0 && found.located && s.group.restart(snap, found, src) {
+			a := s.group.accumulatedEvidence()
+			s.group.confirm(data, &a)
+		} else if symbols[0].Meta.DockedPosition != 0 {
+			s.group = evidenceGroup{}
+		}
+	})
 	return data, true
 }
 
@@ -922,13 +1107,14 @@ func (s *Stream) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
 // frame. answered reports that the group settled the frame: a confirmed
 // payload, an aggregate correction whichever way it went, or evidence the
 // group holds back from a single-frame correction because it already carries
-// it or now outweighs it.
-func (s *Stream) groupEvidence(snap *decode.ObservationSnapshot, f finding,
+// it or now outweighs it. Its caller holds s.mu, through an aggregate
+// correction too, so the group a correction reads is the one it confirms.
+func (f *streamFrame) groupEvidence(s *Stream, snap *decode.ObservationSnapshot, found finding,
 	src image.Point) (data *Message, ok, answered bool) {
 	grouped, changed := false, false
-	if f.located && s.bankedGen != s.gen && len(snapshotFrameEvidence(snap)) > 0 {
-		s.bankedGen = s.gen
-		grouped, changed = s.group.admit(snap, f, src)
+	if found.located && !f.banked && len(snapshotFrameEvidence(snap)) > 0 {
+		f.banked = true
+		grouped, changed = s.group.admit(snap, found, src)
 	}
 	if !grouped {
 		return nil, false, false
@@ -938,7 +1124,7 @@ func (s *Stream) groupEvidence(snap *decode.ObservationSnapshot, f finding,
 	}
 	a := s.group.accumulatedEvidence()
 	if changed && s.group.correctionDue(&a) {
-		s.work.correctionChains++
+		f.work.correctionChains++
 		s.group.recordAttempt(&a)
 		symbol, ret := snap.CorrectEvidence(a.signed)
 		if ret != core.Success || symbol == nil {
@@ -963,8 +1149,43 @@ func (s *Stream) groupEvidence(snap *decode.ObservationSnapshot, f finding,
 	return nil, false, !changed || a.frames > 1
 }
 
+// latestPrior reads the ring's front, the hypothesis the frame replays.
+func (f *streamFrame) latestPrior() (streamPrior, bool) {
+	s := f.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.ring) == 0 {
+		return streamPrior{}, false
+	}
+	return s.ring[0], true
+}
+
+// nextPending takes the carried queue's front for the frame, refilling the
+// queue first when it is empty.
+func (f *streamFrame) nextPending(img image.Image, p *pyramid, baseSide int) (hyp streamHyp, ok bool) {
+	f.write(func(s *Stream) {
+		if len(s.pending) == 0 {
+			s.refillPending(img, p, baseSide)
+		}
+		if len(s.pending) == 0 {
+			return
+		}
+		hyp, ok = s.pending[0], true
+		s.pending = s.pending[1:]
+		if hyp.enlarged {
+			s.enlargedGen = f.gen
+		}
+	})
+	return hyp, ok
+}
+
+func (f *streamFrame) remember(p streamPrior) {
+	f.write(func(s *Stream) { s.remember(p) })
+}
+
 // remember moves a hypothesis to the ring's front, deduplicated by scale and
-// angle, bounded.
+// angle, bounded. Its caller holds s.mu, as for refillPending, enlargedDue and
+// enqueue after it.
 func (s *Stream) remember(p streamPrior) {
 	kept := s.ring[:0:0]
 	kept = append(kept, p)

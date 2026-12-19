@@ -32,10 +32,15 @@ import (
 // correction is still available. The two can therefore succeed on different
 // frames of one sequence, where Decode is held to the same outcome on both.
 //
-// The zero value is ready to use. A Stream is not safe for concurrent use;
-// decode one coherent frame sequence in order. Results are deterministic for
-// a given frame sequence read on the same hardware route. For isolated images
-// or an exhaustive attempt use Decode.
+// The zero value is ready to use. A Stream is safe for concurrent use, and
+// concurrent calls decode their frames in parallel: a frame is numbered when
+// its call begins, so calls started in capture order number frames in capture
+// order, and results can complete in any order. While one frame holds the
+// GPU, a concurrent frame reads on the CPU instead of waiting for it. Called
+// one frame at a time, results are deterministic for a given frame sequence
+// read on the same hardware route; concurrent calls trade that for
+// throughput, since which frame reads which retained state depends on timing.
+// For isolated images or an exhaustive attempt use Decode.
 type Stream struct {
 	s read.Stream
 }
@@ -43,10 +48,11 @@ type Stream struct {
 // NewStream returns a Stream ready for its first frame.
 func NewStream() *Stream { return &Stream{} }
 
-// LastReadOnGPU reports whether the GPU read the message of the last frame. A
-// frame the stream reads at the symbol position an earlier frame found is read
-// on the CPU, as are frames without a GPU. It stands in for a per-frame report
-// and is removed when that exists.
+// LastReadOnGPU reports whether the GPU read the message of the frame that
+// completed last. A frame the stream reads at the symbol position an earlier
+// frame found is read on the CPU, as are frames without a GPU and frames that
+// ran while another held it. It stands in for a per-frame report and is
+// removed when that exists.
 func (st *Stream) LastReadOnGPU() bool { return st.s.LastReadOnGPU() }
 
 // Reset discards retained geometry, pending searches, and cross-frame evidence.

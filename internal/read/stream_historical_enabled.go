@@ -24,12 +24,12 @@ func historicalSeedAdmitted(observed *streamObservation) bool {
 	return observed.seedAdmitted
 }
 
-func (s *Stream) finishHistoricalObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
+func (f *streamFrame) finishHistoricalObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
 	observed *streamObservation) (*Message, bool) {
-	if s.work.correctionChains >= 1 || observed.correction == nil {
+	if f.work.correctionChains >= 1 || observed.correction == nil {
 		return nil, false
 	}
-	s.work.correctionChains++
+	f.work.correctionChains++
 	if observed.correction.CorrectPayload() != core.Success {
 		return nil, false
 	}
@@ -41,6 +41,6 @@ func (s *Stream) finishHistoricalObservation(bm *core.Bitmap, chFn func() [3]*co
 	if !ok {
 		return nil, false
 	}
-	s.group = evidenceGroup{}
+	f.write(func(s *Stream) { s.group = evidenceGroup{} })
 	return data, true
 }

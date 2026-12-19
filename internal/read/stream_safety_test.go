@@ -170,7 +170,7 @@ func TestStreamResetPreservesOnlyForcedCapability(t *testing.T) {
 	ordinary.Reset()
 	if ordinary.capabilities != 0 || ordinary.forced || len(ordinary.ring) != 0 ||
 		len(ordinary.pending) != 0 || ordinary.gen != 0 {
-		t.Fatalf("ordinary Reset = %+v", ordinary)
+		t.Fatalf("ordinary Reset = %+v", &ordinary)
 	}
 
 	restricted := NewStreamOnly(wire.ISO23634)
