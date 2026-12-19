@@ -572,8 +572,11 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	}
 
 	p := newPyramid(img)
-	gpuSession := f.takeGPU(img, p)
+	// Deferred before the take: a hold that a panic in taking it, converting
+	// the frame or opening a session, left set would keep every later frame
+	// of the stream off the device.
 	defer f.releaseGPU(capabilities, wantedFinders)
+	gpuSession := f.takeGPU(img, p)
 	f.work.levelsBuilt = 1
 	if p != nil {
 		f.work.levelsBuilt = p.count()
