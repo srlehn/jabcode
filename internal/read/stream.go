@@ -8,6 +8,7 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
 	"github.com/srlehn/jabcode/internal/detect"
+	"github.com/srlehn/jabcode/internal/ecc"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
@@ -1019,19 +1020,20 @@ func (f *streamFrame) observeLocatedDetector(bitmap *core.Bitmap, d *detect.Prim
 func observeStreamRoute(sample streamSample, route streamRoute, capabilities wire.Capabilities,
 	observed *streamObservation) bool {
 	if route.family == detect.FinderFamilyCurrent {
-		symbols := make([]core.DecodedSymbol, maxSymbolNumber)
-		symbols[0] = sample.base
-		symbols[0].WireVariant = route.variant
-		observation, result := decode.ObservePrimary(sample.matrix, &symbols[0])
-		normalizeCurrentVariant(&symbols[0], nil, capabilities, 0)
-		if result != core.Success || observation == nil || !observation.AdmitPayloadCorrection() {
-			return false
+		// An ISO read comes before another interpretation's correction. The
+		// route order can stand on another current-family interpretation
+		// after corrections failed on damaged ISO frames, and a clean ISO
+		// frame's metadata reads under that one too; the ISO observation goes
+		// first wherever its payload bits sit nearer a codeword than chance.
+		if !route.variant.UsesISO23634Base() {
+			var iso streamObservation
+			if observeCurrentRoute(sample, isoCurrentRoute(capabilities), capabilities, &iso) &&
+				isoCodewordPlausible(iso.primary) {
+				*observed = iso
+				return true
+			}
 		}
-		*observed = streamObservation{
-			symbols: symbols, primary: observation,
-			route: route,
-		}
-		return true
+		return observeCurrentRoute(sample, route, capabilities, observed)
 	}
 	if route.family == detect.FinderFamilyBSI {
 		symbols, correction, ok, seedAdmitted := observeHistoricalStreamSampled(sample.matrix, sample.base, route.variant)
@@ -1041,6 +1043,54 @@ func observeStreamRoute(sample streamSample, route streamRoute, capabilities wir
 		return setHistoricalStreamObservation(observed, symbols, correction, route, seedAdmitted)
 	}
 	return false
+}
+
+func observeCurrentRoute(sample streamSample, route streamRoute, capabilities wire.Capabilities,
+	observed *streamObservation) bool {
+	if route.family != detect.FinderFamilyCurrent {
+		return false
+	}
+	symbols := make([]core.DecodedSymbol, maxSymbolNumber)
+	symbols[0] = sample.base
+	symbols[0].WireVariant = route.variant
+	observation, result := decode.ObservePrimary(sample.matrix, &symbols[0])
+	normalizeCurrentVariant(&symbols[0], nil, capabilities, 0)
+	if result != core.Success || observation == nil || !observation.AdmitPayloadCorrection() {
+		return false
+	}
+	*observed = streamObservation{
+		symbols: symbols, primary: observation,
+		route: route,
+	}
+	return true
+}
+
+// isoCurrentRoute is the compiled ISO-base route of the current finder
+// family, or a zero-family route when the build compiles none.
+func isoCurrentRoute(capabilities wire.Capabilities) streamRoute {
+	variants, n := currentObservationVariants(capabilities)
+	for _, variant := range variants[:n] {
+		if variant.UsesISO23634Base() {
+			return streamRoute{family: detect.FinderFamilyCurrent, variant: variant}
+		}
+	}
+	return streamRoute{}
+}
+
+// isoCodewordPlausible reports whether an ISO-base observation's payload
+// hard decisions sit nearer a codeword than chance. Under a wrong
+// interpretation or on a misread grid each parity check holds by chance, so
+// half of them fail; a correct read fails far fewer. The midpoint between
+// the two separates them without spending a correction.
+func isoCodewordPlausible(obs *decode.PrimaryObservation) bool {
+	snap := obs.Snapshot()
+	frame := snapshotFrameEvidence(snap)
+	if len(frame) == 0 {
+		return false
+	}
+	unsatisfied, checks, valid := ecc.LDPCSyndromeWeight(hardDecisions(frame), snap.Meta.ECL.X, snap.Meta.ECL.Y)
+	chance := checks / 2
+	return valid && unsatisfied < chance/2
 }
 
 // replayQuad seeds a read directly from a remembered frame-coordinate quad

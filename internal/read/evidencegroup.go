@@ -197,9 +197,11 @@ func (a *evidenceAccumulator) effectiveSamples(bit int) float64 {
 	return a.weight[bit] * a.weight[bit] / a.weightSquared[bit]
 }
 
-func (a *evidenceAccumulator) hardBits() []byte {
-	hard := make([]byte, len(a.signed))
-	for i, v := range a.signed {
+func (a *evidenceAccumulator) hardBits() []byte { return hardDecisions(a.signed) }
+
+func hardDecisions(signed []float64) []byte {
+	hard := make([]byte, len(signed))
+	for i, v := range signed {
 		if v < 0 {
 			hard[i] = 1
 		}
