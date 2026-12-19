@@ -592,6 +592,10 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		side int
 	}
 	tried := map[canvasKey]bool{}
+	keyOf := func(hyp streamHyp) canvasKey {
+		lb := hypothesisBounds(img, p, hyp)
+		return canvasKey{min(lb.Dx(), lb.Dy())}
+	}
 
 	// canvas returns the host's prepared balanced bitmap for one hypothesis,
 	// built on first use: a level the device reads to a verdict never needs
@@ -617,7 +621,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	}
 	scan := func(hyp streamHyp, frame func() *preparedFrame) (*Message, bool) {
 		lb := hypothesisBounds(img, p, hyp)
-		key := canvasKey{min(lb.Dx(), lb.Dy())}
+		key := keyOf(hyp)
 		if tried[key] {
 			return nil, false
 		}
@@ -732,7 +736,8 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	// hypotheses first, then a fresh probe of the coarse level. Whatever the
 	// budget cannot try now waits for the following frames. Concurrent frames
 	// take different carried hypotheses, so they search side by side.
-	if hyp, ok := f.nextPending(img, p, min(src.X, src.Y)); ok {
+	scanned := func(hyp streamHyp) bool { return tried[keyOf(hyp)] }
+	if hyp, ok := f.nextPending(img, p, min(src.X, src.Y), scanned); ok {
 		if hyp.enlarged {
 			f.work.enlargedAttempts++
 		} else {
@@ -1167,18 +1172,29 @@ func (f *streamFrame) latestPrior() (streamPrior, bool) {
 	return s.ring[0], true
 }
 
-// nextPending takes the carried queue's front for the frame, refilling the
-// queue first when it is empty.
-func (f *streamFrame) nextPending(img image.Image, p *pyramid, baseSide int) (hyp streamHyp, ok bool) {
+// nextPending takes the carried queue's first hypothesis the frame has not
+// already scanned, refilling the queue when it runs empty, at most once. One
+// the frame scanned is spent, since the frame answered it: with frames in
+// flight the replay and the coarse scan often cover the queue's front, and
+// taking it again would spend the frame's last scan on a level it already
+// read.
+func (f *streamFrame) nextPending(img image.Image, p *pyramid, baseSide int,
+	scanned func(streamHyp) bool) (hyp streamHyp, ok bool) {
 	f.write(func(s *Stream) {
-		if len(s.pending) == 0 {
-			s.refillPending(img, p, baseSide)
+		refilled := false
+		for !ok {
+			if len(s.pending) == 0 {
+				if refilled {
+					return
+				}
+				s.refillPending(img, p, baseSide)
+				refilled = true
+				continue
+			}
+			hyp = s.pending[0]
+			s.pending = s.pending[1:]
+			ok = !scanned(hyp)
 		}
-		if len(s.pending) == 0 {
-			return
-		}
-		hyp, ok = s.pending[0], true
-		s.pending = s.pending[1:]
 		// The cadence is counted in the generation enlargedDue measures it
 		// against, the stream's newest frame: with frames in flight this
 		// frame's own number may be older, which would make the next
