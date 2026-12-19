@@ -33,11 +33,10 @@ func (f *streamFrame) finishHistoricalObservation(bm *core.Bitmap, chFn func() [
 	if observed.correction.CorrectPayload() != core.Success {
 		return nil, false
 	}
-	var ch [3]*core.Bitmap
 	if observed.symbols[0].Meta.DockedPosition != 0 {
-		ch = chFn()
+		return f.finishDockedOn(bm, chFn, observed.symbols[0])
 	}
-	data, ok := decodeSymbols(func() *core.Bitmap { return bm }, ch, observed.symbols, 1)
+	data, ok := decodeSymbols(nil, [3]*core.Bitmap{}, observed.symbols, 1)
 	if !ok {
 		return nil, false
 	}

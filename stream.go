@@ -77,3 +77,10 @@ func (st *Stream) DecodeMessage(img image.Image) (Message, error) {
 		return publicMessage(message), nil
 	})
 }
+
+// PartialError is the error of a frame whose docked code read only in part. It
+// holds the bits of each symbol that did read.
+type PartialError = read.PartialError
+
+// SymbolPart is what one symbol of a partly read code carried.
+type SymbolPart = read.SymbolPart

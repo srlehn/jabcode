@@ -88,6 +88,17 @@ func TestStreamUsesCompiledLegacyCapabilities(t *testing.T) {
 	}
 }
 
+// TestStreamGivesTheBitsOfAPartlyReadLegacyCode covers the left and then the
+// lower symbol of a code the C reference wrote.
+func TestStreamGivesTheBitsOfAPartlyReadLegacyCode(t *testing.T) {
+	code := loadLegacyCReferenceFixture(t, "legacy_c_reference_pre_v2_multi.png")
+	size := code.Bounds().Size()
+	checkPartialLooks(t, wire.PreV2C, []byte("Legacy C-reference JAB Code multi-symbol fixture 0123456789"),
+		coveredLook{framed(code, size, image.Rect(0, 0, size.X/4, size.Y)), []int{0, 2}},
+		coveredLook{framed(code, size, image.Rect(0, size.Y*3/4, size.X, size.Y)), []int{0, 3}},
+	)
+}
+
 func assertPreV2CDockedTrace(t *testing.T, trace *DiagnosticTrace, payload []byte) {
 	t.Helper()
 	var secondaries []DiagnosticSecondary

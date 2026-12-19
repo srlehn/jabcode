@@ -2,13 +2,19 @@ package jabcode_test
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"image"
+	"image/draw"
 	"math/rand/v2"
 	"slices"
 	"testing"
 
 	"github.com/srlehn/jabcode"
+	"github.com/srlehn/jabcode/internal/decode"
+	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/tables"
+	"github.com/srlehn/jabcode/internal/wire"
 )
 
 // dockedGrid arranges a primary of the middle column and row among secondaries
@@ -100,4 +106,157 @@ func TestOpaquePlanRejectsSymbolsWithoutItsPrimary(t *testing.T) {
 			t.Errorf("%s was accepted", name)
 		}
 	}
+}
+
+// TestStreamReadsWideDockedCodesInAFrame shows a stream a wide docked code at a pitch
+// where the halved frame a stream starts from still resolves the primary but not
+// every secondary. Each frame must read: one that gave up at the halved scale
+// would do so on every later frame too.
+func TestStreamReadsWideDockedCodesInAFrame(t *testing.T) {
+	version, positions, versions := dockedGrid([]int{10, 27, 10}, []int{4, 13, 4})
+	plan, err := jabcode.NewOpaquePlan(version, jabcode.WithModuleSize(7),
+		jabcode.WithSymbols(positions, versions, make([]int, len(positions))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rng := rand.New(rand.NewPCG(3, 4))
+	stream := jabcode.NewStream()
+	for code := range 3 {
+		payload := make([]byte, plan.Capacity())
+		for i := range payload {
+			payload[i] = byte(rng.Uint32())
+		}
+		img, err := plan.Encode(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		message, err := stream.DecodeMessage(frameOf(img))
+		if err != nil {
+			t.Fatalf("code %d: %v", code, err)
+		}
+		if !bytes.Equal(message.Data, payload) {
+			t.Fatalf("code %d read back as %d other bytes", code, len(message.Data))
+		}
+	}
+}
+
+// TestStreamReturnsTheSymbolsOfAPartlyReadCode covers one symbol of a docked code
+// and expects the others' bytes at their positions, without those whose host is
+// the covered one. A partial read must stay an error, and leave the stream able
+// to read the next whole code.
+func TestStreamReturnsTheSymbolsOfAPartlyReadCode(t *testing.T) {
+	version, positions, versions := dockedGrid([]int{10, 27, 10}, []int{4, 13, 4})
+	plan, err := jabcode.NewOpaquePlan(version, jabcode.WithModuleSize(7),
+		jabcode.WithSymbols(positions, versions, make([]int, len(positions))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, plan.Capacity())
+	rng := rand.New(rand.NewPCG(5, 6))
+	for i := range payload {
+		payload[i] = byte(rng.Uint32())
+	}
+	code, err := plan.Encode(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docking order of a full grid, and where its symbols lie in modules.
+	order := []int{0, 1, 2, 3, 4, 6, 7, 9, 10}
+	want := map[int][]byte{}
+	for i, rest := 0, payload; i < len(order); i++ {
+		n := plan.SymbolCapacities()[i]
+		want[order[i]], rest = rest[:n], rest[n:]
+	}
+	for _, test := range []struct {
+		name    string
+		covered image.Rectangle
+		lost    []int
+	}{
+		{"a corner", image.Rect(0, 0, 57, 33), []int{6}},
+		{"the symbol beside the primary", image.Rect(182, 33, 239, 102), []int{4}},
+		{"the symbol above, which carries two corners", image.Rect(57, 0, 182, 33), []int{1, 6, 7}},
+	} {
+		for _, host := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, device off %t", test.name, host), func(t *testing.T) {
+				defer detect.SetGPURoutesDisabled(detect.GPURoutesDisabled())
+				detect.SetGPURoutesDisabled(host)
+				stream := jabcode.NewStream()
+				for look := range 2 {
+					frame := frameOf(code)
+					at := frame.Bounds().Size().Sub(code.Bounds().Size()).Div(2)
+					cover := image.Rectangle{Min: test.covered.Min.Mul(7), Max: test.covered.Max.Mul(7)}.Add(at)
+					draw.Draw(frame, cover, image.White, image.Point{}, draw.Src)
+					message, err := stream.DecodeMessage(frame)
+					var partial *jabcode.PartialError
+					if !errors.As(err, &partial) {
+						t.Fatalf("look %d: error %v with %d bytes, want a partial read", look, err, len(message.Data))
+					}
+					if len(partial.Parts) != len(order)-len(test.lost) {
+						t.Errorf("look %d: %d parts, want %d", look, len(partial.Parts), len(order)-len(test.lost))
+					}
+					for _, part := range partial.Parts {
+						data, ok := part.Bytes()
+						if !ok || slices.Contains(test.lost, part.Position) || !bytes.Equal(data, want[part.Position]) {
+							t.Errorf("look %d: position %d came back with %d wrong bytes", look, part.Position, len(data))
+						}
+					}
+				}
+				message, err := stream.DecodeMessage(frameOf(code))
+				if err != nil || !bytes.Equal(message.Data, payload) {
+					t.Errorf("the whole code after it: %d bytes, %v", len(message.Data), err)
+				}
+			})
+		}
+	}
+}
+
+// TestStreamGivesTheBitsOfAPartlyReadText covers the left and then the right
+// symbol of a text code, whose encoder cuts the message between symbols wherever
+// the first is full. The bits that the two looks give must join to the whole
+// message. The right symbol starts inside the O, and its bits alone read as a
+// byte 01 that the message does not hold, so a frame may not offer bytes itself.
+func TestStreamGivesTheBitsOfAPartlyReadText(t *testing.T) {
+	text := append([]byte{0xff}, "AAAAOPHA"...)
+	code, err := jabcode.NewEncoder(jabcode.WithModuleSize(8), jabcode.WithSymbols(
+		[]int{0, 3, 4}, []image.Point{{X: 6, Y: 4}, {X: 7, Y: 4}, {X: 5, Y: 4}}, []int{3, 3, 3},
+	)).Encode(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	width := code.Bounds().Dx()
+	bits := map[int][]byte{}
+	for _, covered := range []image.Rectangle{
+		image.Rect(0, 0, 45*8, 33*8), image.Rect(width-37*8, 0, width, 33*8),
+	} {
+		frame := frameOf(code)
+		at := frame.Bounds().Size().Sub(code.Bounds().Size()).Div(2)
+		draw.Draw(frame, covered.Add(at), image.White, image.Point{}, draw.Src)
+		message, err := jabcode.NewStream().DecodeMessage(frame)
+		var partial *jabcode.PartialError
+		if !errors.As(err, &partial) || len(partial.Parts) != 2 || len(message.Data) != 0 {
+			t.Fatalf("error %v with %d bytes, want two parts and no bytes", err, len(message.Data))
+		}
+		for _, part := range partial.Parts {
+			if before, again := bits[part.Position]; again && !bytes.Equal(before, part.Bits) {
+				t.Errorf("position %d reads as other bits the second time", part.Position)
+			}
+			bits[part.Position] = part.Bits
+		}
+	}
+	if data, ok := (jabcode.SymbolPart{Bits: bits[4]}).Bytes(); !ok || !bytes.Equal(data, []byte{1}) {
+		t.Fatalf("the right symbol alone reads as %x, %t, so this text no longer shows the trap", data, ok)
+	}
+	message, ok := decode.DecodeMessageVariant(slices.Concat(bits[0], bits[3], bits[4]), wire.ISO23634)
+	if !ok || !bytes.Equal(message.Data, text) {
+		t.Errorf("the three symbols' bits join to %q, want %q", message.Data, text)
+	}
+}
+
+// frameOf centers a code in a white camera frame.
+func frameOf(code image.Image) *image.NRGBA {
+	frame := image.NewNRGBA(image.Rect(0, 0, 1920, 1080))
+	draw.Draw(frame, frame.Bounds(), image.White, image.Point{}, draw.Src)
+	at := frame.Bounds().Size().Sub(code.Bounds().Size()).Div(2)
+	draw.Draw(frame, code.Bounds().Add(at), code, image.Point{}, draw.Src)
+	return frame
 }

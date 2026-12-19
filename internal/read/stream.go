@@ -109,10 +109,29 @@ type streamFrame struct {
 	base        *core.Bitmap
 	noGPU       bool
 
+	// levels are the frame's scales, nil for a frame of one scale. dockedSide is the shorter
+	// side of the canvas the frame's secondaries were read on where that was
+	// not the primary's, 0 otherwise.
+	levels     *pyramid
+	dockedSide int
+
+	// parts are the symbols that read of a docked code whose primary did and of
+	// which some secondary did on no canvas.
+	parts []SymbolPart
+
 	// deviceAligned is set while the level being read had a device batch judge
 	// the current family, whose graph has its own alignment retry. A batch that
 	// failed to run, or did not weigh everything, leaves the retry to the host.
 	deviceAligned bool
+}
+
+// provenSide is the scale to remember after a read on a canvas of shorter side
+// side: the one that carried the whole code, secondaries included.
+func (f *streamFrame) provenSide(side int) int {
+	if f.dockedSide != 0 {
+		return f.dockedSide
+	}
+	return side
 }
 
 // write runs fn on the stream's shared state under its lock and counts it. A
@@ -245,6 +264,8 @@ type streamWork struct {
 	alignmentRetries    int // host alignment-pattern resamples after a failed correction (cap 1)
 	correctionChains    int // payload corrections spent, a reading batch as one (cap 1)
 	deviceReplays       int // level batches replayed on the device (cap 2 a scan)
+	deviceDocked        int // docked primaries a batch corrected whose code stayed incomplete there (cap 1)
+	secondaryReads      int // docked symbols the host tried, for every device attempt it walked
 }
 
 const (
@@ -598,7 +619,8 @@ func (s *Stream) Decode(img image.Image) ([]byte, error) {
 }
 
 // DecodeMessage reads one frame and returns paired raw data and reader
-// transmission from the winning correction.
+// transmission from the winning correction. Where a docked code reads in part the
+// error is a *PartialError.
 func (s *Stream) DecodeMessage(img image.Image) (*Message, error) {
 	return recoverStreamDecodeMessage(s, img)
 }
@@ -613,7 +635,11 @@ func recoverStreamDecodeMessage(s *Stream, img image.Image) (message *Message, e
 			err = errInvalidImage
 		}
 	}()
-	return f.decodeMessage(img)
+	message, err = f.decodeMessage(img)
+	if err != nil && f.parts != nil {
+		err = &PartialError{Parts: f.parts}
+	}
+	return message, err
 }
 
 // begin numbers the frame and returns the capabilities it reads with.
@@ -689,6 +715,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 			return frame
 		}
 	}
+	f.levels = p
 	scan := func(hyp streamHyp, frame func() *preparedFrame) (*Message, bool) {
 		lb := hypothesisBounds(src, p, hyp)
 		key := keyOf(hyp)
@@ -717,14 +744,34 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 				})
 				return read.data, true
 			}
+			if read.docked != nil {
+				// The device corrected this primary, perhaps only by its own
+				// alignment retry, which the host's seeded read would not
+				// repeat. It stands, with the secondaries that read on the
+				// device's canvas, and only the missing ones are read on.
+				f.work.correctionChains++
+				f.work.deviceDocked++
+				data, ok := f.finishDocked(frame, image.Pt(lb.Dx(), lb.Dy()), read.docked, false)
+				if !ok && f.parts == nil {
+					return nil, false
+				}
+				rf := read.f
+				toFrame(&rf)
+				f.write(func(s *Stream) {
+					s.selectDeviceRoute(capabilities, read.f.family, read.docked.nodes[0].symbol.WireVariant)
+					s.group = evidenceGroup{}
+					s.remember(streamPrior{side: f.provenSide(key.side), f: rf, src: src})
+				})
+				return data, ok
+			}
 			switch {
 			case read.sampled:
 				before := f.work.correctionChains
 				data, rf, ok := f.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
-				if ok {
+				if ok || f.parts != nil {
 					rf.payload = nil
-					f.remember(streamPrior{side: key.side, f: rf, src: src})
-					return data, true
+					f.remember(streamPrior{side: f.provenSide(key.side), f: rf, src: src})
+					return data, ok
 				}
 				// A seeded read that reached a correction has answered for the
 				// frame. One that could not sample or admit the batch's quad
@@ -757,9 +804,9 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		// and the enlargement itself is the cost a replay would still pay. A
 		// small frame re-earns the enlarged attempt through the carried
 		// hypothesis on a later frame.
-		if ok && rf.located && !hyp.enlarged {
+		if (ok || f.parts != nil) && rf.located && !hyp.enlarged {
 			rf.payload = nil
-			f.remember(streamPrior{side: key.side, f: rf, src: src})
+			f.remember(streamPrior{side: f.provenSide(key.side), f: rf, src: src})
 		}
 		return data, ok
 	}
@@ -830,6 +877,7 @@ type streamDeviceRead struct {
 	attempt  detect.PrimaryBatchAttempt
 	family   detect.FinderFamily
 	sampled  bool                   // attempt is a symbol the device sampled and could not read
+	docked   *dockedTree            // a primary the device corrected, with those of its secondaries that read
 	unjudged detect.FinderFamilySet // wanted families the device gave no verdict on
 }
 
@@ -852,7 +900,7 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 		if err == nil {
 			f.work.deviceReplays++
 		}
-		if err != nil || d == nil || read.readCurrentBatch(d, batch, capabilities) {
+		if err != nil || d == nil || read.readCurrentBatch(d, batch, capabilities, &f.work) {
 			return read
 		}
 	}
@@ -867,13 +915,11 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 		return read
 	}
 	f.work.deviceReplays++
-	if data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities); tried {
-		read.unjudged &^= detect.FinderFamilyBSI.Mask()
-		if data != nil {
-			read.data, read.unjudged = data, 0
-			return read
-		}
-		read.keepSampled(batch.Second.Attempts, detect.FinderFamilyBSI)
+	var docked dockedBatch
+	data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities, &docked)
+	f.work.secondaryReads += docked.tried
+	if tried {
+		read.settle(data, &docked, batch.Second.Attempts, detect.FinderFamilyBSI)
 	}
 	return read
 }
@@ -882,34 +928,70 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 // batch. A complete message can finish the level even with incomplete scan
 // coverage. Without a message, incomplete coverage goes to the host locate.
 func (read *streamDeviceRead) readCurrentBatch(
-	d *detect.PrimaryDetector, batch detect.PrimaryBatch, capabilities wire.Capabilities,
+	d *detect.PrimaryDetector, batch detect.PrimaryBatch, capabilities wire.Capabilities, work *streamWork,
 ) (stop bool) {
-	if data, _, _, _ := decodeGPUPrimaryBatch(
-		d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent,
-	); data != nil {
+	var docked dockedBatch
+	data, _, _, _ := decodeGPUPrimaryBatchTraced(
+		d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent, nil, &docked,
+	)
+	work.secondaryReads += docked.tried
+	if data == nil && !batch.Weighed {
+		return true
+	}
+	return read.settle(data, &docked, batch.Attempts, detect.FinderFamilyCurrent)
+}
+
+// settle records what a family's weighed batch showed and reports whether that
+// leaves the level nothing to look for in another family: a message, a symbol to
+// go on from, or a contradiction.
+func (read *streamDeviceRead) settle(
+	data *Message, docked *dockedBatch, attempts []detect.PrimaryBatchAttempt, family detect.FinderFamily,
+) (stop bool) {
+	if data != nil {
 		read.data, read.unjudged = data, 0
 		return true
 	}
-	if !batch.Weighed {
+	// Candidates that contradict each other, as whole messages or in a docked
+	// symbol, leave nothing to go on with: picking one would let the order of
+	// the batch's slots decide what the frame shows.
+	merged, agreed := mergeDockedAttempts(docked.incomplete)
+	if docked.contradicted || len(docked.incomplete) > 0 && !agreed {
+		read.unjudged = 0
 		return true
 	}
-	read.unjudged &^= detect.FinderFamilyCurrent.Mask()
-	read.keepSampled(batch.Attempts, detect.FinderFamilyCurrent)
+	if agreed {
+		read.f.locateFromBatch(merged.attempt, family)
+		if merged.tree.complete() {
+			// What one attempt missed another read, so the batch gave the whole
+			// message, as a single complete attempt would have.
+			if data, ok := merged.tree.message(); ok {
+				read.data, read.unjudged = data, 0
+				return true
+			}
+		}
+		read.docked = merged.tree
+	}
+	read.unjudged &^= family.Mask()
+	read.keepSampled(attempts, family)
 	return read.sampled
 }
 
-// keepSampled retains the first symbol a family's batch sampled, the one the
-// host's seeded read starts from, unless an earlier family already gave one.
+// keepSampled retains the symbol the host's seeded read starts from, unless an
+// earlier family already gave one: the first whose primary the device corrected,
+// or else the first it sampled.
 func (read *streamDeviceRead) keepSampled(attempts []detect.PrimaryBatchAttempt, family detect.FinderFamily) {
 	if read.sampled {
 		return
 	}
 	for _, attempt := range attempts {
-		if attempt.AlignmentRetry || attempt.Side.X <= 0 || attempt.Side.Y <= 0 {
+		if attempt.AlignmentRetry || attempt.Side.X <= 0 || attempt.Side.Y <= 0 ||
+			read.sampled && !attempt.Result.PayloadOK {
 			continue
 		}
 		read.attempt, read.family, read.sampled = attempt, family, true
-		return
+		if attempt.Result.PayloadOK {
+			return
+		}
 	}
 }
 
@@ -1197,7 +1279,7 @@ func (f *streamFrame) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*c
 		data, ok = f.finishHistoricalObservation(bm, chFn, observed)
 	}
 	switch {
-	case ok:
+	case ok || f.parts != nil:
 		f.write(func(s *Stream) { s.selectRoute(capabilities, observed.route) })
 	case f.work.correctionChains > correctionsBefore:
 		f.write(func(s *Stream) { s.failRoute(capabilities, observed.route) })
@@ -1242,20 +1324,17 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 		}
 		snap = obs.Snapshot()
 	}
-	var ch [3]*core.Bitmap
 	if symbols[0].Meta.DockedPosition != 0 {
-		ch = chFn()
+		return f.finishDockedOn(bm, chFn, symbols[0])
 	}
-	data, ok = decodeSymbols(func() *core.Bitmap { return bm }, ch, symbols, 1)
+	data, ok = decodeSymbols(nil, [3]*core.Bitmap{}, symbols, 1)
 	if !ok {
 		return nil, false
 	}
 	f.write(func(s *Stream) {
-		if symbols[0].Meta.DockedPosition == 0 && found.located && s.group.restart(snap, found, src) {
+		if found.located && s.group.restart(snap, found, src) {
 			a := s.group.accumulatedEvidence()
 			s.group.confirm(data, &a)
-		} else if symbols[0].Meta.DockedPosition != 0 {
-			s.group = evidenceGroup{}
 		}
 	})
 	return data, true
@@ -1291,6 +1370,54 @@ func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitma
 		return nil
 	}
 	return obs
+}
+
+// finishDockedOn reads the symbols docked to a primary that corrected on the host
+// canvas bm. Aggregate correction is primary-only, so a docked code leaves no
+// evidence for it, however much of the code reads.
+func (f *streamFrame) finishDockedOn(bm *core.Bitmap, chFn func() [3]*core.Bitmap, primary core.DecodedSymbol) (*Message, bool) {
+	canvas := &preparedFrame{bitmap: bm, channels: chFn(), channelsReady: true}
+	data, ok := f.finishDocked(func() *preparedFrame { return canvas }, image.Pt(bm.Width, bm.Height), newDockedTree(primary), true)
+	if ok || f.parts != nil {
+		f.write(func(s *Stream) { s.group = evidenceGroup{} })
+	}
+	return data, ok
+}
+
+// finishDocked reads what a docked code's tree still misses: first on canvas, of
+// the given size, which the tree's positions are in, unless that was tried and
+// fresh is false, and then on the finer levels. A secondary has no finder
+// patterns, and its small corner patterns stop resolving at a scale where the
+// primary still reads. The primary stands, so this spends no correction: a frame
+// that gave up at the coarse scale would spend its correction there every time
+// and never reach a finer one.
+func (f *streamFrame) finishDocked(canvas func() *preparedFrame, size image.Point, tree *dockedTree, fresh bool) (*Message, bool) {
+	level, start := 0, min(size.X, size.Y)
+	for {
+		side := min(size.X, size.Y)
+		for f.levels != nil && level < f.levels.count() && f.levels.side(level) <= side {
+			level++
+		}
+		if fresh || side != start {
+			frame := canvas()
+			f.work.secondaryReads += tree.read(func() *core.Bitmap { return frame.bitmap }, frame.detectorChannels())
+			if side != start {
+				f.dockedSide = side
+			}
+		}
+		if tree.complete() {
+			return tree.message()
+		}
+		if f.levels == nil || level == f.levels.count() {
+			f.parts = tree.parts()
+			return nil, false
+		}
+		finer := f.levels.dim(level)
+		tree.scale(float64(finer.X)/float64(size.X), float64(finer.Y)/float64(size.Y))
+		size = finer
+		pixels := f.levels.level(level)
+		canvas = func() *preparedFrame { return newPreparedFrame(core.BitmapFromImage(pixels)) }
+	}
 }
 
 // groupEvidence admits one frame's observation to the evidence group, once per

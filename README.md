@@ -143,6 +143,11 @@ capacity.
 `WithSymbols` docks secondary symbols to the plan's primary in a layout of the
 caller's choice; `SymbolCapacities` reports the bytes of each.
 
+Where a `Stream` frame reads only some symbols of a docked code, the error is a
+`PartialError` with each symbol's position and payload bits. `SymbolPart.Bytes`
+reads such bits as bytes where the encoder kept byte runs whole, as an opaque
+plan does. A code does not say whether it did.
+
 ## Commands
 
 Encode payload bytes from stdin to PNG:

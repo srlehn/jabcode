@@ -615,10 +615,19 @@ of the frame's clutter competing for its candidate budget.
   across frames. The internal forced-variant constructor uses the same graph.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
-  capability. On a device, each level a frame scans replays at most one batch
-  per finder family, recorded once per session geometry. That one batch
-  tries its quad alternatives, its alignment retry and their corrections, so
-  a device stream can read a frame the host's single correction misses; a
+  capability. Where a corrected primary's secondaries do not all read at its
+  scale, the same frame reads the missing ones on the finer levels under the
+  standing primary, at no further correction, and remembers the last level it
+  needed. A symbol that corrected is never read again on another scale, nor one
+  a device batch's walk already tried on the same canvas. What a batch's
+  attempts read of one docked code is joined; attempts that contradict each
+  other in any symbol, or lie apart on the canvas, are a miss. An incomplete
+  code is an error, a `PartialError` with each corrected symbol's position and
+  payload bits. Their meaning is left to the caller, since a code does not say
+  how its message was split. On a device, each level a frame scans replays at
+  most one batch per finder family, recorded once per session geometry. That one
+  batch tries its quad alternatives, its alignment retry and their corrections,
+  so a device stream can read a frame the host's single correction misses; a
   batch that reads nothing leaves the host its correction. The current
   family's batch is recorded in parts: a frame submits its first finder pass
   and first geometry, then the retry passes and the later geometries only

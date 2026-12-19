@@ -893,7 +893,7 @@ func decodeBitmapFindingGPUCapabilities(
 			// takes only where the current pyramid corrected nothing. A level it
 			// did not weigh keeps the ordinary fallback below.
 			if bsiData, bsiStage, bsiEvidence, tried := decodeGPUSecondFamilyBatch(
-				d, batch, wantedFinders, f, capabilities,
+				d, batch, wantedFinders, f, capabilities, nil,
 			); tried {
 				priorEvidence = priorEvidence || bsiEvidence
 				if bsiData != nil {
@@ -952,7 +952,7 @@ func decodeGPUSecondFamilyLevel(
 		return nil, readNoFinders, false, false
 	}
 	defer release()
-	return decodeGPUSecondFamilyBatch(d, batch, wanted, f, capabilities)
+	return decodeGPUSecondFamilyBatch(d, batch, wanted, f, capabilities, nil)
 }
 
 // decodeGPUDiagnosedLevel is the diagnostic read of one level on the batched
@@ -1002,7 +1002,7 @@ func decodeGPUDiagnosedLevel(
 	stage = readNoFinders
 	if families.Has(detect.FinderFamilyCurrent) {
 		data, stage, evidence, _ = decodeGPUPrimaryBatchTraced(
-			d, batch.Attempts, batch.Weighed, f, capabilities, detect.FinderFamilyCurrent, detail,
+			d, batch.Attempts, batch.Weighed, f, capabilities, detect.FinderFamilyCurrent, detail, nil,
 		)
 		if data == nil && !batch.Weighed {
 			remaining |= capabilities & currentFamilyCapabilities
@@ -1010,7 +1010,7 @@ func decodeGPUDiagnosedLevel(
 	}
 	if data == nil && families.Has(detect.FinderFamilyBSI) {
 		bsiData, bsiStage, bsiEvidence, tried := decodeGPUSecondFamilyBatch(
-			d, batch, families, f, capabilities,
+			d, batch, families, f, capabilities, nil,
 		)
 		evidence = evidence || bsiEvidence
 		switch {
@@ -1332,9 +1332,13 @@ func decodeGPUPrimaryBatch(
 	capabilities wire.Capabilities,
 	family detect.FinderFamily,
 ) (*Message, readStage, bool, bool) {
-	return decodeGPUPrimaryBatchTraced(d, attempts, weighed, f, capabilities, family, nil)
+	return decodeGPUPrimaryBatchTraced(d, attempts, weighed, f, capabilities, family, nil, nil)
 }
 
+// decodeGPUPrimaryBatchTraced is decodeGPUPrimaryBatch with a trace in detail.
+// Where docked is given, an attempt whose primary corrected and whose secondaries
+// did not all read is added to it, with those that did, and complete messages
+// that contradict each other are noted there.
 func decodeGPUPrimaryBatchTraced(
 	d *detect.PrimaryDetector,
 	attempts []detect.PrimaryBatchAttempt,
@@ -1343,6 +1347,7 @@ func decodeGPUPrimaryBatchTraced(
 	capabilities wire.Capabilities,
 	family detect.FinderFamily,
 	detail *DiagnosticAttempt,
+	docked *dockedBatch,
 ) (data *Message, stage readStage, evidence bool, decisive bool) {
 	if d == nil || d.Quitting() {
 		return nil, readAborted, false, true
@@ -1360,7 +1365,7 @@ func decodeGPUPrimaryBatchTraced(
 	// direct attempt itself, so taking one here as well would walk its docked
 	// secondaries twice when one of them fails.
 	if len(attempts) == 1 && attempts[0].AlignmentRetry && attempts[0].Result.PayloadOK {
-		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempts[0], capabilities, detail != nil)
+		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempts[0], capabilities, detail != nil, docked)
 		if ok {
 			d.PublishPrimaryBatchAttempt(candidate.attempt, family)
 			if f != nil {
@@ -1390,7 +1395,7 @@ func decodeGPUPrimaryBatchTraced(
 		if d.Quitting() {
 			return nil, readAborted, evidence, true
 		}
-		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempt, capabilities, detail != nil)
+		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempt, capabilities, detail != nil, docked)
 		if detail != nil {
 			detail.Secondaries = append(detail.Secondaries, candidate.secondaries...)
 		}
@@ -1399,7 +1404,7 @@ func decodeGPUPrimaryBatchTraced(
 			continue
 		}
 		if retry, have := alignment[attempt.Slot]; have {
-			if candidate, ok = decodeGPUPrimaryMessageAttemptTraced(d, retry, capabilities, detail != nil); ok {
+			if candidate, ok = decodeGPUPrimaryMessageAttemptTraced(d, retry, capabilities, detail != nil, docked); ok {
 				candidates = append(candidates, candidate)
 			}
 			if detail != nil {
@@ -1425,6 +1430,9 @@ func decodeGPUPrimaryBatchTraced(
 	if ambiguous {
 		if detail != nil {
 			detail.AmbiguousFinders = true
+		}
+		if docked != nil {
+			docked.contradicted = true
 		}
 		return nil, readSampled, evidence, true
 	}
@@ -1470,7 +1478,7 @@ func decodeGPUPrimaryMessageAttempt(
 	attempt detect.PrimaryBatchAttempt,
 	capabilities wire.Capabilities,
 ) (gpuPrimaryMessageCandidate, bool) {
-	return decodeGPUPrimaryMessageAttemptTraced(d, attempt, capabilities, false)
+	return decodeGPUPrimaryMessageAttemptTraced(d, attempt, capabilities, false, nil)
 }
 
 func decodeGPUPrimaryMessageAttemptTraced(
@@ -1478,6 +1486,7 @@ func decodeGPUPrimaryMessageAttemptTraced(
 	attempt detect.PrimaryBatchAttempt,
 	capabilities wire.Capabilities,
 	traceSecondaries bool,
+	docked *dockedBatch,
 ) (gpuPrimaryMessageCandidate, bool) {
 	symbol, ok := batchAttemptSymbol(attempt, capabilities)
 	if !ok {
@@ -1494,7 +1503,12 @@ func decodeGPUPrimaryMessageAttemptTraced(
 			evidence: attempt.Result.Evidence,
 		}, true
 	}
-	if attempt.Variant == wire.BSI || attempt.Variant == wire.PreV2C {
+	// The device queue gave this historical tree up at a symbol that did not
+	// read. A BSI symbol describes itself, so the host can go on from the
+	// corrected primary. A pre-v2.0 C one is described in its host's stream, which
+	// only the device has seen.
+	if attempt.Variant == wire.PreV2C ||
+		attempt.Variant == wire.BSI && (docked == nil || symbol.Meta.DockedPosition == 0) {
 		return gpuPrimaryMessageCandidate{}, false
 	}
 	symbols := make([]core.DecodedSymbol, maxSymbolNumber)
@@ -1503,6 +1517,21 @@ func decodeGPUPrimaryMessageAttemptTraced(
 	// image, and both are still on the device.
 	if symbol.Meta.DockedPosition != 0 && (!d.EnsureBalanced() || !d.EnsureChannels()) {
 		return gpuPrimaryMessageCandidate{}, false
+	}
+	if docked != nil && symbol.Meta.DockedPosition != 0 {
+		tree := newDockedTree(symbol)
+		docked.tried += tree.read(d.Balanced, d.Ch)
+		if !tree.complete() {
+			docked.incomplete = append(docked.incomplete, dockedAttempt{tree: tree, attempt: attempt})
+			return gpuPrimaryMessageCandidate{}, false
+		}
+		message, ok := tree.message()
+		if !ok {
+			return gpuPrimaryMessageCandidate{}, false
+		}
+		return gpuPrimaryMessageCandidate{
+			message: cloneMessage(message), attempt: attempt, evidence: attempt.Result.Evidence,
+		}, true
 	}
 	var detail *DiagnosticAttempt
 	if traceSecondaries && symbol.Meta.DockedPosition != 0 {
@@ -1761,13 +1790,15 @@ func levelLocateAfterBatch(
 // current one came from, on that family's own verdict. It reports tried false
 // where this build has no second family, the read does not want it, or the
 // batch did not weigh it - the last of which leaves the family to the level's
-// own locate rather than answering for it.
+// own locate rather than answering for it. docked is as in
+// decodeGPUPrimaryBatchTraced.
 func decodeGPUSecondFamilyBatch(
 	d *detect.PrimaryDetector,
 	batch detect.PrimaryBatch,
 	wanted detect.FinderFamilySet,
 	f *finding,
 	capabilities wire.Capabilities,
+	docked *dockedBatch,
 ) (data *Message, stage readStage, evidence bool, tried bool) {
 	phaseprobe.Markf("level.second_family",
 		"wanted=%t weighed=%t have=%t consistent=%t admitted=%#x declined=%#x missing=%d",
@@ -1787,13 +1818,15 @@ func decodeGPUSecondFamilyBatch(
 	if !d.AdoptSecondFamilyBatch(batch.Second) {
 		return nil, readSampled, true, true
 	}
-	data, stage, evidence, _ = decodeGPUPrimaryBatch(
+	data, stage, evidence, _ = decodeGPUPrimaryBatchTraced(
 		d,
 		batch.Second.Attempts,
 		batch.Second.Weighed,
 		f,
 		remaining,
 		detect.FinderFamilyBSI,
+		nil,
+		docked,
 	)
 	if len(batch.Second.Attempts) == 0 {
 		stage = readSampled

@@ -109,7 +109,7 @@ func TestStreamReadsCompleteMessageFromUnweighedCurrentBatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			read := streamDeviceRead{unjudged: wanted}
 			batch := detect.PrimaryBatch{Attempts: tc.attempts}
-			if !read.readCurrentBatch(&detect.PrimaryDetector{}, batch, wire.ISO23634.Mask()) {
+			if !read.readCurrentBatch(&detect.PrimaryDetector{}, batch, wire.ISO23634.Mask(), &streamWork{}) {
 				t.Fatal("an unweighed current batch fell through to the historical batch")
 			}
 			if tc.decoded {
@@ -121,6 +121,28 @@ func TestStreamReadsCompleteMessageFromUnweighedCurrentBatch(t *testing.T) {
 				t.Fatalf("incomplete result must leave the level to the host locate: %+v", read)
 			}
 		})
+	}
+}
+
+// TestSeededReadStartsFromACorrectedPrimary has a batch sample a symbol it could
+// not correct before one it could. The host's seeded read must start from the
+// latter, and from the first sample only where none corrected.
+func TestSeededReadStartsFromACorrectedPrimary(t *testing.T) {
+	attempt := func(slot int, corrected bool) detect.PrimaryBatchAttempt {
+		return detect.PrimaryBatchAttempt{Slot: slot, Side: image.Pt(21, 21), Result: core.PrimaryDeviceResult{PayloadOK: corrected}}
+	}
+	for _, test := range []struct {
+		attempts []detect.PrimaryBatchAttempt
+		want     int
+	}{
+		{[]detect.PrimaryBatchAttempt{attempt(0, false), attempt(1, true), attempt(2, true)}, 1},
+		{[]detect.PrimaryBatchAttempt{attempt(0, false), attempt(1, false)}, 0},
+	} {
+		var read streamDeviceRead
+		read.keepSampled(test.attempts, detect.FinderFamilyBSI)
+		if !read.sampled || read.attempt.Slot != test.want {
+			t.Errorf("started from slot %d (%t), want %d", read.attempt.Slot, read.sampled, test.want)
+		}
 	}
 }
 

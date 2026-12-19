@@ -505,7 +505,7 @@ func decodeHistoricalPass(
 		}
 		var f finding
 		data, stage, _, _ := decodeGPUSecondFamilyBatch(
-			answer.Detector, detect.PrimaryBatch{Second: answer.Second}, wanted, &f, capabilities,
+			answer.Detector, detect.PrimaryBatch{Second: answer.Second}, wanted, &f, capabilities, nil,
 		)
 		release()
 		if attempt(i, &f, stage, data) {
