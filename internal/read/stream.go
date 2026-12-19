@@ -349,12 +349,12 @@ func (f *streamFrame) deviceRead(img image.Image, p *pyramid, hyp streamHyp,
 
 // takeGPU gives the frame the stream's device session holding img, or nil:
 // without a device, with the routes switched off, or while another frame's
-// step holds it. That frame scans on the host meanwhile rather than waiting.
-// The host's own locate misses some frames the device would locate, but
-// waiting idles the cores the device's work leaves free, which read more
-// frames a second than the waits recover; holding the device per step rather
-// than per frame keeps a frame from finding it held during another frame's
-// host work. The next step of the frame tries the device again.
+// step holds it. That frame scans on the host meanwhile rather than waiting,
+// so the cores the device's work leaves free keep reading; holding the device
+// per step rather than per frame keeps a frame from finding it held during
+// another frame's host work. The next step of the frame tries the device
+// again. A frame begun before the last Reset finishes on the host: the
+// session it would open or replace belongs to the new sequence.
 func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSession {
 	if f.noGPU {
 		return nil
@@ -365,6 +365,11 @@ func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSess
 	}
 	s := f.s
 	s.mu.Lock()
+	if s.epoch != f.epoch {
+		s.mu.Unlock()
+		f.noGPU = true
+		return nil
+	}
 	if s.gpuHeld {
 		s.mu.Unlock()
 		return nil
