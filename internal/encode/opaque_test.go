@@ -48,7 +48,7 @@ func TestOpaqueCapacityIsMaximal(t *testing.T) {
 			t.Fatalf("OpaqueCapacity(%v): %v", version, err)
 		}
 		e := encoder{colors: cfg.Colors, eccLevel: cfg.ECCLevel, format: cfg.Format, opaque: true}
-		gross := e.symbolCapacity(version, true)
+		gross := e.primaryCapacity(version)
 		weights := spec.ECCWeights[cfg.ECCLevel]
 		messageBits := netCapacity(gross, weights[0], weights[1]) - 5
 		if opaqueBitLength(capacity) > messageBits {

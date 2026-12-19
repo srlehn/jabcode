@@ -203,14 +203,11 @@ func (e *encoder) generate(data []byte) error {
 	return nil
 }
 
-// symbolCapacity returns the data capacity in bits of a symbol of the given
-// version.
-func (e *encoder) symbolCapacity(version image.Point, primary bool) int {
+// primaryCapacity returns the data capacity in bits of a primary symbol of the
+// given version.
+func (e *encoder) primaryCapacity(version image.Point) int {
 	// Ports getSymbolCapacity in encoder.c.
-	nbFinder := 4 * 7
-	if primary {
-		nbFinder = 4 * 17
-	}
+	const nbFinder = 4 * 17
 	palColors := min(e.colors, 64)
 	// 4/8-color symbols carry the first two palette colors in the finder pattern;
 	// the higher modes embed every color in the metadata region.
@@ -224,15 +221,12 @@ func (e *encoder) symbolCapacity(version image.Point, primary bool) int {
 
 	bpm := spec.Log2Int(e.colors)
 	nbMeta := 0
-	if primary {
-		metaBits := e.metadataLength()
-		if metaBits > 0 {
-			nbMeta = (metaBits - spec.PrimaryMetadataPart1Length) / bpm
-			if (metaBits-spec.PrimaryMetadataPart1Length)%bpm != 0 {
-				nbMeta++
-			}
-			nbMeta += spec.PrimaryMetadataPart1ModuleNumber
+	if metaBits := e.metadataLength(); metaBits > 0 {
+		nbMeta = (metaBits - spec.PrimaryMetadataPart1Length) / bpm
+		if (metaBits-spec.PrimaryMetadataPart1Length)%bpm != 0 {
+			nbMeta++
 		}
+		nbMeta += spec.PrimaryMetadataPart1ModuleNumber
 	}
 	return (sx*sy - nbFinder - nbAlign - nbPalette - nbMeta) * bpm
 }
@@ -276,7 +270,7 @@ func (e *encoder) setPrimarySymbolVersion(encoded []byte) error {
 	}
 
 	for v := 1; v <= 32; v++ {
-		capacity := e.symbolCapacity(image.Pt(v, v), true)
+		capacity := e.primaryCapacity(image.Pt(v, v))
 		if netCapacity(capacity, s.wcwr[0], s.wcwr[1]) >= payloadLength {
 			s.sideSize = image.Pt(spec.VersionToSize(v), spec.VersionToSize(v))
 			return nil
@@ -292,7 +286,7 @@ func (e *encoder) fitDataIntoSymbol(encoded []byte) error {
 	// Ports the default-mode single-symbol path of fitDataIntoSymbols in encoder.c.
 	s := &e.symbols[0]
 	version := image.Pt(spec.SizeToVersion(s.sideSize.X), spec.SizeToVersion(s.sideSize.Y))
-	capacity := e.symbolCapacity(version, true)
+	capacity := e.primaryCapacity(version)
 	netCap := netCapacity(capacity, s.wcwr[0], s.wcwr[1])
 
 	dataLen := len(encoded)

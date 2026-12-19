@@ -316,8 +316,11 @@ func (e *encoder) fitDataIntoSymbols(encoded []byte) error {
 	netCap := make([]int, n)
 	totalNetCap := 0
 	for i := range n {
-		version := image.Pt(spec.SizeToVersion(e.symbols[i].sideSize.X), spec.SizeToVersion(e.symbols[i].sideSize.Y))
-		capacity[i] = e.symbolCapacity(version, i == 0)
+		if i == 0 {
+			capacity[i] = e.primaryCapacity(e.symbolVersions[i])
+		} else {
+			capacity[i] = e.secondaryCapacity(i)
+		}
 		if i > 0 && e.symbolECCLevels[i] == 0 {
 			// A secondary without a level of its own is read with its host's
 			// pair while it carries SE=0, so it is sized with that pair. Hosts

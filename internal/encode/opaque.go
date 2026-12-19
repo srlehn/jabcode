@@ -34,7 +34,7 @@ func OpaqueCapacity(cfg Config) (int, error) {
 		format:   cfg.Format,
 		opaque:   true,
 	}
-	capacity := e.symbolCapacity(version, true)
+	capacity := e.primaryCapacity(version)
 	weights := spec.ECCWeights[cfg.ECCLevel]
 	messageBits := netCapacity(capacity, weights[0], weights[1]) - 5
 	if messageBits < opaqueBitLength(1) {

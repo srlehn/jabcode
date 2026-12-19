@@ -40,6 +40,13 @@ func colorPaletteIndex(size, colorNumber int) []byte {
 // is the interleaved, LDPC-encoded payload.
 func (e *encoder) createMatrix(index int, ecc []byte) {
 	// Ports createMatrix in encoder.c.
+	e.placePatterns(index)
+	e.placeData(&e.symbols[index], ecc)
+}
+
+// placePatterns lays out everything in symbol index but its data modules, which
+// it leaves marked in the data map.
+func (e *encoder) placePatterns(index int) {
 	s := &e.symbols[index]
 	w, h := s.sideSize.X, s.sideSize.Y
 	s.matrix = make([]byte, w*h)
@@ -61,7 +68,21 @@ func (e *encoder) createMatrix(index int, ecc []byte) {
 		e.placeSecondaryFinderPatterns(s, set, nc)
 	}
 	e.placePaletteAndMetadata(index, set)
-	e.placeData(s, ecc)
+}
+
+// secondaryCapacity returns the data capacity in bits of secondary symbol index.
+//
+// It counts the modules the layout leaves free, as the reader does. Subtracting
+// the patterns' sizes instead comes out short above 8 colors, where the embedded
+// palette shares modules with alignment patterns at some versions, and a
+// codeword of another length than the reader takes never corrects.
+func (e *encoder) secondaryCapacity(index int) int {
+	e.placePatterns(index)
+	modules := 0
+	for _, free := range e.symbols[index].dataMap {
+		modules += int(free)
+	}
+	return modules * spec.Log2Int(e.colors)
 }
 
 // placeAlignmentPatterns places the interior alignment patterns (the APX cross
