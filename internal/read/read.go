@@ -1355,8 +1355,11 @@ func decodeGPUPrimaryBatchTraced(
 	evidence = true
 	// The prepared pyramid transfers only the device-selected attempt. It can
 	// be an alignment retry without its failed direct partner; LDPC success is
-	// the admission contract, so parse that result directly.
-	if len(attempts) == 1 && attempts[0].Result.PayloadOK {
+	// the admission contract, so parse that result directly. The loop below
+	// reaches retries only through their direct partner, and handles a lone
+	// direct attempt itself, so taking one here as well would walk its docked
+	// secondaries twice when one of them fails.
+	if len(attempts) == 1 && attempts[0].AlignmentRetry && attempts[0].Result.PayloadOK {
 		candidate, ok := decodeGPUPrimaryMessageAttemptTraced(d, attempts[0], capabilities, detail != nil)
 		if ok {
 			d.PublishPrimaryBatchAttempt(candidate.attempt, family)
@@ -1369,7 +1372,7 @@ func decodeGPUPrimaryBatchTraced(
 			}
 			return candidate.message, readDecoded, evidence, true
 		}
-		if detail != nil && attempts[0].AlignmentRetry {
+		if detail != nil {
 			detail.Secondaries = candidate.secondaries
 		}
 	}
