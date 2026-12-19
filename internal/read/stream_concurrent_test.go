@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/srlehn/jabcode/internal/encode"
 	"github.com/srlehn/jabcode/internal/spec"
@@ -92,4 +93,33 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 	if reads.Load() == 0 {
 		t.Fatal("no frame read")
 	}
+}
+
+// TestStreamDecodeLetsImageMethodsUseTheStream decodes a frame whose Bounds
+// method closes the stream, as a caller's image may run any code in its
+// methods. The stream must call no method of the caller's image under its
+// lock, or the frame deadlocks.
+func TestStreamDecodeLetsImageMethodsUseTheStream(t *testing.T) {
+	var stream Stream
+	img := closingBoundsImage{deterministicNoise(image.Rect(0, 0, 301, 217), 3), &stream}
+	done := make(chan struct{})
+	go func() {
+		_, _ = stream.DecodeMessage(img)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("decode deadlocked on a Bounds method that uses the stream")
+	}
+}
+
+type closingBoundsImage struct {
+	*image.NRGBA
+	s *Stream
+}
+
+func (c closingBoundsImage) Bounds() image.Rectangle {
+	_ = c.s.Close()
+	return c.NRGBA.Bounds()
 }

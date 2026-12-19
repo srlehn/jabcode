@@ -644,7 +644,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	}
 	tried := map[canvasKey]bool{}
 	keyOf := func(hyp streamHyp) canvasKey {
-		lb := hypothesisBounds(img, p, hyp)
+		lb := hypothesisBounds(src, p, hyp)
 		return canvasKey{min(lb.Dx(), lb.Dy())}
 	}
 
@@ -671,7 +671,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		}
 	}
 	scan := func(hyp streamHyp, frame func() *preparedFrame) (*Message, bool) {
-		lb := hypothesisBounds(img, p, hyp)
+		lb := hypothesisBounds(src, p, hyp)
 		key := keyOf(hyp)
 		if tried[key] {
 			return nil, false
@@ -757,7 +757,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		hyp := streamHyp{side: r.side}
 		frame := canvas(hyp)
 		if r.f.located && r.src == src {
-			if data, ok := f.replayQuad(frame(), hypothesisBounds(img, p, hyp), r, capabilities); ok {
+			if data, ok := f.replayQuad(frame(), hypothesisBounds(src, p, hyp), r, capabilities); ok {
 				return data, nil
 			}
 			if f.work.correctionChains >= 1 {
@@ -787,7 +787,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	// budget cannot try now waits for the following frames. Concurrent frames
 	// take different carried hypotheses, so they search side by side.
 	scanned := func(hyp streamHyp) bool { return tried[keyOf(hyp)] }
-	if hyp, ok := f.nextPending(img, p, min(src.X, src.Y), scanned); ok {
+	if hyp, ok := f.nextPending(p, min(src.X, src.Y), scanned); ok {
 		if hyp.enlarged {
 			f.work.enlargedAttempts++
 		} else {
@@ -1228,7 +1228,7 @@ func (f *streamFrame) latestPrior() (streamPrior, bool) {
 // flight the replay and the coarse scan often cover the queue's front, and
 // taking it again would spend the frame's last scan on a level it already
 // read.
-func (f *streamFrame) nextPending(img image.Image, p *pyramid, baseSide int,
+func (f *streamFrame) nextPending(p *pyramid, baseSide int,
 	scanned func(streamHyp) bool) (hyp streamHyp, ok bool) {
 	f.write(func(s *Stream) {
 		refilled := false
@@ -1237,7 +1237,7 @@ func (f *streamFrame) nextPending(img image.Image, p *pyramid, baseSide int,
 				if refilled {
 					return
 				}
-				s.refillPending(img, p, baseSide)
+				s.refillPending(p, baseSide)
 				refilled = true
 				continue
 			}
@@ -1278,7 +1278,7 @@ func (s *Stream) remember(p streamPrior) {
 // the finer levels' whole-frame routes, the cross-frame escalation for symbols too small
 // for the coarse scan. There are no orientation hypotheses - the scan finds
 // orientation itself - so what a frame can still offer is scale.
-func (s *Stream) refillPending(img image.Image, p *pyramid, baseSide int) {
+func (s *Stream) refillPending(p *pyramid, baseSide int) {
 	if p != nil {
 		// The finer levels enqueue by dimensions alone; their pixels stay
 		// unbuilt until a later frame actually tries the hypothesis.
@@ -1349,14 +1349,15 @@ func streamGPULevel(p *pyramid, side int) int {
 }
 
 // hypothesisBounds is the size of the canvas a hypothesis reads, from the
-// pyramid's dimensions alone, so nothing is built to learn it.
-func hypothesisBounds(img image.Image, p *pyramid, hyp streamHyp) image.Rectangle {
-	b := img.Bounds()
+// frame's and the pyramid's dimensions alone, so nothing is built to learn
+// it. It takes the frame's size rather than the frame, since it also runs
+// under the stream's lock, where a caller's Bounds method must not run.
+func hypothesisBounds(src image.Point, p *pyramid, hyp streamHyp) image.Rectangle {
 	switch {
 	case hyp.enlarged:
-		return image.Rect(0, 0, enlargeFactor*b.Dx(), enlargeFactor*b.Dy())
+		return image.Rect(0, 0, enlargeFactor*src.X, enlargeFactor*src.Y)
 	case p == nil:
-		return image.Rect(0, 0, b.Dx(), b.Dy())
+		return image.Rect(0, 0, src.X, src.Y)
 	}
 	return image.Rectangle{Max: p.dim(nearestLevel(p, hyp.side))}
 }
