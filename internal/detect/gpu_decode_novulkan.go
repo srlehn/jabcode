@@ -251,6 +251,14 @@ func (session *GPUDecodeSession) Close() error {
 // another read could wait on.
 func (session *GPUDecodeSession) Park() {}
 
+// Resume reports whether the session is still open for the frame whose image
+// it holds.
+func (session *GPUDecodeSession) Resume() bool {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	return !session.closed
+}
+
 // Retire is synchronous in the browser because WebGPU sessions do not lease a
 // reusable Vulkan workspace whose teardown can continue behind the result.
 func (session *GPUDecodeSession) Retire() error {

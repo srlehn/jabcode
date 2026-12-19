@@ -91,6 +91,14 @@ func (session *GPUDecodeSession) Park() {
 	}
 }
 
+// Resume takes a parked session back for the frame whose image it still
+// holds, which then needs no second upload, and reports false once another
+// decode has closed it.
+func (session *GPUDecodeSession) Resume() bool {
+	session.unpark()
+	return !session.closing.Load()
+}
+
 // unpark takes an automatic session back from the parked slot. Whether it was
 // evicted meanwhile is the closing check every operation makes on entry.
 func (session *GPUDecodeSession) unpark() {

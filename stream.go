@@ -35,8 +35,9 @@ import (
 // The zero value is ready to use. A Stream is safe for concurrent use, and
 // concurrent calls decode their frames in parallel: a frame is numbered when
 // its call begins, so calls started in capture order number frames in capture
-// order, and results can complete in any order. While one frame holds the
-// GPU, a concurrent frame reads on the CPU instead of waiting for it. Called
+// order, and results can complete in any order. The GPU serves one frame's
+// device step at a time, and a frame that finds it busy reads on the CPU
+// instead of waiting. Called
 // one frame at a time, results are deterministic for a given frame sequence
 // read on the same hardware route; concurrent calls trade that for
 // throughput, since which frame reads which retained state depends on timing.
@@ -51,7 +52,7 @@ func NewStream() *Stream { return &Stream{} }
 // LastReadOnGPU reports whether the GPU read the message of the frame that
 // completed last. A frame the stream reads at the symbol position an earlier
 // frame found is read on the CPU, as are frames without a GPU and frames that
-// ran while another held it. It stands in for a per-frame report and is
+// found it busy. It stands in for a per-frame report and is
 // removed when that exists.
 func (st *Stream) LastReadOnGPU() bool { return st.s.LastReadOnGPU() }
 

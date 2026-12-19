@@ -30,8 +30,9 @@ import (
 // the hypothesis queue, the route order and the evidence group) is shared
 // under one lock, held only to read or write it, so a frame sees what frames
 // completed before its read wrote. The stream's device session serves one
-// frame at a time; a frame that finds it held reads on the host instead of
-// waiting, since a device read keeps the device busy while the host idles.
+// device step at a time, the read of one level, and is free during a frame's
+// host work. A frame that finds it held scans on the host instead of waiting,
+// using cores the device's work leaves idle.
 //
 // Called one frame at a time, each frame's result is deterministic given the
 // frames decoded before it: the ring and the hypothesis queue are pure
@@ -69,10 +70,11 @@ type Stream struct {
 	gpuWidth      int
 	gpuHeight     int
 	gpuLevelCount int
-	gpuPreparing  bool        // the session's level batches are being recorded ahead
-	gpuHeld       bool        // a frame holds gpuSession
-	gpuDetached   uint64      // advanced each time Close or Reset takes the session away
-	readOnGPU     atomic.Bool // the GPU read the message of the frame that completed last
+	gpuPreparing  bool         // the session's level batches are being recorded ahead
+	gpuHeld       bool         // a frame's device step holds gpuSession
+	gpuFrame      *streamFrame // the frame whose image gpuSession holds
+	gpuDetached   uint64       // advanced each time Close or Reset takes the session away
+	readOnGPU     atomic.Bool  // the GPU read the message of the frame that completed last
 }
 
 // streamFrame is one call's own part of a frame: its number, the work it
@@ -88,11 +90,15 @@ type streamFrame struct {
 	readOnGPU bool
 	banked    bool
 
-	// The device session the frame holds, and the detach count it took it
-	// at; held is false when it decodes on the host only.
+	// The device session the frame's current device step holds, and the
+	// detach count it took it at. base is the frame's image as the device
+	// takes it, built at the first step; noGPU is set once the frame found no
+	// device to read on.
 	gpu         *detect.GPUDecodeSession
 	gpuHeld     bool
 	gpuDetached uint64
+	base        *core.Bitmap
+	noGPU       bool
 }
 
 // write runs fn on the stream's shared state under its lock and counts it. A
@@ -286,7 +292,7 @@ func (s *Stream) detachGPULocked() *detect.GPUDecodeSession {
 	session := s.gpuSession
 	s.gpuSession = nil
 	s.gpuWidth, s.gpuHeight, s.gpuLevelCount = 0, 0, 0
-	s.gpuPreparing, s.gpuHeld = false, false
+	s.gpuPreparing, s.gpuHeld, s.gpuFrame = false, false, nil
 	s.gpuDetached++
 	return session
 }
@@ -321,11 +327,38 @@ func prepareGPULevels(session *detect.GPUDecodeSession, levels int,
 	}()
 }
 
-// takeGPU gives the frame the stream's device session, refreshed for img, or
-// nil: without a device, with the routes switched off, or while another frame
-// of the stream holds the session, so that frame never waits on this one and
-// this one reads on the host.
+// deviceRead reads one level of the frame on the device, or reports false
+// when the frame reads on the host only. The device is held for this step
+// alone: the step's results are copies, so the seeded host read after it
+// leaves the device to the stream's other frames.
+func (f *streamFrame) deviceRead(img image.Image, p *pyramid, hyp streamHyp,
+	wanted detect.FinderFamilySet, capabilities wire.Capabilities) (streamDeviceRead, bool) {
+	if hyp.enlarged {
+		return streamDeviceRead{}, false
+	}
+	// Deferred before the take: a hold that a panic in taking it, converting
+	// the frame or opening a session, left set would keep every later frame
+	// of the stream off the device.
+	defer f.releaseGPU(capabilities, wanted)
+	session := f.takeGPU(img, p)
+	if session == nil {
+		return streamDeviceRead{}, false
+	}
+	return f.readDevice(session, streamGPULevel(p, hyp.side), wanted, capabilities), true
+}
+
+// takeGPU gives the frame the stream's device session holding img, or nil:
+// without a device, with the routes switched off, or while another frame's
+// step holds it. That frame scans on the host meanwhile rather than waiting.
+// The host's own locate misses some frames the device would locate, but
+// waiting idles the cores the device's work leaves free, which read more
+// frames a second than the waits recover; holding the device per step rather
+// than per frame keeps a frame from finding it held during another frame's
+// host work. The next step of the frame tries the device again.
 func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSession {
+	if f.noGPU {
+		return nil
+	}
 	levels := 1
 	if p != nil {
 		levels = p.count()
@@ -346,76 +379,99 @@ func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSess
 		if session != nil {
 			_ = session.Close()
 		}
+		f.noGPU = true
 		return nil
 	}
 	s.gpuHeld = true
-	session, width, height, count := s.gpuSession, s.gpuWidth, s.gpuHeight, s.gpuLevelCount
+	session, holder := s.gpuSession, s.gpuFrame
+	width, height, count := s.gpuWidth, s.gpuHeight, s.gpuLevelCount
 	f.gpuHeld, f.gpuDetached = true, s.gpuDetached
 	s.mu.Unlock()
 
-	base := core.BitmapFromImage(nrgbaBase(img))
-	if session != nil {
-		if width == base.Width && height == base.Height && count == levels {
-			if err := session.ReplaceBase(base); err == nil {
-				f.gpu = session
-				return session
-			}
-		}
-		// The old session holds the workspace lease and, in the browser, its
-		// own pyramid; acquiring the new one before releasing them would wait
-		// on this stream.
-		_ = session.Close()
-	}
-	if session, err := detect.NewAutomaticGPUDecodeSession(base, levels); err == nil && session != nil {
+	if session != nil && holder == f && session.Resume() {
 		f.gpu = session
+		return session
+	}
+	if f.base == nil {
+		f.base = core.BitmapFromImage(nrgbaBase(img))
+	}
+	base := f.base
+	if session != nil && width == base.Width && height == base.Height && count == levels &&
+		session.ReplaceBase(base) == nil {
+		f.gpu = session
+	} else {
+		if session != nil {
+			// The old session holds the workspace lease and, in the browser,
+			// its own pyramid; acquiring the new one before releasing them
+			// would wait on this stream.
+			_ = session.Close()
+		}
+		if fresh, err := detect.NewAutomaticGPUDecodeSession(base, levels); err == nil {
+			f.gpu = fresh
+		}
 	}
 	s.mu.Lock()
 	if s.gpuDetached == f.gpuDetached {
-		s.gpuSession = f.gpu
-		s.gpuWidth, s.gpuHeight, s.gpuLevelCount = 0, 0, 0
-		s.gpuPreparing = false
-		if f.gpu != nil {
-			s.gpuWidth, s.gpuHeight, s.gpuLevelCount = base.Width, base.Height, levels
+		if f.gpu != session {
+			s.gpuSession = f.gpu
+			s.gpuWidth, s.gpuHeight, s.gpuLevelCount = 0, 0, 0
+			s.gpuPreparing = false
+			if f.gpu != nil {
+				s.gpuWidth, s.gpuHeight, s.gpuLevelCount = base.Width, base.Height, levels
+			}
+		}
+		s.gpuFrame = f
+		if f.gpu == nil {
+			s.gpuHeld, s.gpuFrame = false, nil
 		}
 	}
 	s.mu.Unlock()
+	if f.gpu == nil {
+		f.gpuHeld, f.noGPU = false, true
+	}
 	return f.gpu
 }
 
-// releaseGPU hands the frame's session back to the stream. Between frames the
-// stream keeps the session but lets another read take the workspace; the next
-// frame's ReplaceBase finds out which happened. Once a frame has replayed on
-// the device its kernels are compiled, and the levels it did not read are
-// recorded ahead while the caller is busy with other work. A session Close or
-// Reset took away meanwhile is the frame's to close.
+// releaseGPU hands the step's session back to the stream. The stream keeps
+// it but lets another read take the workspace while it is parked; the next
+// step's Resume or ReplaceBase finds out which happened. Once a frame has
+// replayed on the device its kernels are compiled, and the levels it did not
+// read are recorded ahead, once per session. The session is parked before
+// the next step can take it, which parking would otherwise mark idle while
+// that step reads on it. A session Close or Reset took away meanwhile is the
+// frame's to close.
 func (f *streamFrame) releaseGPU(capabilities wire.Capabilities, wanted detect.FinderFamilySet) {
 	if !f.gpuHeld {
 		return
 	}
+	f.gpuHeld = false
 	s := f.s
 	session := f.gpu
+	f.gpu = nil
 	s.mu.Lock()
-	if s.gpuDetached != f.gpuDetached {
-		s.mu.Unlock()
-		if session != nil {
-			_ = session.Close()
-		}
-		return
-	}
-	s.gpuHeld = false
-	prepare := session != nil && !s.gpuPreparing && f.work.deviceReplays > 0
+	detached := s.gpuDetached != f.gpuDetached
+	// A take that panicked holds no session yet.
+	prepare := session != nil && !detached && !s.gpuPreparing && f.work.deviceReplays > 0
 	if prepare {
 		s.gpuPreparing = true
 	}
 	levels := s.gpuLevelCount
 	s.mu.Unlock()
-	if session == nil {
+	if detached {
+		_ = session.Close()
 		return
 	}
 	if prepare {
 		prepareGPULevels(session, levels, capabilities, wanted)
 	}
-	session.Park()
+	if session != nil {
+		session.Park()
+	}
+	s.mu.Lock()
+	if s.gpuDetached == f.gpuDetached {
+		s.gpuHeld = false
+	}
+	s.mu.Unlock()
 }
 
 // capabilitySet and the route methods after it read or write the shared
@@ -576,11 +632,6 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	}
 
 	p := newPyramid(img)
-	// Deferred before the take: a hold that a panic in taking it, converting
-	// the frame or opening a session, left set would keep every later frame
-	// of the stream off the device.
-	defer f.releaseGPU(capabilities, wantedFinders)
-	gpuSession := f.takeGPU(img, p)
 	f.work.levelsBuilt = 1
 	if p != nil {
 		f.work.levelsBuilt = p.count()
@@ -630,8 +681,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 			found.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
 		}
 		wanted := wantedFinders
-		if gpuSession != nil && !hyp.enlarged {
-			read := f.readDevice(gpuSession, streamGPULevel(p, hyp.side), wanted, capabilities)
+		if read, ok := f.deviceRead(img, p, hyp, wanted, capabilities); ok {
 			if read.data != nil {
 				f.readOnGPU = true
 				f.work.correctionChains++

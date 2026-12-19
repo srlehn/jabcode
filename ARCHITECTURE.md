@@ -630,8 +630,10 @@ of the frame's clutter competing for its candidate budget.
   when the session closes. Concurrent frames share the retained search state
   and the evidence group under one lock, held only to read or write them,
   with a pooled correction inside it; each frame keeps its own work counters
-  and canvases. The device session serves one frame at a time, and a frame
-  that finds it held reads on the host instead of waiting. A reset during
+  and canvases. The device session serves one device step at a time, the
+  batched read of one level, and stays free during a frame's host work; a
+  frame that finds it held scans on the host instead of waiting, which
+  costs some reads the device would make but uses idle cores. A reset during
   frames in flight discards their later writes. Called one frame at a time,
   the stream is deterministic as described; concurrent frames depend on
   timing for which state each reads and which holds the device.
