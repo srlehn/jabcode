@@ -27,7 +27,7 @@ const (
 	ControlFNC1End       = jabenc.ControlFNC1End
 )
 
-// OpaquePlan is an immutable fixed-symbol byte-mode encoder plan.
+// OpaquePlan is an immutable byte-mode encoder plan of fixed symbols.
 type OpaquePlan = jabenc.OpaquePlan
 
 // WithColors sets the number of module colors.
@@ -67,8 +67,8 @@ func NewEncoder(opts ...Option) *Encoder {
 	return jabenc.New(opts...)
 }
 
-// NewOpaquePlan creates a fixed single-symbol plan whose reported capacity is
-// exact for arbitrary byte values.
+// NewOpaquePlan creates a plan of fixed symbols, one unless WithSymbols docks
+// more, whose reported capacities are exact for arbitrary byte values.
 func NewOpaquePlan(version image.Point, opts ...Option) (*OpaquePlan, error) {
 	return jabenc.NewOpaquePlan(version, opts...)
 }

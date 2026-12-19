@@ -4,93 +4,106 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 
 	"github.com/srlehn/jabcode/internal/encode"
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-// OpaquePlan is an immutable, fixed-primary-symbol encoder plan for arbitrary
-// bytes. It uses byte mode for the entire message, so Capacity is independent
-// of the byte values and every accepted payload has identical geometry.
+// OpaquePlan is an immutable encoder plan of fixed symbols for arbitrary bytes.
+// It uses byte mode for the entire message, so Capacity is independent of the
+// byte values and every accepted payload has identical geometry.
 type OpaquePlan struct {
 	cfg        encode.Config
 	version    image.Point
 	modules    image.Point
-	pixels     image.Point
-	capacity   int
-	colors     int
-	eccLevel   int
-	moduleSize int
+	capacities []int
 }
 
-// NewOpaquePlan creates a fixed single-symbol byte-mode plan. version contains
-// the horizontal and vertical side versions, each in the range 1..32. Options
-// may select colors, module size, ECC and an ISO-family profile, but must not
-// configure symbols. ECC level 0 resolves to the standard default level.
-// BSI and multi-symbol output are not opaque-plan formats.
+// NewOpaquePlan creates a fixed byte-mode plan. version contains the primary
+// symbol's horizontal and vertical side versions, each in the range 1..32.
+// Options may select colors, module size, ECC and an ISO-family profile, and
+// WithSymbols may dock secondary symbols to the primary, whose version must then
+// be the one given here. ECC level 0 resolves to the standard default level for
+// the primary and to its host's for a secondary. BSI output is not an
+// opaque-plan format.
 func NewOpaquePlan(version image.Point, opts ...Option) (*OpaquePlan, error) {
-	e := New(opts...)
-	if e.symbolNumber != 1 || e.symbolPositions != nil || e.symbolVersions != nil || e.symbolECCLevels != nil {
-		return nil, errors.New("jabcode: an opaque plan owns its fixed primary symbol; do not use WithSymbols")
-	}
-	if err := e.validate(); err != nil {
-		return nil, err
-	}
 	if version.X < 1 || version.X > 32 || version.Y < 1 || version.Y > 32 {
 		return nil, fmt.Errorf("jabcode: invalid opaque-plan version %dx%d (valid: 1..32 per side)", version.X, version.Y)
+	}
+	e := New(opts...)
+	if err := e.validate(); err != nil {
+		return nil, err
 	}
 	if e.format != wire.EncodeISO23634 && e.format != wire.EncodeISOHighColor {
 		return nil, errors.New("jabcode: opaque plans require an ISO-family encoding profile")
 	}
-
-	eccLevel := e.eccLevel
-	if eccLevel == 0 {
-		eccLevel = spec.DefaultECCLevel
+	positions, versions, eccLevels := []int{0}, []image.Point{version}, []int{0}
+	if e.symbolPositions != nil {
+		positions, versions, eccLevels = slices.Clone(e.symbolPositions), slices.Clone(e.symbolVersions), slices.Clone(e.symbolECCLevels)
+	}
+	primary := slices.Index(positions, 0)
+	if primary < 0 || versions[primary] != version {
+		return nil, fmt.Errorf("jabcode: WithSymbols needs a primary symbol of the plan's version %dx%d", version.X, version.Y)
+	}
+	if eccLevels[primary] == 0 {
+		eccLevels[primary] = e.eccLevel
+	}
+	if eccLevels[primary] == 0 {
+		eccLevels[primary] = spec.DefaultECCLevel
 	}
 	cfg := encode.Config{
 		Colors:          e.colors,
 		ModuleSize:      e.moduleSize,
-		ECCLevel:        eccLevel,
+		ECCLevel:        eccLevels[primary],
 		Format:          e.format,
 		Opaque:          true,
-		SymbolNumber:    1,
-		SymbolPositions: []int{0},
-		SymbolVersions:  []image.Point{version},
-		SymbolECCLevels: []int{eccLevel},
+		SymbolNumber:    len(positions),
+		SymbolPositions: positions,
+		SymbolVersions:  versions,
+		SymbolECCLevels: eccLevels,
 	}
-	capacity, err := encode.OpaqueCapacity(cfg)
+	capacities, modules, err := encode.OpaqueLayout(cfg)
 	if err != nil {
 		return nil, err
 	}
-	modules := image.Pt(spec.VersionToSize(version.X), spec.VersionToSize(version.Y))
-	return &OpaquePlan{
-		cfg: cfg, version: version, modules: modules,
-		pixels:   image.Pt(modules.X*e.moduleSize, modules.Y*e.moduleSize),
-		capacity: capacity, colors: e.colors, eccLevel: eccLevel, moduleSize: e.moduleSize,
-	}, nil
+	return &OpaquePlan{cfg: cfg, version: version, modules: modules, capacities: capacities}, nil
 }
 
 // Colors returns the fixed number of module colors.
-func (p *OpaquePlan) Colors() int { return p.colors }
+func (p *OpaquePlan) Colors() int { return p.cfg.Colors }
 
-// Version returns the fixed horizontal and vertical side versions.
+// Version returns the primary symbol's fixed horizontal and vertical side
+// versions.
 func (p *OpaquePlan) Version() image.Point { return p.version }
 
-// ECCLevel returns the resolved, fixed error-correction level.
-func (p *OpaquePlan) ECCLevel() int { return p.eccLevel }
+// ECCLevel returns the primary symbol's resolved, fixed error-correction level.
+func (p *OpaquePlan) ECCLevel() int { return p.cfg.ECCLevel }
 
 // ModuleSize returns the side length of one rendered module in pixels.
-func (p *OpaquePlan) ModuleSize() int { return p.moduleSize }
+func (p *OpaquePlan) ModuleSize() int { return p.cfg.ModuleSize }
 
-// ModuleDimensions returns the fixed symbol dimensions in modules.
+// ModuleDimensions returns the fixed code dimensions in modules.
 func (p *OpaquePlan) ModuleDimensions() image.Point { return p.modules }
 
 // ImageDimensions returns the fixed rendered dimensions in pixels.
-func (p *OpaquePlan) ImageDimensions() image.Point { return p.pixels }
+func (p *OpaquePlan) ImageDimensions() image.Point { return p.modules.Mul(p.cfg.ModuleSize) }
 
 // Capacity returns the exact number of arbitrary bytes that fit this plan.
-func (p *OpaquePlan) Capacity() int { return p.capacity }
+func (p *OpaquePlan) Capacity() int {
+	total := 0
+	for _, capacity := range p.capacities {
+		total += capacity
+	}
+	return total
+}
+
+// SymbolCapacities returns the exact number of bytes each symbol carries, in
+// docking order: the primary, then every symbol's own secondaries in turn, above,
+// below, left and right of it. Encode fills each symbol before the next, so these
+// are also where its data is split.
+func (p *OpaquePlan) SymbolCapacities() []int { return slices.Clone(p.capacities) }
 
 // Encode renders data according to the fixed plan. Empty messages are rejected
 // explicitly. A payload longer than Capacity returns an error without invoking
@@ -102,8 +115,8 @@ func (p *OpaquePlan) Encode(data []byte) (image.Image, error) {
 	if len(data) == 0 {
 		return nil, errors.New("jabcode: opaque plans do not encode empty payloads")
 	}
-	if len(data) > p.capacity {
-		return nil, fmt.Errorf("jabcode: opaque payload is %d bytes; fixed-symbol capacity is %d", len(data), p.capacity)
+	if capacity := p.Capacity(); len(data) > capacity {
+		return nil, fmt.Errorf("jabcode: opaque payload is %d bytes; the plan's capacity is %d", len(data), capacity)
 	}
 	return encode.Run(p.cfg, data)
 }

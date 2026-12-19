@@ -92,6 +92,9 @@ Everything else lives under `internal/`.
   `NewOpaquePlan` binds one ISO-family primary version, color count, ECC level,
   module size, exact arbitrary-byte capacity, and fixed geometry to a byte-mode
   encoder.
+  `WithSymbols` docks secondaries in it, as the caller lays them out; every
+  symbol opens byte runs of its own, so `SymbolCapacities` also says where the
+  data is split.
 - **`internal/encode`** - the whole write path: data analysis/encoding, module
   placement, masking, multi-symbol cascade, rendering.
 - **`internal/core`** - the shared read-path types leaf: pixel `Bitmap`,

@@ -140,6 +140,9 @@ The plan fixes color count, side versions, ECC level, module size, and output
 geometry. It rejects empty data and any payload one byte beyond its reported
 capacity.
 
+`WithSymbols` docks secondary symbols to the plan's primary in a layout of the
+caller's choice; `SymbolCapacities` reports the bytes of each.
+
 ## Commands
 
 Encode payload bytes from stdin to PNG:

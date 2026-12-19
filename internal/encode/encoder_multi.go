@@ -23,26 +23,32 @@ type codeParamsMulti struct {
 // generateMulti runs the encoding pipeline for a multi-symbol code.
 func (e *encoder) generateMulti(data []byte) error {
 	// Ports the multi-symbol path of generateJABCode in encoder.c.
-	e.eccLevel = e.symbolECCLevels[0] // primary ECC drives default-mode detection
-
 	if err := e.initSymbols(); err != nil {
 		return err
 	}
-
-	seq, encodedLength := analyzeInputData(data, e.format.Variant())
-	if seq == nil {
-		return errEncode
-	}
-	encoded, err := encodeData(data, encodedLength, seq, e.format.Variant())
-	if err != nil {
-		return err
-	}
+	// The primary's ECC drives default-mode detection, and only now is the
+	// primary known to come first.
+	e.eccLevel = e.symbolECCLevels[0]
 
 	if err := e.setSecondaryMetadata(); err != nil {
 		return err
 	}
-	if err := e.fitDataIntoSymbols(encoded); err != nil {
-		return err
+	if e.opaque {
+		if err := e.fitOpaqueDataIntoSymbols(data); err != nil {
+			return err
+		}
+	} else {
+		seq, encodedLength := analyzeInputData(data, e.format.Variant())
+		if seq == nil {
+			return errEncode
+		}
+		encoded, err := encodeData(data, encodedLength, seq, e.format.Variant())
+		if err != nil {
+			return err
+		}
+		if err := e.fitDataIntoSymbols(encoded); err != nil {
+			return err
+		}
 	}
 	if !e.isDefaultMode() {
 		e.encodePrimaryMetadata()
@@ -341,17 +347,7 @@ func (e *encoder) fitDataIntoSymbols(encoded []byte) error {
 		} else {
 			sDataLength = int(float32(netCap[i]) / float32(totalNetCap) * float32(len(encoded)))
 		}
-		sPayloadLength := sDataLength + 1
-		if i == 0 {
-			sPayloadLength += 4
-		} else {
-			sPayloadLength += 3
-		}
-		for j := range 4 {
-			if e.symbols[i].docked[j] > 0 {
-				sPayloadLength += len(e.symbols[e.symbols[i].docked[j]].metadata)
-			}
-		}
+		sPayloadLength := sDataLength + e.streamOverhead(i)
 		if sPayloadLength > netCap[i] {
 			return errors.New("jabcode: message does not fit into the symbols; use higher versions")
 		}
@@ -386,34 +382,55 @@ func (e *encoder) fitDataIntoSymbols(encoded []byte) error {
 			}
 		}
 
-		s := &e.symbols[i]
-		s.data = make([]byte, pnLength)
-		copy(s.data[:sDataLength], encoded[assigned:assigned+sDataLength])
+		e.fillSymbol(i, encoded[assigned:assigned+sDataLength], pnLength)
 		assigned += sDataLength
+	}
+	return nil
+}
 
-		pos := sPayloadLength - 1
-		s.data[pos] = 1 // flag bit
-		pos--
-		for k := range 4 { // host metadata S
-			if e.symbols[i].docked[k] > 0 {
-				s.data[pos] = 1
-				pos--
-			} else if e.symbols[i].docked[k] == 0 {
-				s.data[pos] = 0
-				pos--
-			}
+// streamOverhead is how many bits of symbol i's payload its in-stream metadata
+// takes: the flag bit, the dock bits of its free sides, and the metadata of the
+// secondaries docked to it.
+func (e *encoder) streamOverhead(i int) int {
+	bits := 1
+	for _, docked := range e.symbols[i].docked {
+		if docked >= 0 {
+			bits++
 		}
-		for k := range 4 { // secondary metadata
-			if e.symbols[i].docked[k] > 0 {
-				md := e.symbols[e.symbols[i].docked[k]].metadata
-				for m := range md {
-					s.data[pos] = md[m]
-					pos--
-				}
+		if docked > 0 {
+			bits += len(e.symbols[docked].metadata)
+		}
+	}
+	return bits
+}
+
+// fillSymbol sets symbol i's payload of length bits: its share of the message,
+// its in-stream metadata written backwards from the flag bit, and zeros.
+func (e *encoder) fillSymbol(i int, message []byte, length int) {
+	s := &e.symbols[i]
+	s.data = make([]byte, length)
+	copy(s.data, message)
+
+	pos := len(message) + e.streamOverhead(i) - 1
+	s.data[pos] = 1 // flag bit
+	pos--
+	for k := range 4 { // host metadata S
+		if s.docked[k] > 0 {
+			s.data[pos] = 1
+			pos--
+		} else if s.docked[k] == 0 {
+			s.data[pos] = 0
+			pos--
+		}
+	}
+	for k := range 4 { // secondary metadata
+		if s.docked[k] > 0 {
+			for _, bit := range e.symbols[s.docked[k]].metadata {
+				s.data[pos] = bit
+				pos--
 			}
 		}
 	}
-	return nil
 }
 
 // codeParaMulti computes the multi-symbol code geometry.

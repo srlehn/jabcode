@@ -2,6 +2,7 @@ package encode
 
 import (
 	"errors"
+	"image"
 
 	"github.com/srlehn/jabcode/internal/spec"
 	"github.com/srlehn/jabcode/internal/wire"
@@ -9,48 +10,87 @@ import (
 
 const maxByteRunLength = 8207
 
-// OpaqueCapacity returns the exact number of bytes that the fixed primary
-// symbol in cfg can carry when every input byte is encoded in byte mode. The
-// caller must provide a valid ISO-family, single-symbol configuration with an
-// explicit version and resolved ECC level.
-func OpaqueCapacity(cfg Config) (int, error) {
+// OpaqueLayout returns the exact number of bytes each symbol in cfg can carry
+// when every input byte is encoded in byte mode, in docking order, the order the
+// reader joins symbols in, and the whole code's size in modules. The caller must
+// provide a valid ISO-family configuration with explicit versions and a resolved
+// ECC level for the primary.
+func OpaqueLayout(cfg Config) (capacities []int, modules image.Point, err error) {
 	if cfg.Format != wire.EncodeISO23634 && cfg.Format != wire.EncodeISOHighColor {
-		return 0, errors.New("jabcode: opaque plans require an ISO-family encoding format")
+		return nil, image.Point{}, errors.New("jabcode: opaque plans require an ISO-family encoding format")
 	}
-	if cfg.SymbolNumber != 1 || len(cfg.SymbolVersions) != 1 {
-		return 0, errors.New("jabcode: opaque plans require one explicit primary symbol")
-	}
-	version := cfg.SymbolVersions[0]
-	if version.X < 1 || version.X > 32 || version.Y < 1 || version.Y > 32 {
-		return 0, errors.New("jabcode: opaque plan has an invalid primary version")
+	if cfg.SymbolNumber < 1 || len(cfg.SymbolVersions) != cfg.SymbolNumber ||
+		len(cfg.SymbolPositions) != cfg.SymbolNumber || len(cfg.SymbolECCLevels) != cfg.SymbolNumber {
+		return nil, image.Point{}, errors.New("jabcode: opaque plans require explicit symbols")
 	}
 	if cfg.ECCLevel < 1 || cfg.ECCLevel >= len(spec.ECCWeights) {
-		return 0, errors.New("jabcode: opaque plan needs a resolved ECC level")
+		return nil, image.Point{}, errors.New("jabcode: opaque plan needs a resolved ECC level")
 	}
+	cfg.Opaque = true
+	e := newEncoder(cfg)
+	if err := e.initSymbols(); err != nil {
+		return nil, image.Point{}, err
+	}
+	if err := e.setSecondaryMetadata(); err != nil {
+		return nil, image.Point{}, err
+	}
+	capacities, _, err = e.opaqueCapacities()
+	return capacities, e.codeParaMulti().codeSize, err
+}
 
-	e := encoder{
-		colors:   cfg.Colors,
-		eccLevel: cfg.ECCLevel,
-		format:   cfg.Format,
-		opaque:   true,
-	}
-	capacity := e.primaryCapacity(version)
-	weights := spec.ECCWeights[cfg.ECCLevel]
-	messageBits := netCapacity(capacity, weights[0], weights[1]) - 5
-	if messageBits < opaqueBitLength(1) {
-		return 0, errors.New("jabcode: fixed symbol has no opaque-byte capacity")
-	}
-
-	low, high := 1, messageBits/8
-	for low < high {
-		mid := low + (high-low+1)/2
-		if opaqueBitLength(mid) <= messageBits {
-			low = mid
-		} else {
-			high = mid - 1
+// opaqueCapacities is OpaqueLayout's capacities for an encoder whose symbols are
+// set up, with each symbol's payload length in bits.
+func (e *encoder) opaqueCapacities() (capacities, lengths []int, err error) {
+	capacities, lengths = make([]int, e.symbolNumber), make([]int, e.symbolNumber)
+	for i := range capacities {
+		gross := e.primaryCapacity(e.symbolVersions[0])
+		weights := spec.ECCWeights[e.eccLevel]
+		if i > 0 {
+			gross = e.secondaryCapacity(i)
+			if level := e.symbolECCLevels[i]; level != 0 {
+				weights = spec.ECCWeights[level]
+			} else {
+				weights = e.symbols[e.symbols[i].host].wcwr
+			}
 		}
+		e.symbols[i].wcwr = weights
+		lengths[i] = netCapacity(gross, weights[0], weights[1])
+		bits := lengths[i] - e.streamOverhead(i)
+		if bits < opaqueBitLength(1) {
+			return nil, nil, errors.New("jabcode: fixed symbol has no opaque-byte capacity")
+		}
+		low, high := 1, bits/8
+		for low < high {
+			mid := low + (high-low+1)/2
+			if opaqueBitLength(mid) <= bits {
+				low = mid
+			} else {
+				high = mid - 1
+			}
+		}
+		capacities[i] = low
 	}
-	return low, nil
+	return capacities, lengths, nil
+}
+
+// fitOpaqueDataIntoSymbols fills the symbols with data in docking order, each to
+// its capacity before the next. Every symbol opens byte runs of its own, so its
+// bits can be interpreted without those of the symbols before it, and the ECC
+// level stays the selected one whatever the payload's length.
+func (e *encoder) fitOpaqueDataIntoSymbols(data []byte) error {
+	capacities, lengths, err := e.opaqueCapacities()
+	if err != nil {
+		return err
+	}
+	for i, capacity := range capacities {
+		share := data[:min(len(data), capacity)]
+		data = data[len(share):]
+		e.fillSymbol(i, encodeOpaqueData(share), lengths[i])
+	}
+	if len(data) > 0 {
+		return errors.New("jabcode: message does not fit into the symbols; use higher versions")
+	}
+	return nil
 }
 
 func opaqueBitLength(length int) int {

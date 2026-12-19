@@ -43,10 +43,14 @@ func TestOpaqueCapacityIsMaximal(t *testing.T) {
 			SymbolVersions:  []image.Point{version},
 			SymbolECCLevels: []int{spec.DefaultECCLevel},
 		}
-		capacity, err := OpaqueCapacity(cfg)
+		capacities, modules, err := OpaqueLayout(cfg)
 		if err != nil {
-			t.Fatalf("OpaqueCapacity(%v): %v", version, err)
+			t.Fatalf("OpaqueLayout(%v): %v", version, err)
 		}
+		if want := image.Pt(spec.VersionToSize(version.X), spec.VersionToSize(version.Y)); modules != want {
+			t.Fatalf("version %v is %v modules, want %v", version, modules, want)
+		}
+		capacity := capacities[0]
 		e := encoder{colors: cfg.Colors, eccLevel: cfg.ECCLevel, format: cfg.Format, opaque: true}
 		gross := e.primaryCapacity(version)
 		weights := spec.ECCWeights[cfg.ECCLevel]
