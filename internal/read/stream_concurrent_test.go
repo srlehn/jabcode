@@ -15,8 +15,8 @@ import (
 // TestStreamConcurrentFramesReadOnlyTheirPayloads feeds one stream from
 // several goroutines at once, with resets racing them. Under the race
 // detector it checks that frames share the search state only under the
-// stream's lock; in any run, that a read never returns bytes no frame
-// showed and that clean frames still read.
+// stream's lock; in any run, that a frame reads only the payload it shows,
+// never one a concurrent frame showed, and that clean frames still read.
 func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 	payloadA := bytes.Repeat([]byte{0x00, 0x5c, 0x41, 0xff}, 24)
 	payloadB := bytes.Repeat([]byte{0x00, 0x5c, 0x42, 0x80}, 24)
@@ -35,6 +35,7 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode B: %v", err)
 	}
+	// shows is the payload each frame shows, nil for one that shows none.
 	frames := []image.Image{
 		cleanA,
 		offsetFrame(cleanA, image.Pt(-17, 23)),
@@ -43,26 +44,36 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 		finderLikeFrame(image.Rect(13, -9, 332, 232)),
 		offsetFrame(cleanB, image.Pt(31, -15)),
 	}
-	frames = append(frames, complementaryDamageFrames(t, payloadA)...)
-	frames = append(frames, complementaryDamageFrames(t, payloadB)...)
+	shows := [][]byte{payloadA, payloadA, nil, payloadB, nil, payloadB}
+	for _, payload := range [][]byte{payloadA, payloadB} {
+		for _, frame := range complementaryDamageFrames(t, payload) {
+			frames = append(frames, frame)
+			shows = append(shows, payload)
+		}
+	}
 
 	const workers, rounds = 4, 3
 	var stream Stream
 	defer func() { _ = stream.Close() }()
 	var reads atomic.Int32
-	foreign := make(chan []byte, workers*rounds*len(frames))
+	type wrongRead struct {
+		frame int
+		data  []byte
+	}
+	wrong := make(chan wrongRead, workers*rounds*len(frames))
 	var wg sync.WaitGroup
 	for worker := range workers {
 		wg.Go(func() {
 			for round := range rounds {
 				for i := range frames {
-					message, err := stream.DecodeMessage(frames[(i+worker+round)%len(frames)])
+					j := (i + worker + round) % len(frames)
+					message, err := stream.DecodeMessage(frames[j])
 					if err != nil {
 						continue
 					}
 					reads.Add(1)
-					if !bytes.Equal(message.Data, payloadA) && !bytes.Equal(message.Data, payloadB) {
-						foreign <- message.Data
+					if shows[j] == nil || !bytes.Equal(message.Data, shows[j]) {
+						wrong <- wrongRead{j, message.Data}
 					}
 				}
 			}
@@ -74,9 +85,9 @@ func TestStreamConcurrentFramesReadOnlyTheirPayloads(t *testing.T) {
 		}
 	})
 	wg.Wait()
-	close(foreign)
-	for data := range foreign {
-		t.Errorf("a frame read bytes no frame showed: %x", data)
+	close(wrong)
+	for w := range wrong {
+		t.Errorf("frame %d read bytes it does not show: %x", w.frame, w.data)
 	}
 	if reads.Load() == 0 {
 		t.Fatal("no frame read")
