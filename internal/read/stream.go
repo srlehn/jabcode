@@ -1179,8 +1179,12 @@ func (f *streamFrame) nextPending(img image.Image, p *pyramid, baseSide int) (hy
 		}
 		hyp, ok = s.pending[0], true
 		s.pending = s.pending[1:]
+		// The cadence is counted in the generation enlargedDue measures it
+		// against, the stream's newest frame: with frames in flight this
+		// frame's own number may be older, which would make the next
+		// enlargement due early.
 		if hyp.enlarged {
-			s.enlargedGen = f.gen
+			s.enlargedGen = s.gen
 		}
 	})
 	return hyp, ok
