@@ -530,6 +530,10 @@ of the frame's clutter competing for its candidate budget.
 - **`detector_ap.go`** - alignment-pattern detection and resampling.
 - **`detector_secondary.go`** - shared geometry and sampling of docked
   secondary symbols.
+- **`pattern_color.go`** - alignment patterns found in the balanced colours near
+  their place on a known grid, for pitches where the channel masks lose a
+  pattern's one-module core: a current-family secondary's corners, and the
+  patterns inside a symbol whose correction failed.
 - **`bsi_family_primary.go`, `bsi_family_disabled.go`** - the build-tagged
   BSI/pre-v2.0 primary-finder classifier inside the shared row traversal and
   its compiled-out seam.
@@ -607,7 +611,8 @@ of the frame's clutter competing for its candidate budget.
 - **`stream.go`** - `Stream`: deterministic frame-sequence decoding under one
   replay, one upright scan, one carried finer-scale attempt and one host
   correction chain per frame, retried once along the alignment patterns where
-  no device batch made that retry. Recent winning quads and unused hypotheses are
+  no device batch made that retry. Each docked symbol has the same one retry.
+  Recent winning quads and unused hypotheses are
   bounded search state; a miss never falls through to the exhaustive
   single-image ladder. One capability mask determines the finder signatures in
   the shared traversal; each physical family is sampled at most once per scan,

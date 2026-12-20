@@ -265,7 +265,7 @@ type streamWork struct {
 	correctionChains    int // payload corrections spent, a reading batch as one (cap 1)
 	deviceReplays       int // level batches replayed on the device (cap 2 a scan)
 	deviceDocked        int // docked primaries a batch corrected whose code stayed incomplete there (cap 1)
-	secondaryReads      int // docked symbols the host tried, for every device attempt it walked
+	secondaryReads      int // docked symbols the host tried, for every device attempt it walked; each may correct twice
 }
 
 const (
@@ -1345,8 +1345,9 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 // does not correct either. The finder quad alone places the modules of a large
 // symbol through one perspective, which a lens's distortion or a display's
 // slight bend pulls off them between the corners; dense colors read wrong there
-// first. A device batch makes the same retry, so a frame that had one does not
-// repeat it.
+// first. The patterns are looked for in the colours, then along the channel masks,
+// which also settles the side of a default-mode symbol. A device batch makes the
+// latter retry, so a frame that had one does not go on here.
 func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitmap, symbol *core.DecodedSymbol) *decode.PrimaryObservation {
 	version := symbol.Meta.SideVersion
 	if f.deviceAligned || f.work.alignmentRetries > 0 || version.X < 1 || version.X > 32 || version.Y < 1 || version.Y > 32 ||
@@ -1359,8 +1360,11 @@ func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitma
 		finders[i] = detect.FinderPattern{Typ: i, FoundCount: 1, Center: center, ModuleSize: symbol.ModuleSize}
 	}
 	symbol.SideSize = image.Pt(spec.VersionToSize(version.X), spec.VersionToSize(version.Y))
-	d := &detect.PrimaryDetector{BM: bm, Ch: chFn(), FPs: finders, Mode: detect.IntensiveDetect}
-	matrix := samplePrimaryByAlignment(d.SampleByAlignment, symbol, d.FPs, nil, nil)
+	matrix := detect.SampleByPatternsInColor(bm, symbol)
+	if matrix == nil {
+		d := &detect.PrimaryDetector{BM: bm, Ch: chFn(), FPs: finders, Mode: detect.IntensiveDetect}
+		matrix = samplePrimaryByAlignment(d.SampleByAlignment, symbol, d.FPs, nil, nil)
+	}
 	if matrix == nil {
 		return nil
 	}

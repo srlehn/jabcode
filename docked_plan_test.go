@@ -5,7 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
+	"image/jpeg"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -259,4 +262,81 @@ func frameOf(code image.Image) *image.NRGBA {
 	at := frame.Bounds().Size().Sub(code.Bounds().Size()).Div(2)
 	draw.Draw(frame, code.Bounds().Add(at), code, image.Point{}, draw.Src)
 	return frame
+}
+
+// TestStreamReadsDockedCodesFromACamera gives a stream a docked code as a phone
+// takes it from a screen: under five pixels a module, with colour at half the
+// resolution of brightness, and through a lens that draws the code's corners in.
+// The half-resolution colour hides the corner patterns of the docked symbols from
+// a search in the channel masks, and the lens puts the middle of a long symbol
+// off the grid its corners span.
+func TestStreamReadsDockedCodesFromACamera(t *testing.T) {
+	version, positions, versions := dockedGrid([]int{13, 29, 13}, []int{6, 15, 6})
+	eccLevels := slices.Repeat([]int{3}, len(positions))
+	plan, err := jabcode.NewOpaquePlan(version, jabcode.WithModuleSize(1), jabcode.WithECCLevel(3),
+		jabcode.WithSymbols(positions, versions, eccLevels))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := make([]byte, plan.Capacity())
+	rng := rand.New(rand.NewPCG(7, 8))
+	for i := range payload {
+		payload[i] = byte(rng.Uint32())
+	}
+	code, err := plan.Encode(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, barrel := range []float64{0, 0.05} {
+		t.Run(fmt.Sprintf("barrel %v", barrel), func(t *testing.T) {
+			message, err := jabcode.NewStream().DecodeMessage(cameraFrame(t, code, 4.9, barrel))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(message.Data, payload) {
+				t.Fatalf("read back as %d other bytes", len(message.Data))
+			}
+		})
+	}
+}
+
+// cameraFrame draws a code of one pixel a module at pitch pixels a module in the
+// middle of a frame, slightly turned. barrel is the share of its distance from the
+// middle by which a lens draws a corner of the code in. JPEG stores colour at half
+// resolution, like a camera's video frames.
+func cameraFrame(t *testing.T, code image.Image, pitch, barrel float64) image.Image {
+	t.Helper()
+	const width, height, samples = 1920, 1080, 3
+	b := code.Bounds()
+	corner := pitch * math.Hypot(float64(b.Dx()), float64(b.Dy())) / 2
+	sin, cos := math.Sincos(0.01)
+	frame := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			var sum [3]uint32
+			for i := range samples * samples {
+				px := float64(x) + (float64(i%samples)+0.5)/samples - width/2
+				py := float64(y) + (float64(i/samples)+0.5)/samples - height/2
+				out := math.Hypot(px, py) / corner
+				px, py = px*(1+barrel*out*out), py*(1+barrel*out*out)
+				u, v := (px*cos+py*sin)/pitch+float64(b.Dx())/2, (py*cos-px*sin)/pitch+float64(b.Dy())/2
+				r, g, bl := uint32(0xffff), uint32(0xffff), uint32(0xffff)
+				if at := image.Pt(int(math.Floor(u)), int(math.Floor(v))).Add(b.Min); at.In(b) {
+					r, g, bl, _ = code.At(at.X, at.Y).RGBA()
+				}
+				sum[0], sum[1], sum[2] = sum[0]+r>>8, sum[1]+g>>8, sum[2]+bl>>8
+			}
+			const n = samples * samples
+			frame.SetRGBA(x, y, color.RGBA{uint8(sum[0] / n), uint8(sum[1] / n), uint8(sum[2] / n), 0xff})
+		}
+	}
+	var file bytes.Buffer
+	if err := jpeg.Encode(&file, frame, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(&file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
 }

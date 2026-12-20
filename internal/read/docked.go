@@ -360,10 +360,25 @@ func decodeCurrentDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, sec
 	if matrix == nil {
 		return nil, core.Failure
 	}
-	if trace != nil {
-		return matrix, decode.DecodeSecondaryTraced(matrix, secondary, trace)
+	located := *secondary
+	result := decode.DecodeSecondaryTraced(matrix, secondary, trace)
+	if result > 0 {
+		return matrix, result
 	}
-	return matrix, decode.DecodeSecondary(matrix, secondary)
+	// A retry that fails too leaves the first sample's outcome and trace.
+	var retried *decode.ModuleClassificationTrace
+	if trace != nil {
+		retried = new(decode.ModuleClassificationTrace)
+	}
+	aligned := detect.SampleByPatternsInColor(bm, &located)
+	if aligned == nil || decode.DecodeSecondaryTraced(aligned, &located, retried) <= 0 {
+		return matrix, result
+	}
+	*secondary = located
+	if trace != nil {
+		*trace = *retried
+	}
+	return aligned, core.Success
 }
 
 func appendDockedSecondaryTrace(detail *DiagnosticAttempt, hostIndex, dockedPosition int, secondary *core.DecodedSymbol, matrix, metadataMatrix *core.Bitmap, result int, classification decode.ModuleClassificationTrace) {

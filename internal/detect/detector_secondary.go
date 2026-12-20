@@ -93,18 +93,52 @@ func findSecondarySymbol(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *c
 		return false
 	}
 
+	// The patterns are looked for in the colours first, on the host's module grid
+	// continued past its edge. Where the code is bent or its colours are dull, the
+	// search along the channel masks follows.
+	hostAt, secondaryAt := cornerModules(host.SideSize), cornerModules(secondary.SideSize)
+	for i := range secondaryAt {
+		switch dockedPosition {
+		case 3:
+			secondaryAt[i].X += float64(host.SideSize.X)
+		case 2:
+			secondaryAt[i].X -= float64(secondary.SideSize.X)
+		case 1:
+			secondaryAt[i].Y += float64(host.SideSize.Y)
+		case 0:
+			secondaryAt[i].Y -= float64(secondary.SideSize.Y)
+		}
+	}
+	grid := core.QuadToQuad(hostAt, hp)
+	find := func(t int, x, y, moduleSize float64, b apBasis) FinderPattern {
+		if family == secondaryPatternCurrent {
+			// The two modules that close the ring diagonally lie on the other
+			// diagonal in the two lower patterns.
+			if ap, ok := findPatternInColor(bm, grid, secondaryAt[t], t, t == ap2 || t == ap3); ok {
+				return ap
+			}
+		}
+		return findSecondaryAlignmentPattern(ch, x, y, moduleSize, t, family, b)
+	}
+
 	aps[t1].Center.X = hp[h1].X + signf*7*host.ModuleSize*math.Cos(alpha1)
 	aps[t1].Center.Y = hp[h1].Y + signf*7*host.ModuleSize*math.Sin(alpha1)
-	aps[t1] = findSecondaryAlignmentPattern(ch, aps[t1].Center.X, aps[t1].Center.Y, host.ModuleSize, t1, family, b1)
+	aps[t1] = find(t1, aps[t1].Center.X, aps[t1].Center.Y, host.ModuleSize, b1)
 	if aps[t1].FoundCount == 0 {
 		return false
 	}
 	aps[t2].Center.X = hp[h2].X + signf*7*host.ModuleSize*math.Cos(alpha2)
 	aps[t2].Center.Y = hp[h2].Y + signf*7*host.ModuleSize*math.Sin(alpha2)
-	aps[t2] = findSecondaryAlignmentPattern(ch, aps[t2].Center.X, aps[t2].Center.Y, host.ModuleSize, t2, family, b2)
+	aps[t2] = find(t2, aps[t2].Center.X, aps[t2].Center.Y, host.ModuleSize, b2)
 	if aps[t2].FoundCount == 0 {
 		return false
 	}
+
+	// The host's far corners and the two patterns just found span more of the
+	// code than the host alone, so they carry the grid further out.
+	hostAt[h1], hostAt[h2] = secondaryAt[t1], secondaryAt[t2]
+	hp[h1], hp[h2] = aps[t1].Center, aps[t2].Center
+	grid = core.QuadToQuad(hostAt, hp)
 
 	secondary.ModuleSize = math.Hypot(aps[t1].Center.X-aps[t2].Center.X, aps[t1].Center.Y-aps[t2].Center.Y) / float64(dockedSideSize-7)
 
@@ -124,10 +158,10 @@ func findSecondarySymbol(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *c
 
 	aps[t3].Center.X = aps[t1].Center.X + signf*float64(undockedSideSize-7)*secondary.ModuleSize*math.Cos(alpha1)
 	aps[t3].Center.Y = aps[t1].Center.Y + signf*float64(undockedSideSize-7)*secondary.ModuleSize*math.Sin(alpha1)
-	aps[t3] = findSecondaryAlignmentPattern(ch, aps[t3].Center.X, aps[t3].Center.Y, secondary.ModuleSize, t3, family, b3)
+	aps[t3] = find(t3, aps[t3].Center.X, aps[t3].Center.Y, secondary.ModuleSize, b3)
 	aps[t4].Center.X = aps[t2].Center.X + signf*float64(undockedSideSize-7)*secondary.ModuleSize*math.Cos(alpha2)
 	aps[t4].Center.Y = aps[t2].Center.Y + signf*float64(undockedSideSize-7)*secondary.ModuleSize*math.Sin(alpha2)
-	aps[t4] = findSecondaryAlignmentPattern(ch, aps[t4].Center.X, aps[t4].Center.Y, secondary.ModuleSize, t4, family, b4)
+	aps[t4] = find(t4, aps[t4].Center.X, aps[t4].Center.Y, secondary.ModuleSize, b4)
 
 	if aps[t3].FoundCount == 0 && aps[t4].FoundCount == 0 {
 		return false
@@ -162,6 +196,14 @@ func findSecondarySymbol(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *c
 	secondary.PatternPositions[t4] = aps[t4].Center
 	secondary.ModuleSize = (aps[t1].ModuleSize + aps[t2].ModuleSize + aps[t3].ModuleSize + aps[t4].ModuleSize) / 4.0
 	return true
+}
+
+// cornerModules gives the module positions of a symbol's four corner patterns,
+// in the order of core.DecodedSymbol.PatternPositions.
+func cornerModules(side image.Point) [4]core.PointF {
+	x, y := float64(side.X)-spec.DistanceToBorder+0.5, float64(side.Y)-spec.DistanceToBorder+0.5
+	const d = spec.DistanceToBorder - 0.5
+	return [4]core.PointF{{X: d, Y: d}, {X: x, Y: d}, {X: x, Y: y}, {X: d, Y: y}}
 }
 
 // DetectSecondary finds and samples a secondary symbol docked at the given
