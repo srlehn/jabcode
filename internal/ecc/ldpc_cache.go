@@ -18,14 +18,16 @@ type sysKey struct {
 	variant          wire.Variant
 }
 
-// sysEntry is a cached systematic matrix with its rank, plus - for decoder
-// matrices - the edge adjacency the iterative decoders walk. The matrix,
-// rank and adjacency are shared across callers and goroutines and must never
-// be modified; use is the eviction stamp, guarded by sysMu.
+// sysEntry is a cached code: for the decoder the systematic matrix with its
+// rank and the edge adjacency the iterative decoders walk, for the encoder
+// only the generator derived from its systematic matrix. The matrices, rank
+// and adjacency are shared across callers and goroutines and must never be
+// modified; use is the eviction stamp, guarded by sysMu.
 type sysEntry struct {
-	A    *bitMatrix
+	A    *bitMatrix // decoder entries only
 	rank int
-	idx  *ldpcIndex // decoder entries only (encode: nil)
+	idx  *ldpcIndex // decoder entries only
+	G    *bitMatrix // encoder entries only
 	use  int64      // last-use stamp for LRU eviction
 }
 
@@ -45,24 +47,19 @@ var (
 // construction cost, never results: a rebuilt matrix is identical.
 const sysCacheMax = 64
 
-// systematicParityCheck returns the systematic-form parity-check matrix and
-// its rank for the given code, memoized: construction plus Gauss-Jordan
-// elimination dominate decode time, a cascade repeats them per symbol, and a
-// camera stream repeats them per frame. Sound because every consumer only
-// reads the matrix (syndrome checks, bit-flip implication counts, generator
-// derivation).
-func systematicParityCheck(wc, wr, capacity int, encode bool) (*bitMatrix, int) {
-	return systematicParityCheckVariant(wc, wr, capacity, encode, wire.ISO23634)
+// generator returns the systematic generator matrix of the given code,
+// memoized like the decoder's matrices: an encoder repeats the same few codes
+// for every symbol it writes.
+func generator(wc, wr, capacity int, variant wire.Variant) *bitMatrix {
+	return systematicEntryVariant(wc, wr, capacity, true, variant).G
 }
 
-func systematicParityCheckVariant(wc, wr, capacity int, encode bool, variant wire.Variant) (*bitMatrix, int) {
-	e := systematicEntryVariant(wc, wr, capacity, encode, variant)
-	return e.A, e.rank
-}
-
-// systematicParityCheckIndexed is systematicParityCheck for the decoder
-// rearrangement, also returning the matrix's edge adjacency (built once and
-// cached with the matrix).
+// systematicParityCheckIndexed returns the decoder's systematic-form
+// parity-check matrix, its rank and its edge adjacency, memoized: construction
+// plus Gauss-Jordan elimination dominate decode time, a cascade repeats them
+// per symbol, and a camera stream repeats them per frame. Sound because every
+// consumer only reads the matrix (syndrome checks, bit-flip implication
+// counts).
 func systematicParityCheckIndexed(wc, wr, capacity int) (*bitMatrix, int, *ldpcIndex) {
 	return systematicParityCheckIndexedVariant(wc, wr, capacity, wire.ISO23634)
 }
@@ -91,9 +88,11 @@ func systematicEntryVariant(wc, wr, capacity int, encode bool, variant wire.Vari
 	// whichever insert wins is harmless.
 	A := parityCheckMatrix(variant, wc, wr, capacity)
 	rank := A.gaussJordan(encode)
-	e := &sysEntry{A: A, rank: rank}
-	if !encode {
-		e.idx = A.decoderIndex()
+	e := &sysEntry{rank: rank}
+	if encode {
+		e.G = A.generatorMatrix(capacity, capacity-rank)
+	} else {
+		e.A, e.idx = A, A.decoderIndex()
 	}
 
 	sysMu.Lock()

@@ -315,8 +315,7 @@ func EncodeLDPCVariant(data []byte, wc, wr int, variant wire.Variant) []byte {
 
 // encodeBlocks encodes the first `iterations` equal-size sub-blocks in place.
 func encodeBlocks(ecc, data []byte, wc, wr, grossSub, netSub, iterations int, variant wire.Variant) {
-	A, rank := systematicParityCheckVariant(wc, wr, grossSub, true, variant)
-	G := A.generatorMatrix(grossSub, grossSub-rank)
+	G := generator(wc, wr, grossSub, variant)
 	for it := range iterations {
 		multiplyBlock(ecc[it*grossSub:], data[it*netSub:(it+1)*netSub], G, grossSub)
 	}
@@ -325,22 +324,23 @@ func encodeBlocks(ecc, data []byte, wc, wr, grossSub, netSub, iterations int, va
 // encodeOneBlock encodes a single sub-block of the given gross size, consuming
 // all of msg as the message bits.
 func encodeOneBlock(ecc, msg []byte, wc, wr, grossSub int, variant wire.Variant) {
-	A, rank := systematicParityCheckVariant(wc, wr, grossSub, true, variant)
-	G := A.generatorMatrix(grossSub, grossSub-rank)
-	multiplyBlock(ecc, msg, G, grossSub)
+	multiplyBlock(ecc, msg, generator(wc, wr, grossSub, variant), grossSub)
 }
 
 // multiplyBlock computes ecc[0:grossSub] = G · msg over GF(2), writing one gross
-// codeword bit per row of G.
+// codeword bit per row of G. The message is packed like G's rows, so each
+// output bit is the parity of a row ANDed with it word by word.
 func multiplyBlock(ecc, msg []byte, G *bitMatrix, grossSub int) {
+	packed := make([]uint64, G.stride)
+	for j, bit := range msg[:min(len(msg), G.cols)] {
+		packed[j/64] |= uint64(bit&1) << (j % 64)
+	}
 	for i := range grossSub {
-		var bit byte
-		for j := range msg {
-			if G.get(i, j) && msg[j]&1 == 1 {
-				bit ^= 1
-			}
+		parity := 0
+		for k, word := range G.row(i) {
+			parity ^= bits.OnesCount64(word & packed[k])
 		}
-		ecc[i] = bit
+		ecc[i] = byte(parity & 1)
 	}
 }
 
