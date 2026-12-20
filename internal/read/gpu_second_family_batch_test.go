@@ -1,4 +1,4 @@
-//go:build jabcode_bsi && jabcode_non_iso_encode
+//go:build jabcode_bsi && jabcode_non_iso_encode && !js
 
 package read
 

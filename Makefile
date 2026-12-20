@@ -28,10 +28,13 @@ test test-full: export __GL_SHADER_DISK_CACHE := 0
 
 # Production embeds the LDPC catalogs, so the baseline suites exercise the
 # user-facing startup path without a first-decode catalog sweep.
+# The suites run on the host alone, so vet is what compiles the wasm tests.
 .PHONY: test
 test:
 	@"$(GO_TOOL)" test -count=1 ./...
 	@"$(GO_TOOL)" test -count=1 -tags "$(ALL_TAGS)" ./...
+	@env CGO_ENABLED=0 GOOS=js GOARCH=wasm "$(GO_TOOL)" vet ./...
+	@env CGO_ENABLED=0 GOOS=js GOARCH=wasm "$(GO_TOOL)" vet -tags "$(ALL_TAGS)" ./...
 
 # The slow catalog-coverage suite. It is `test` plus what embedding the
 # catalogs leaves unproven: that the embedded artifact is byte for byte what

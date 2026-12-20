@@ -11,19 +11,6 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 )
 
-// The device chain runs native f32 while the host chain runs float64, so the
-// two disagree in the last digits and, for a hit sitting on a threshold, in
-// which branch it takes. On the ring and noise fixtures that is about three
-// percent of hits, and none of them changes whether the hit is accepted, so
-// survivor flips are gated at zero wherever these are used while branch
-// bookkeeping is allowed to drift. Real breakage - a wrong binding, a
-// mis-sized record, a kernel that never ran - moves both far past these.
-const (
-	chainScalarTolerance   = 1e-3
-	chainDecisionDriftRate = 0.05
-	chainCounterDriftRate  = 0.10
-)
-
 // finderPatternsAgree reports whether two pattern lists describe the same
 // findings. Type, direction and count must match exactly; positions and module
 // sizes only within the arithmetic tolerance.

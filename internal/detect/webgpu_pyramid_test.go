@@ -3,7 +3,6 @@
 package detect
 
 import (
-	"github.com/srlehn/jabcode/internal/testutil"
 	"image"
 	"math/rand"
 	"testing"
