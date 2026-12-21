@@ -982,11 +982,13 @@ failure, or reduce to the C behaviour on clean pixels):
   an angle.
 - **Geometric finder-quad consensus** - a retry selecting the four finder
   candidates that form a symbol quad when per-type selection is
-  incoherent. The device batch runs the full-quad search over its resident
-  candidate pool with the host's scorer and tie order
-  (`shaders/finder_consensus.wgsl`); in a stream's replay also right after
-  the row walk, where a winner stops the turned directions. The triple
-  completion is host-only.
+  incoherent. The device batch runs the full-quad search with the host's
+  scorer and tie order (`shaders/finder_consensus.wgsl`) over a copy of its
+  resident candidate pool taken when the decision took its quad, the
+  candidates the host's pick keeps; in a stream's replay also right after the
+  row walk, where a winner stops the turned directions and leaves the family
+  unweighed, so a repaired quad that does not read goes to the host's turned
+  scans. The triple completion is host-only.
 - **Part I metadata recovery via finder-core references** - when absolute
   colour thresholds fail under a display cast, the Nc modules are re-classified
   against references synthesized from the symbol's own finder cores (offset

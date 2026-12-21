@@ -4,6 +4,7 @@ package read
 
 import (
 	"bytes"
+	"image"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -13,25 +14,28 @@ import (
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-// TestDeviceConsensusRepairsAnInconsistentQuad has a large stray FP2 outvote
-// the real one beside an upright symbol, so the selected quad is inconsistent
-// on every pass and direction, and only the geometric consensus over the
-// candidates puts the real FP2 back. The host's sampler runs it, so the CPU
-// route reads the frame; the device batch must read it too, for the two routes
-// to reach the same outcome.
-func TestDeviceConsensusRepairsAnInconsistentQuad(t *testing.T) {
+// consensusFrame has a large stray FP2 outvote the real one beside an upright
+// symbol, so the selected quad is inconsistent on every pass and direction,
+// and only the geometric consensus over the candidates puts the real FP2 back.
+// The host's sampler runs it, so the CPU route reads the frame.
+func consensusFrame(t *testing.T) (frame *image.NRGBA, want []byte) {
+	t.Helper()
 	const payload = "the device puts the real corner back"
-	r := rowQuadSymbol(t, payload)
-	frame := strayFrame(r, core.PointF{X: 164, Y: 164}, 0,
+	frame = strayFrame(rowQuadSymbol(t, payload), core.PointF{X: 164, Y: 164}, 0,
 		strayCorner{finder: 2, at: core.PointF{X: 480, Y: 560}, module: 16},
 	)
-	want := isoPayload([]byte(payload))
 	defer detect.SetGPURoutesDisabled(detect.GPURoutesDisabled())
 	detect.SetGPURoutesDisabled(true)
-	if data, err := Decode(frame); err != nil || !bytes.Equal(data, want) {
-		t.Fatalf("CPU route: Decode = %q, %v; want %q", data, err, want)
+	want, err := Decode(frame)
+	if err != nil || !bytes.Equal(want, isoPayload([]byte(payload))) {
+		t.Fatalf("CPU route: Decode = %q, %v", want, err)
 	}
+	return frame, want
+}
 
+// consensusSession is a device session over frame, held until the test ends.
+func consensusSession(t *testing.T, frame image.Image) *detect.GPUDecodeSession {
+	t.Helper()
 	device, err := vulki.Open()
 	if err != nil {
 		t.Skipf("Vulkan unavailable: %v", err)
@@ -52,21 +56,65 @@ func TestDeviceConsensusRepairsAnInconsistentQuad(t *testing.T) {
 	if err := session.WaitReplayKernels(); err != nil {
 		t.Fatalf("compile GPU kernels: %v", err)
 	}
+	return session
+}
+
+// TestDeviceConsensusRepairsAnInconsistentQuad holds the device batch to the
+// CPU route's read of a frame only the consensus reads, byte for byte, for the
+// two routes to reach the same outcome.
+func TestDeviceConsensusRepairsAnInconsistentQuad(t *testing.T) {
+	frame, want := consensusFrame(t)
+	session := consensusSession(t, frame)
 	variants := []wire.Variant{wire.ISO23634}
 	if err := session.PrepareCurrentPyramidBatch(variants, nil, detect.IntensiveDetect, nil); err != nil {
 		t.Fatalf("prepare GPU batch: %v", err)
 	}
-	_, batch, release, err := session.DecodeLevelCurrentBatch(
+	d, batch, release, err := session.DecodeLevelCurrentBatch(
 		0, variants, nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect, nil,
 	)
 	if err != nil {
 		t.Fatalf("GPU batch: %v", err)
 	}
 	defer release()
-	for _, attempt := range batch.Attempts {
-		if attempt.Result.PayloadOK {
-			return
-		}
+	var f finding
+	data, _, _, _ := decodeGPUPrimaryBatch(
+		d, batch.Attempts, batch.Weighed, &f, wire.ISO23634.Mask(), detect.FinderFamilyCurrent,
+	)
+	if data == nil || !bytes.Equal(data.ReaderTransmission, want) {
+		t.Fatalf("the device batch read %v of %d attempts, want %q", data, len(batch.Attempts), want)
 	}
-	t.Fatalf("the device batch corrected none of its %d attempts", len(batch.Attempts))
+}
+
+// TestRowRepairLeavesTheFamilyUnjudged replays the frame as a stream does,
+// where the consensus repairs the rows' quad and stops the turned scans. The
+// repaired quad reads; had it not, the host would have turned the scans, so the
+// batch must not be the family's verdict, and without its read the level is
+// left for the host.
+func TestRowRepairLeavesTheFamilyUnjudged(t *testing.T) {
+	frame, want := consensusFrame(t)
+	session := consensusSession(t, frame)
+	capabilities := wire.ISO23634.Mask()
+	variants, n := currentObservationVariants(capabilities)
+	d, batch, release, err := session.ReplayLevelBatch(
+		0, variants[:n], nil, detect.FinderFamilyCurrent.Mask(), detect.IntensiveDetect,
+	)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	defer release()
+	if batch.Weighed {
+		t.Fatal("a batch whose rows' quad the consensus repaired weighed the family")
+	}
+	var work streamWork
+	read := streamDeviceRead{unjudged: detect.FinderFamilyCurrent.Mask()}
+	if !read.readCurrentBatch(d, batch, capabilities, &work) || read.data == nil ||
+		!bytes.Equal(read.data.ReaderTransmission, want) {
+		t.Fatalf("the repaired quad read %v, want %q", read.data, want)
+	}
+	batch.Attempts = nil
+	read = streamDeviceRead{unjudged: detect.FinderFamilyCurrent.Mask()}
+	read.readCurrentBatch(d, batch, capabilities, &work)
+	if !read.unjudged.Has(detect.FinderFamilyCurrent) {
+		t.Fatal("a repaired quad that did not read judged the level for the host")
+	}
 }

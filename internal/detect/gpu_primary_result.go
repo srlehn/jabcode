@@ -124,14 +124,17 @@ func gpuPrimaryResultShaderSource() string {
 func (state gpuPrimaryBatchState) weighed(passes uint32) bool {
 	// An unsupported slot is geometry this build cannot interpret, not a
 	// family this build has rejected, so it leaves the level's own locate
-	// with work to do however completely the pass graph ran.
-	return state.Decline == 0 && state.Unsupported == 0 &&
+	// with work to do however completely the pass graph ran. A quad the row
+	// consensus repaired stopped the turned scans the host runs when that quad
+	// does not decode, so it covered less than its pass.
+	return state.Decline == 0 && state.Unsupported == 0 && !state.RowRepaired &&
 		(state.Consistent || state.Admitted == passes)
 }
 
 type gpuPrimaryBatchState struct {
 	Have           bool
 	Consistent     bool
+	RowRepaired    bool
 	Alternatives   int
 	Decline        uint32
 	Pass           int
@@ -467,6 +470,7 @@ func gpuPrimaryFamilyResults(
 	}
 	state.Have = have != 0
 	state.Consistent = consistent != 0
+	state.RowRepaired = diagnostic&gpuFinderDiagnosticRowRepaired != 0
 	state.Decline = decline
 	state.Admitted = admitted
 	state.Located = located

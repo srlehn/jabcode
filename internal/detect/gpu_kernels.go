@@ -1105,8 +1105,8 @@ var gpuKernelLayoutFinderCorner = []vulki.BindingLayout{
 // gpuKernelLayoutFinderConsensus is the quad consensus's layout: its stage
 // and mode words, the decision it may rewrite, the family pool and its record,
 // then its own scratch: the per-type partition, the best score and index, and
-// the indirect size of its scoring dispatches; last the directional folds'
-// indirect size, which a row-mode winner stops.
+// the indirect size of its scoring dispatches; the directional folds' indirect
+// size, which a row-mode winner stops; last the copy of the pool it scores.
 var gpuKernelLayoutFinderConsensus = []vulki.BindingLayout{
 	{Binding: 0, Access: vulki.BufferReadOnly},
 	{Binding: 1, Access: vulki.BufferReadWrite},
@@ -1116,6 +1116,7 @@ var gpuKernelLayoutFinderConsensus = []vulki.BindingLayout{
 	{Binding: 5, Access: vulki.BufferReadWrite},
 	{Binding: 6, Access: vulki.BufferReadWrite},
 	{Binding: 7, Access: vulki.BufferReadWrite},
+	{Binding: 8, Access: vulki.BufferReadWrite},
 }
 
 var gpuKernelLayoutFinderSeek = []vulki.BindingLayout{

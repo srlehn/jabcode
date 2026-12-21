@@ -50,13 +50,17 @@ const (
 	gpuFinderDiagnosticTransformInvalid = 1 << 11
 	gpuFinderDiagnosticModuleInvalid    = 1 << 12
 	gpuFinderDiagnosticGeometryValid    = 1 << 13
-	gpuFinderDiagnosticAdmittedShift    = 16
-	gpuFinderDiagnosticLocatedShift     = 24
-	gpuFinderDiagnosticPassSet          = (1 << maxFinderPreparedPasses) - 1
-	gpuFinderRawPass                    = 1 << 0
-	gpuFinderDiagnosticAdmittedMask     = gpuFinderDiagnosticPassSet << gpuFinderDiagnosticAdmittedShift
-	gpuFinderDiagnosticLocatedMask      = gpuFinderDiagnosticPassSet << gpuFinderDiagnosticLocatedShift
-	gpuFinderDiagnosticGeometryMask     = gpuFinderDiagnosticGeometrySeen |
+	// gpuFinderDiagnosticRowRepaired marks a decision the row-mode consensus
+	// settled, which stopped the directional folds the host would still run
+	// if that quad does not decode.
+	gpuFinderDiagnosticRowRepaired   = 1 << 14
+	gpuFinderDiagnosticAdmittedShift = 16
+	gpuFinderDiagnosticLocatedShift  = 24
+	gpuFinderDiagnosticPassSet       = (1 << maxFinderPreparedPasses) - 1
+	gpuFinderRawPass                 = 1 << 0
+	gpuFinderDiagnosticAdmittedMask  = gpuFinderDiagnosticPassSet << gpuFinderDiagnosticAdmittedShift
+	gpuFinderDiagnosticLocatedMask   = gpuFinderDiagnosticPassSet << gpuFinderDiagnosticLocatedShift
+	gpuFinderDiagnosticGeometryMask  = gpuFinderDiagnosticGeometrySeen |
 		gpuFinderDiagnosticSideInvalid |
 		gpuFinderDiagnosticFrameInvalid |
 		gpuFinderDiagnosticTransformInvalid |
@@ -64,6 +68,7 @@ const (
 		gpuFinderDiagnosticGeometryValid
 	gpuFinderDiagnosticMask = gpuFinderDiagnosticPassMask |
 		gpuFinderDiagnosticGeometryMask |
+		gpuFinderDiagnosticRowRepaired |
 		gpuFinderDiagnosticAdmittedMask |
 		gpuFinderDiagnosticLocatedMask
 )
@@ -327,7 +332,8 @@ func gpuDirectionalFoldSource(
 // recordFinderImageDecisionLanes records one prepared pass by dependency stage
 // across all requested physical finder families. The image preparation and
 // directional scan are shared; every family-local consumer, fold and decision
-// is dispatched for all lanes before the next barrier.
+// is dispatched for all lanes before the next barrier. afterDecision, if set,
+// follows every fold's decisions.
 func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 	recorder *vulki.Recorder,
 	stage *gpuFinderScanStage,
@@ -336,9 +342,19 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 	directionalBindings []*vulki.BindingSet,
 	pass uint32,
 	capture *gpuPassCapture,
+	afterDecision func(*vulki.Recorder) error,
 	afterRow func(*vulki.Recorder) error,
 	afterPass func(*vulki.Recorder) error,
 ) error {
+	decide := func(indirect []*vulki.Buffer) error {
+		if err := resident.recordFinderDecisionLanes(recorder, lanes, indirect); err != nil {
+			return err
+		}
+		if afterDecision != nil {
+			return afterDecision(recorder)
+		}
+		return nil
+	}
 	if len(lanes) == 0 || len(rowBindings) != len(lanes) ||
 		len(directionalBindings) != len(lanes) {
 		return fmt.Errorf("jabcode: resident GPU finder pass lane shape is invalid")
@@ -406,7 +422,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 			return err
 		}
 	}
-	if err := resident.recordFinderDecisionLanes(recorder, lanes, indirect); err != nil {
+	if err := decide(indirect); err != nil {
 		return err
 	}
 
@@ -436,9 +452,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 			return err
 		}
 	}
-	if err := resident.recordFinderDecisionLanes(
-		recorder, lanes, verticalIndirect,
-	); err != nil {
+	if err := decide(verticalIndirect); err != nil {
 		return err
 	}
 	if afterRow != nil {
@@ -472,9 +486,7 @@ func (resident *gpuResidentBinarizer) recordFinderImageDecisionLanes(
 				return err
 			}
 		}
-		if err := resident.recordFinderDecisionLanes(
-			recorder, lanes, retryIndirect,
-		); err != nil {
+		if err := decide(retryIndirect); err != nil {
 			return err
 		}
 	}
@@ -833,6 +845,12 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		rowAssembly[index] = laneAssembly[index].row
 		directionalAssembly[index] = laneAssembly[index].directional
 	}
+	// The consensus scores the current family's pool as it stood when the
+	// decision took its quad, which only a copy after each fold can keep.
+	var afterDecision func(*vulki.Recorder) error
+	if current {
+		afterDecision = resident.recordFinderConsensusSnapshot
+	}
 	runPass := func(
 		pass uint32,
 		afterRow func(*vulki.Recorder) error,
@@ -866,7 +884,7 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 		}
 		return resident.recordFinderImageDecisionLanes(
 			recorder, scanStage, lanes, rowAssembly, directionalAssembly,
-			pass, capture, afterRow, afterPass,
+			pass, capture, afterDecision, afterRow, afterPass,
 		)
 	}
 	// A pass head is a stream's replay. Its host locate samples the rows' quad,

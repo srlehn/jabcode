@@ -3,6 +3,7 @@
 package detect
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -15,31 +16,41 @@ const (
 	gpuFinderConsensusScore     = 1
 	gpuFinderConsensusPick      = 2
 	gpuFinderConsensusApply     = 3
+	gpuFinderConsensusSnapshot  = 4
 
-	gpuFinderConsensusMetaWords  = 10
-	gpuFinderConsensusBestWords  = 2
-	gpuFinderConsensusParamWords = 2
+	gpuFinderConsensusMetaWords     = 10
+	gpuFinderConsensusBestWords     = 2
+	gpuFinderConsensusParamWords    = 2
+	gpuFinderConsensusSnapshotWords = 2 + gpuFinderFamilyPoolSlots*gpuFinderFoldPatternWords
 )
 
 // gpuFinderConsensus is the resident state of SelectFinderQuadByGeometry over
-// the current family's pool: its kernel, stage word, scratch and bindings,
-// made on first use and kept with the workspace.
+// the current family's pool: its kernel, stage word, scratch, the copy of the
+// pool it scores and bindings, made on first use and kept with the workspace.
+// The copy has its own stage word and bindings, so recording it after every
+// fold needs no write before the dispatch.
 type gpuFinderConsensus struct {
-	kernel   *vulki.Kernel
-	params   *vulki.Buffer
-	scratch  *vulki.Buffer
-	best     *vulki.Buffer
-	indirect *vulki.Buffer
-	bindings *vulki.BindingSet
+	kernel           *vulki.Kernel
+	params           *vulki.Buffer
+	scratch          *vulki.Buffer
+	best             *vulki.Buffer
+	indirect         *vulki.Buffer
+	snapshot         *vulki.Buffer
+	snapshotParams   *vulki.Buffer
+	bindings         *vulki.BindingSet
+	snapshotBindings *vulki.BindingSet
 }
 
 func (consensus *gpuFinderConsensus) close() error {
 	var errs []error
-	if consensus.bindings != nil {
-		errs = append(errs, consensus.bindings.Close())
+	for _, bindings := range []*vulki.BindingSet{consensus.bindings, consensus.snapshotBindings} {
+		if bindings != nil {
+			errs = append(errs, bindings.Close())
+		}
 	}
 	for _, buffer := range []*vulki.Buffer{
 		consensus.params, consensus.scratch, consensus.best, consensus.indirect,
+		consensus.snapshot, consensus.snapshotParams,
 	} {
 		if buffer != nil {
 			errs = append(errs, buffer.Close())
@@ -73,30 +84,70 @@ func (resident *gpuResidentBinarizer) ensureFinderConsensusLocked() error {
 		{&consensus.scratch, gpuFinderConsensusMetaWords + gpuFinderFamilyPoolSlots},
 		{&consensus.best, gpuFinderConsensusBestWords},
 		{&consensus.indirect, gpuFinderDecisionIndirectWords},
+		{&consensus.snapshot, gpuFinderConsensusSnapshotWords},
+		{&consensus.snapshotParams, gpuFinderConsensusParamWords},
 	}
+	var retained uint64
 	for _, size := range sizes {
 		if *size.buffer, err = resident.device.NewBuffer(uint64(size.words) * 4); err != nil {
 			_ = consensus.close()
 			return fmt.Errorf("jabcode: allocate resident GPU quad consensus: %w", err)
 		}
+		retained += uint64(size.words) * 4
 	}
-	consensus.bindings, err = kernel.NewBindings(
-		vulki.BindBuffer(0, consensus.params),
-		vulki.BindBuffer(1, resident.finderDecision),
-		vulki.BindBuffer(2, resident.familyPool),
-		vulki.BindBuffer(3, resident.familyPoolRecord),
-		vulki.BindBuffer(4, consensus.scratch),
-		vulki.BindBuffer(5, consensus.best),
-		vulki.BindBuffer(6, consensus.indirect),
-		vulki.BindBuffer(7, resident.finderDecisionIndirect),
-	)
+	// The copy's header starts empty, and its stage word never changes.
+	if err := consensus.snapshot.Upload(make([]byte, 8)); err != nil {
+		_ = consensus.close()
+		return fmt.Errorf("jabcode: clear resident GPU quad consensus copy: %w", err)
+	}
+	stage := make([]byte, gpuFinderConsensusParamWords*4)
+	binary.LittleEndian.PutUint32(stage, gpuFinderConsensusSnapshot)
+	if err := consensus.snapshotParams.Upload(stage); err != nil {
+		_ = consensus.close()
+		return fmt.Errorf("jabcode: select resident GPU quad consensus copy stage: %w", err)
+	}
+	bind := func(params *vulki.Buffer) (*vulki.BindingSet, error) {
+		return kernel.NewBindings(
+			vulki.BindBuffer(0, params),
+			vulki.BindBuffer(1, resident.finderDecision),
+			vulki.BindBuffer(2, resident.familyPool),
+			vulki.BindBuffer(3, resident.familyPoolRecord),
+			vulki.BindBuffer(4, consensus.scratch),
+			vulki.BindBuffer(5, consensus.best),
+			vulki.BindBuffer(6, consensus.indirect),
+			vulki.BindBuffer(7, resident.finderDecisionIndirect),
+			vulki.BindBuffer(8, consensus.snapshot),
+		)
+	}
+	if consensus.bindings, err = bind(consensus.params); err == nil {
+		consensus.snapshotBindings, err = bind(consensus.snapshotParams)
+	}
 	if err != nil {
 		_ = consensus.close()
 		return fmt.Errorf("jabcode: bind resident GPU quad consensus: %w", err)
 	}
 	if resident.binarizer != nil && resident.binarizer.onRetainedAllocation != nil {
-		resident.binarizer.onRetainedAllocation(uint64(4 * (gpuFinderConsensusParamWords + gpuFinderConsensusMetaWords +
-			gpuFinderFamilyPoolSlots + gpuFinderConsensusBestWords + gpuFinderDecisionIndirectWords)))
+		resident.binarizer.onRetainedAllocation(retained)
+	}
+	return nil
+}
+
+// recordFinderConsensusSnapshot records the copy of the lead lane's family
+// pool the consensus scores, after a fold's decision. It copies only the first
+// time the decision holds a quad the consensus may replace, so every other
+// fold pays one workgroup that reads the decision and stops.
+func (resident *gpuResidentBinarizer) recordFinderConsensusSnapshot(recorder *vulki.Recorder) error {
+	if err := resident.ensureFinderConsensusLocked(); err != nil {
+		return err
+	}
+	consensus := &resident.consensus
+	if err := recorder.Dispatch(
+		consensus.kernel, consensus.snapshotBindings, vulki.Workgroups{X: 1, Y: 1, Z: 1},
+	); err != nil {
+		return fmt.Errorf("jabcode: dispatch resident GPU quad consensus copy: %w", err)
+	}
+	if err := recorder.Barrier(consensus.snapshot); err != nil {
+		return fmt.Errorf("jabcode: synchronize resident GPU quad consensus copy: %w", err)
 	}
 	return nil
 }
@@ -106,7 +157,8 @@ func (resident *gpuResidentBinarizer) ensureFinderConsensusLocked() error {
 // inconsistent and a consistent one exists, as the host's sampler does before
 // it sizes and samples a selection. The scoring is sized on the device, so a
 // decision that needs no consensus costs two single-thread dispatches. In row
-// mode, after a stream's row walk, a winner also stops the directional folds.
+// mode, after a stream's row walk, a winner also stops the directional folds
+// and marks the decision, since the family is then not weighed.
 func (resident *gpuResidentBinarizer) recordFinderConsensus(recorder *vulki.Recorder, row bool) error {
 	if err := resident.ensureFinderConsensusLocked(); err != nil {
 		return err
@@ -126,7 +178,7 @@ func (resident *gpuResidentBinarizer) recordFinderConsensus(recorder *vulki.Reco
 		return recorder.Barrier(consensus.params)
 	}
 	written := []*vulki.Buffer{
-		consensus.scratch, consensus.best, consensus.indirect,
+		consensus.scratch, consensus.best, consensus.indirect, consensus.snapshot,
 		resident.finderDecision, resident.finderDecisionIndirect,
 	}
 	for _, step := range []uint32{

@@ -21,9 +21,16 @@ func TestWeighedEveryPassCoversTheRetryGraph(t *testing.T) {
 }
 
 // TestWeighedRawPassCoversAStreamReplay pins the same verdict for a stream's
-// replay, which runs the raw pass alone: that pass is its whole graph.
+// replay, which runs the raw pass alone: that pass is its whole graph, unless
+// the row consensus settled it before the turned scans ran.
 func TestWeighedRawPassCoversAStreamReplay(t *testing.T) {
-	testWeighed(t, gpuFinderRawPass, nil)
+	testWeighed(t, gpuFinderRawPass, []weighedCase{
+		{
+			"a row repair stops the turned scans",
+			gpuPrimaryBatchState{Consistent: true, RowRepaired: true, Admitted: gpuFinderRawPass},
+			false,
+		},
+	})
 }
 
 type weighedCase struct {
