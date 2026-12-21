@@ -54,11 +54,13 @@ func (u undecoded) err() error {
 
 // undecodedPrimary reports a sampled current-family primary whose metadata
 // declares a colour mode none of capabilities' variants defines. Noise must
-// not produce the report, so a left-out variant has to interpret the sample
-// in full: both metadata parts with satisfied parity and a palette the
-// admission gate accepts. It is asked only after every enabled interpretation
-// of the sample failed, and Part I read alone screens the sample before any
-// observation runs.
+// not produce the report, so a left-out variant has to read both metadata
+// parts explicitly with satisfied parity, the evidence on which the payload
+// admission waives its palette and fixed-pattern checks. Those checks are not
+// asked here: camera captures of such codes fail them often enough to hide
+// the report from the reads it is for. It is asked only after every enabled
+// interpretation of the sample failed, and Part I read alone screens the
+// sample before any observation runs.
 func undecodedPrimary(matrix *core.Bitmap, base core.DecodedSymbol, capabilities wire.Capabilities) undecoded {
 	if matrix == nil || !matrix.HasPixels() || !spec.ValidSideSize(matrix.Width) || !spec.ValidSideSize(matrix.Height) {
 		return undecoded{}
@@ -74,8 +76,8 @@ func undecodedPrimary(matrix *core.Bitmap, base core.DecodedSymbol, capabilities
 		symbol := base
 		symbol.WireVariant = v
 		var trace decode.PrimaryTrace
-		obs, res := decode.ObservePrimaryTraced(matrix, &symbol, &trace)
-		if res != core.Success || !trace.PartISyndromeOK || !trace.PartIISyndromeOK || !obs.AdmitPayloadCorrection() {
+		_, res := decode.ObservePrimaryTraced(matrix, &symbol, &trace)
+		if res != core.Success || !trace.PartISyndromeOK || !trace.PartIISyndromeOK {
 			continue
 		}
 		return undecoded{colors: 1 << (nc + 1), variant: v}
