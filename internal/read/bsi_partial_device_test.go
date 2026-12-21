@@ -73,7 +73,7 @@ func TestDeviceKeepsACorrectedBSIPrimary(t *testing.T) {
 			if !tried || data != nil {
 				t.Fatalf("tried %t, message %t", tried, data != nil)
 			}
-			read.settle(data, &docked, test.attempts, family)
+			read.settle(data, &docked, test.attempts, family, true)
 			if !test.goesOn {
 				if read.docked != nil || read.sampled || read.unjudged != 0 {
 					t.Fatalf("a contradiction left something to go on from: %+v", read)

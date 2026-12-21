@@ -936,14 +936,14 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 	data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities, &docked)
 	f.work.secondaryReads += docked.tried
 	if tried {
-		read.settle(data, &docked, batch.Second.Attempts, detect.FinderFamilyBSI)
+		read.settle(data, &docked, batch.Second.Attempts, detect.FinderFamilyBSI, batch.Second.Weighed)
 	}
 	return read
 }
 
 // readCurrentBatch reports whether the level can stop before the historical
-// batch. A complete message can finish the level even with incomplete scan
-// coverage. Without a message, incomplete coverage goes to the host locate.
+// batch. A corrected primary can finish or preserve a partial even with
+// incomplete scan coverage. Without a usable read, the host locates again.
 func (read *streamDeviceRead) readCurrentBatch(
 	d *detect.PrimaryDetector, batch detect.PrimaryBatch, capabilities wire.Capabilities, work *streamWork,
 ) (stop bool) {
@@ -952,17 +952,13 @@ func (read *streamDeviceRead) readCurrentBatch(
 		d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent, nil, &docked,
 	)
 	work.secondaryReads += docked.tried
-	if data == nil && !batch.Weighed {
-		return true
-	}
-	return read.settle(data, &docked, batch.Attempts, detect.FinderFamilyCurrent)
+	return read.settle(data, &docked, batch.Attempts, detect.FinderFamilyCurrent, batch.Weighed)
 }
 
-// settle records what a family's weighed batch showed and reports whether that
-// leaves the level nothing to look for in another family: a message, a symbol to
-// go on from, or a contradiction.
+// settle keeps decoded results independently of search coverage. An unweighed
+// batch without an agreed read leaves the family's locate to the host.
 func (read *streamDeviceRead) settle(
-	data *Message, docked *dockedBatch, attempts []detect.PrimaryBatchAttempt, family detect.FinderFamily,
+	data *Message, docked *dockedBatch, attempts []detect.PrimaryBatchAttempt, family detect.FinderFamily, weighed bool,
 ) (stop bool) {
 	if data != nil {
 		read.data, read.unjudged = data, 0
@@ -973,7 +969,9 @@ func (read *streamDeviceRead) settle(
 	// the batch's slots decide what the frame shows.
 	merged, agreed := mergeDockedAttempts(docked.incomplete)
 	if docked.contradicted || len(docked.incomplete) > 0 && !agreed {
-		read.unjudged = 0
+		if weighed {
+			read.unjudged = 0
+		}
 		return true
 	}
 	if agreed {
@@ -988,9 +986,12 @@ func (read *streamDeviceRead) settle(
 		}
 		read.docked = merged.tree
 	}
+	if !weighed {
+		return true
+	}
 	read.unjudged &^= family.Mask()
 	read.keepSampled(attempts, family)
-	return read.sampled
+	return read.docked != nil || read.sampled
 }
 
 // keepSampled retains the symbol the host's seeded read starts from, unless an

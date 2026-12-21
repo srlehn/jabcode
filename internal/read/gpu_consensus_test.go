@@ -5,6 +5,7 @@ package read
 import (
 	"bytes"
 	"image"
+	"slices"
 	"testing"
 
 	"github.com/srlehn/vulki"
@@ -116,5 +117,52 @@ func TestRowRepairLeavesTheFamilyUnjudged(t *testing.T) {
 	read.readCurrentBatch(d, batch, capabilities, &work)
 	if !read.unjudged.Has(detect.FinderFamilyCurrent) {
 		t.Fatal("a repaired quad that did not read judged the level for the host")
+	}
+}
+
+// TestUnweighedDeviceBatchPreservesPartial isolates the stream handoff from
+// finder selection by giving a corrected batch the verdict of a row repair.
+func TestUnweighedDeviceBatchPreservesPartial(t *testing.T) {
+	code, payload, _, right := dockedRow(t, 4)
+	size := image.Pt(700, 700)
+	frame := framed(code, size, right)
+	session := consensusSession(t, frame)
+	capabilities := wire.ISO23634.Mask()
+	variants, n := currentObservationVariants(capabilities)
+	family := detect.FinderFamilyCurrent.Mask()
+	d, batch, release, err := session.ReplayLevelBatch(0, variants[:n], nil, family, detect.IntensiveDetect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if len(batch.Attempts) != 1 || !batch.Attempts[0].Result.PayloadOK {
+		t.Fatalf("want one corrected primary, got %d attempts", len(batch.Attempts))
+	}
+	batch.Weighed = false
+
+	var f streamFrame
+	read := streamDeviceRead{unjudged: family}
+	if !read.readCurrentBatch(d, batch, capabilities, &f.work) || read.data != nil ||
+		read.docked == nil || !read.f.located || read.unjudged != family || read.sampled {
+		t.Fatalf("the repaired row did not retain a partial: %+v", read)
+	}
+	if _, ok := f.finishDocked(nil, size, read.docked, false); ok {
+		t.Fatal("the covered secondary was read")
+	}
+	var positions []int
+	var got []byte
+	for _, part := range f.parts {
+		data, ok := part.Bytes()
+		if !ok {
+			t.Fatalf("position %d holds no byte runs", part.Position)
+		}
+		positions = append(positions, part.Position)
+		got = append(got, data...)
+	}
+	if want := payload[:len(payload)-dockedCapacity(t, 2)]; !slices.Equal(positions, []int{0, 3}) || !bytes.Equal(got, want) {
+		t.Errorf("partial read has positions %v and %d bytes, want positions [0 3] and %d matching bytes", positions, len(got), len(want))
+	}
+	if f.work.secondaryReads != 2 {
+		t.Errorf("%d secondary reads, want one per docked symbol", f.work.secondaryReads)
 	}
 }

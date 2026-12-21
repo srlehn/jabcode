@@ -987,8 +987,10 @@ failure, or reduce to the C behaviour on clean pixels):
   resident candidate pool taken when the decision took its quad, the
   candidates the host's pick keeps; in a stream's replay also right after the
   row walk, where a winner stops the turned directions and leaves the family
-  unweighed, so a repaired quad that does not read goes to the host's turned
-  scans. The triple completion is host-only.
+  unweighed. A repaired quad with an agreed corrected primary keeps its
+  readable docked symbols and resumes missing secondaries at finer scales.
+  Without a usable read, the host can run its turned scans. The triple
+  completion is host-only.
 - **Part I metadata recovery via finder-core references** - when absolute
   colour thresholds fail under a display cast, the Nc modules are re-classified
   against references synthesized from the symbol's own finder cores (offset

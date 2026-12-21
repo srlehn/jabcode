@@ -77,10 +77,9 @@ func TestDockedTreeKeepsWhatEachScaleRead(t *testing.T) {
 	}
 }
 
-// TestMergedAttemptsCompleteTheCode has two attempts of one batch each read the
-// symbol the other missed. Together they are the whole code, so no symbol may be
-// read again.
-func TestMergedAttemptsCompleteTheCode(t *testing.T) {
+// TestUnweighedBatchKeepsAndMergesDockedAttempts exercises the stream's
+// coverage gate without requiring a Vulkan device.
+func TestUnweighedBatchKeepsAndMergesDockedAttempts(t *testing.T) {
 	code, payload, left, right := dockedRow(t, 6)
 	size := image.Pt(1920, 1080)
 	var attempts []dockedAttempt
@@ -97,17 +96,20 @@ func TestMergedAttemptsCompleteTheCode(t *testing.T) {
 		}
 		attempts = append(attempts, dockedAttempt{tree: tree})
 	}
-	merged, ok := mergeDockedAttempts(attempts)
-	if !ok {
-		t.Fatal("two readings of one code did not merge")
+	family := detect.FinderFamilyCurrent
+	read := streamDeviceRead{unjudged: family.Mask()}
+	if !read.settle(nil, &dockedBatch{incomplete: attempts[:1]}, nil, family, false) ||
+		read.docked != attempts[0].tree || read.unjudged != family.Mask() {
+		t.Fatal("the unweighed batch lost its corrected partial")
 	}
-	f := &streamFrame{s: &Stream{}}
-	message, ok := f.finishDocked(nil, size, merged.tree, false)
-	if !ok || !bytes.Equal(message.Data, payload) {
-		t.Fatal("the merged code is not the whole message")
+	var f streamFrame
+	if _, ok := f.finishDocked(nil, size, read.docked, false); ok || len(f.parts) != 2 || f.work.secondaryReads != 0 {
+		t.Fatal("the corrected partial did not finish with two symbols and no repeated reads")
 	}
-	if f.work.secondaryReads != 0 {
-		t.Errorf("%d secondary reads of a complete code", f.work.secondaryReads)
+	read = streamDeviceRead{unjudged: family.Mask()}
+	if !read.settle(nil, &dockedBatch{incomplete: attempts}, nil, family, false) ||
+		read.data == nil || !bytes.Equal(read.data.Data, payload) {
+		t.Fatal("the unweighed batch did not merge its partials into a complete message")
 	}
 }
 
