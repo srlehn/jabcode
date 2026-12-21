@@ -8,6 +8,20 @@ import (
 	"github.com/srlehn/jabcode/internal/spec"
 )
 
+// Masks hands out a frame's three binarized channels when a search first needs
+// them, and reports false where they cannot be had. A current-family secondary's
+// corner patterns are looked for in colour first, so a read whose corners all
+// show their colours never binarizes the frame for them.
+type Masks func() ([3]*core.Bitmap, bool)
+
+// Get asks for the masks; a nil Masks has none.
+func (m Masks) Get() ([3]*core.Bitmap, bool) {
+	if m == nil {
+		return [3]*core.Bitmap{}, false
+	}
+	return m()
+}
+
 type secondaryPatternFamily uint8
 
 const (
@@ -17,7 +31,7 @@ const (
 
 // findSecondarySymbol locates a secondary symbol docked to the given side of a
 // host symbol by detecting its four corner alignment patterns.
-func findSecondarySymbol(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int, family secondaryPatternFamily) bool {
+func findSecondarySymbol(bm *core.Bitmap, masks Masks, host, secondary *core.DecodedSymbol, dockedPosition int, family secondaryPatternFamily) bool {
 	// Ports findSlaveSymbol in detector.c.
 	var aps [4]FinderPattern
 
@@ -118,6 +132,10 @@ func findSecondarySymbol(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *c
 				return ap
 			}
 		}
+		ch, ok := masks.Get()
+		if !ok {
+			return FinderPattern{}
+		}
 		return findSecondaryAlignmentPattern(ch, x, y, moduleSize, t, family, b)
 	}
 
@@ -208,16 +226,16 @@ func cornerModules(side image.Point) [4]core.PointF {
 
 // DetectSecondary finds and samples a secondary symbol docked at the given
 // position of a host symbol.
-func DetectSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int) *core.Bitmap {
-	return detectSecondary(bm, ch, host, secondary, dockedPosition, secondaryPatternCurrent)
+func DetectSecondary(bm *core.Bitmap, masks Masks, host, secondary *core.DecodedSymbol, dockedPosition int) *core.Bitmap {
+	return detectSecondary(bm, masks, host, secondary, dockedPosition, secondaryPatternCurrent)
 }
 
-func detectSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int, family secondaryPatternFamily) *core.Bitmap {
+func detectSecondary(bm *core.Bitmap, masks Masks, host, secondary *core.DecodedSymbol, dockedPosition int, family secondaryPatternFamily) *core.Bitmap {
 	// Ports detectSlave in detector.c.
 	if dockedPosition < 0 || dockedPosition > 3 {
 		return nil
 	}
-	if !findSecondarySymbol(bm, ch, host, secondary, dockedPosition, family) {
+	if !findSecondarySymbol(bm, masks, host, secondary, dockedPosition, family) {
 		return nil
 	}
 	pt := core.PerspectiveTransform(secondary.PatternPositions[0], secondary.PatternPositions[1],

@@ -19,15 +19,7 @@ func decodePreV2CSampled(balanced func() *core.Bitmap, matrix *core.Bitmap, base
 	if !ok || correction.CorrectPayload() != core.Success {
 		return nil, false
 	}
-	var ch [3]*core.Bitmap
-	if symbols[0].Meta.DockedPosition != 0 {
-		var ok bool
-		ch, ok = channels()
-		if !ok {
-			return nil, false
-		}
-	}
-	return decodeSymbolsTraced(balanced, ch, symbols, 1, detail)
+	return decodeSymbolsTraced(balanced, channels, symbols, 1, detail)
 }
 
 func observePreV2CStreamSampled(matrix *core.Bitmap, base core.DecodedSymbol) ([]core.DecodedSymbol, primaryCorrection, bool, bool) {

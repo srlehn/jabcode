@@ -13,6 +13,6 @@ func setHistoricalStreamObservation(*streamObservation, []core.DecodedSymbol,
 
 func historicalSeedAdmitted(*streamObservation) bool { return false }
 
-func (*streamFrame) finishHistoricalObservation(*core.Bitmap, func() [3]*core.Bitmap, *streamObservation) (*Message, bool) {
+func (*streamFrame) finishHistoricalObservation(*preparedFrame, *streamObservation) (*Message, bool) {
 	return nil, false
 }

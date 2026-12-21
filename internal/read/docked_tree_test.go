@@ -92,7 +92,7 @@ func TestMergedAttemptsCompleteTheCode(t *testing.T) {
 			t.Fatal("the primary does not read")
 		}
 		tree := newDockedTree(observed.symbols[0])
-		if tree.read(func() *core.Bitmap { return canvas.bitmap }, canvas.detectorChannels()); len(tree.nodes) != 2 {
+		if tree.read(func() *core.Bitmap { return canvas.bitmap }, canvas.masks); len(tree.nodes) != 2 {
 			t.Fatalf("%d symbols read with one of three covered", len(tree.nodes))
 		}
 		attempts = append(attempts, dockedAttempt{tree: tree})

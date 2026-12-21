@@ -5,10 +5,11 @@ package read
 import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
+	"github.com/srlehn/jabcode/internal/detect"
 )
 
-func decodeVariantDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
-	matrix, result := decodeCurrentDockedSecondary(bm, ch, host, secondary, dockedPosition, trace)
+func decodeVariantDockedSecondary(bm *core.Bitmap, masks detect.Masks, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
+	matrix, result := decodeCurrentDockedSecondary(bm, masks, host, secondary, dockedPosition, trace)
 	return matrix, nil, result
 }
 

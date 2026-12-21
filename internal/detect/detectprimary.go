@@ -875,6 +875,13 @@ func (d *PrimaryDetector) EnsureChannels() bool {
 	return materialize() == nil && d.Ch[0].Pix != nil
 }
 
+// Masks is the detector's channels as the docked walk takes them: a device
+// batch's masks cross to the host only when a search asks for them.
+func (d *PrimaryDetector) Masks() ([3]*core.Bitmap, bool) {
+	ok := d.EnsureChannels()
+	return d.Ch, ok
+}
+
 // SampleByAlignment resamples the symbol from its alignment grid.
 func (d *PrimaryDetector) SampleByAlignment(
 	symbol *core.DecodedSymbol,

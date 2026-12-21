@@ -9,10 +9,10 @@ import (
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-func decodeVariantDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
+func decodeVariantDockedSecondary(bm *core.Bitmap, masks detect.Masks, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
 	switch secondary.WireVariant {
 	case wire.PreV2C:
-		matrix := detect.DetectPreV2CSecondary(bm, ch, host, secondary, dockedPosition)
+		matrix := detect.DetectPreV2CSecondary(bm, masks, host, secondary, dockedPosition)
 		if matrix == nil {
 			return nil, nil, core.Failure
 		}
@@ -21,9 +21,9 @@ func decodeVariantDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, sec
 		}
 		return matrix, nil, decode.DecodePreV2CSecondary(matrix, secondary)
 	case wire.BSI:
-		return decodeBSIDockedSecondary(bm, ch, host, secondary, dockedPosition, trace)
+		return decodeBSIDockedSecondary(bm, masks, host, secondary, dockedPosition, trace)
 	default:
-		matrix, result := decodeCurrentDockedSecondary(bm, ch, host, secondary, dockedPosition, trace)
+		matrix, result := decodeCurrentDockedSecondary(bm, masks, host, secondary, dockedPosition, trace)
 		return matrix, nil, result
 	}
 }

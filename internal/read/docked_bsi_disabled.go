@@ -5,9 +5,10 @@ package read
 import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
+	"github.com/srlehn/jabcode/internal/detect"
 )
 
-func decodeBSIDockedSecondary(*core.Bitmap, [3]*core.Bitmap, *core.DecodedSymbol, *core.DecodedSymbol, int, *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
+func decodeBSIDockedSecondary(*core.Bitmap, detect.Masks, *core.DecodedSymbol, *core.DecodedSymbol, int, *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
 	return nil, nil, core.Failure
 }
 

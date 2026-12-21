@@ -232,7 +232,7 @@ func decodeFromQuadFamilyTracedCapabilities(bm *core.Bitmap, fps [4]detect.Finde
 		}
 		symbols := make([]core.DecodedSymbol, maxSymbolNumber)
 		symbols[0] = symbol
-		data, ok = decodeSymbolsTraced(func() *core.Bitmap { return bm }, ch, symbols, 1, detail)
+		data, ok = decodeSymbolsTraced(func() *core.Bitmap { return bm }, channels, symbols, 1, detail)
 		if ok {
 			return data, readDecoded, true
 		}

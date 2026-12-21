@@ -8,7 +8,11 @@ import (
 	"github.com/srlehn/jabcode/internal/detect"
 )
 
-func decodeBSIDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
+func decodeBSIDockedSecondary(bm *core.Bitmap, masks detect.Masks, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
+	ch, ok := masks.Get()
+	if !ok {
+		return nil, nil, core.Failure
+	}
 	seed, metadata := detect.PrepareBSISecondary(bm, ch, host, secondary, dockedPosition)
 	if metadata == nil || decode.DecodeBSISecondaryMetadata(metadata, host, secondary) != core.Success {
 		return nil, metadata, core.Failure

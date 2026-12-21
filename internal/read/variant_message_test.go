@@ -51,13 +51,13 @@ func TestDecodeSymbolsUsesWireVariantForMessageInterpretation(t *testing.T) {
 	bits = appendMessageBits(bits, 2, 5)
 
 	symbols := []core.DecodedSymbol{{WireVariant: wire.ISO23634, Data: bits}}
-	got, ok := decodeSymbolsTraced(nil, [3]*core.Bitmap{}, symbols, 1, nil)
+	got, ok := decodeSymbolsTraced(nil, nil, symbols, 1, nil)
 	if !ok || !bytes.Equal(messageTransmission(got), []byte("]j1a1b")) {
 		t.Fatalf("ISO decode = (%q, %v), want (%q, true)", messageTransmission(got), ok, "]j1a1b")
 	}
 
 	symbols[0].WireVariant = wire.CurrentC
-	got, ok = decodeSymbolsTraced(nil, [3]*core.Bitmap{}, symbols, 1, nil)
+	got, ok = decodeSymbolsTraced(nil, nil, symbols, 1, nil)
 	if !ok || !bytes.Equal(messageTransmission(got), []byte("a")) {
 		t.Fatalf("C-reference decode = (%q, %v), want (%q, true)", messageTransmission(got), ok, "a")
 	}
@@ -70,7 +70,7 @@ func TestDecodeSymbolsRejectsInvalidISOMessageControl(t *testing.T) {
 	bits = appendMessageBits(bits, 6, 3) // reserved additional switch
 
 	symbols := []core.DecodedSymbol{{WireVariant: wire.ISO23634, Data: bits}}
-	got, ok := decodeSymbolsTraced(nil, [3]*core.Bitmap{}, symbols, 1, nil)
+	got, ok := decodeSymbolsTraced(nil, nil, symbols, 1, nil)
 	if ok || got != nil {
 		t.Fatalf("ISO decode = (%q, %v), want (nil, false)", messageTransmission(got), ok)
 	}
@@ -92,7 +92,7 @@ func TestDecodeSymbolsUsesISO15434TransmissionProtocol(t *testing.T) {
 	bits = appendMessageBits(bits, 5, 3) // JAB EOT control
 
 	symbols := []core.DecodedSymbol{{WireVariant: wire.ISO23634, Data: bits}}
-	got, ok := decodeSymbolsTraced(nil, [3]*core.Bitmap{}, symbols, 1, nil)
+	got, ok := decodeSymbolsTraced(nil, nil, symbols, 1, nil)
 	want := []byte{']', 'j', '1', '[', ')', '>', 30, '0', '2', 'E', 'D', 'I'}
 	if !ok || !bytes.Equal(messageTransmission(got), want) {
 		t.Fatalf("ISO decode = (%q, %v), want (%q, true)", messageTransmission(got), ok, want)

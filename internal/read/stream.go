@@ -248,6 +248,12 @@ func (frame *preparedFrame) detectorChannels() [3]*core.Bitmap {
 	return frame.channels
 }
 
+// masks is the frame's channels as the docked walk takes them, built only when
+// a secondary's corner does not show in the colours.
+func (frame *preparedFrame) masks() ([3]*core.Bitmap, bool) {
+	return frame.detectorChannels(), true
+}
+
 // streamWork counts the work one frame actually spent. The scheduler's
 // budget is a testable contract: every scheduler counter has a hard per-frame
 // cap, and the exhaustive ladder's regions of interest never run. A device batch is bounded by its own
@@ -796,9 +802,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		if rf.located {
 			toFrame(&rf)
 		}
-		data, ok := f.finishStreamObservation(
-			host.bitmap, host.detectorChannels, observed, rf, src, capabilities,
-		)
+		data, ok := f.finishStreamObservation(host, observed, rf, src, capabilities)
 		// An enlarged lock is not remembered: the ring replays on native-scale
 		// levels, so a quad in enlarged coordinates has no canvas to seed from,
 		// and the enlargement itself is the cost a replay would still pay. A
@@ -1048,9 +1052,7 @@ func (f *streamFrame) readSeeded(frame *preparedFrame, attempt detect.PrimaryBat
 		var observed streamObservation
 		if observeStreamRoute(sample, route, capabilities, &observed) {
 			toFrame(&rf)
-			data, ok := f.finishStreamObservation(
-				frame.bitmap, frame.detectorChannels, &observed, rf, src, capabilities,
-			)
+			data, ok := f.finishStreamObservation(frame, &observed, rf, src, capabilities)
 			return data, rf, ok
 		}
 	}
@@ -1259,11 +1261,9 @@ func (f *streamFrame) replayQuad(frame *preparedFrame, lb image.Rectangle, r str
 	} else if !historicalSeedAdmitted(&observed) {
 		return nil, false
 	}
-	// The binarized channels are only needed once a docked secondary has to
-	// be detected; the direct sample reads the balanced bitmap.
-	return f.finishStreamObservation(
-		bm, frame.detectorChannels, &observed, r.f, r.src, capabilities,
-	)
+	// The binarized channels are only needed once a docked secondary's corner
+	// does not show in the colours; the direct sample reads the balanced bitmap.
+	return f.finishStreamObservation(frame, &observed, r.f, r.src, capabilities)
 }
 
 // sampleQuad samples the symbol a located finder quad frames, with the quad
@@ -1281,15 +1281,13 @@ func sampleQuad(bm *core.Bitmap, f finding) (streamSample, bool) {
 	}}, true
 }
 
-func (f *streamFrame) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, observed *streamObservation,
+func (f *streamFrame) finishStreamObservation(frame *preparedFrame, observed *streamObservation,
 	found finding, src image.Point, capabilities wire.Capabilities) (data *Message, ok bool) {
 	correctionsBefore := f.work.correctionChains
 	if observed.primary != nil {
-		data, ok = f.finishObservation(
-			bm, chFn, observed.symbols, observed.primary, found, src,
-		)
+		data, ok = f.finishObservation(frame, observed.symbols, observed.primary, found, src)
 	} else {
-		data, ok = f.finishHistoricalObservation(bm, chFn, observed)
+		data, ok = f.finishHistoricalObservation(frame, observed)
 	}
 	switch {
 	case ok || f.parts != nil:
@@ -1305,7 +1303,7 @@ func (f *streamFrame) finishStreamObservation(bm *core.Bitmap, chFn func() [3]*c
 // spends the frame's single correction chain either on materially changed
 // aggregate evidence or on the current observation. Aggregate correction is
 // primary-only; a docked-symbol result disables it for that content group.
-func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap, symbols []core.DecodedSymbol,
+func (f *streamFrame) finishObservation(frame *preparedFrame, symbols []core.DecodedSymbol,
 	obs *decode.PrimaryObservation, found finding, src image.Point) (data *Message, ok bool) {
 	if f.work.correctionChains >= 1 {
 		return nil, false
@@ -1332,15 +1330,15 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 		corrected = correctPrimaryPayload(obs, nil) == core.Success
 	}
 	if !corrected {
-		if obs = f.correctAligned(bm, chFn, &symbols[0]); obs == nil {
+		if obs = f.correctAligned(frame, &symbols[0]); obs == nil {
 			return nil, false
 		}
 		snap = obs.Snapshot()
 	}
 	if symbols[0].Meta.DockedPosition != 0 {
-		return f.finishDockedOn(bm, chFn, symbols[0])
+		return f.finishDockedOn(frame, symbols[0])
 	}
-	data, ok = decodeSymbols(nil, [3]*core.Bitmap{}, symbols, 1)
+	data, ok = decodeSymbols(nil, nil, symbols, 1)
 	if !ok {
 		return nil, false
 	}
@@ -1361,7 +1359,7 @@ func (f *streamFrame) finishObservation(bm *core.Bitmap, chFn func() [3]*core.Bi
 // first. The patterns are looked for in the colours, then along the channel masks,
 // which also settles the side of a default-mode symbol. A device batch makes the
 // latter retry, so a frame that had one does not go on here.
-func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitmap, symbol *core.DecodedSymbol) *decode.PrimaryObservation {
+func (f *streamFrame) correctAligned(frame *preparedFrame, symbol *core.DecodedSymbol) *decode.PrimaryObservation {
 	version := symbol.Meta.SideVersion
 	if f.deviceAligned || f.work.alignmentRetries > 0 || version.X < 1 || version.X > 32 || version.Y < 1 || version.Y > 32 ||
 		max(version.X, version.Y) < tables.FirstAlignmentVersion {
@@ -1373,9 +1371,9 @@ func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitma
 		finders[i] = detect.FinderPattern{Typ: i, FoundCount: 1, Center: center, ModuleSize: symbol.ModuleSize}
 	}
 	symbol.SideSize = image.Pt(spec.VersionToSize(version.X), spec.VersionToSize(version.Y))
-	matrix := detect.SampleByPatternsInColor(bm, symbol)
+	matrix := detect.SampleByPatternsInColor(frame.bitmap, symbol)
 	if matrix == nil {
-		d := &detect.PrimaryDetector{BM: bm, Ch: chFn(), FPs: finders, Mode: detect.IntensiveDetect}
+		d := &detect.PrimaryDetector{BM: frame.bitmap, Ch: frame.detectorChannels(), FPs: finders, Mode: detect.IntensiveDetect}
 		matrix = samplePrimaryByAlignment(d.SampleByAlignment, symbol, d.FPs, nil, nil)
 	}
 	if matrix == nil {
@@ -1390,11 +1388,11 @@ func (f *streamFrame) correctAligned(bm *core.Bitmap, chFn func() [3]*core.Bitma
 }
 
 // finishDockedOn reads the symbols docked to a primary that corrected on the host
-// canvas bm. Aggregate correction is primary-only, so a docked code leaves no
+// canvas frame. Aggregate correction is primary-only, so a docked code leaves no
 // evidence for it, however much of the code reads.
-func (f *streamFrame) finishDockedOn(bm *core.Bitmap, chFn func() [3]*core.Bitmap, primary core.DecodedSymbol) (*Message, bool) {
-	canvas := &preparedFrame{bitmap: bm, channels: chFn(), channelsReady: true}
-	data, ok := f.finishDocked(func() *preparedFrame { return canvas }, image.Pt(bm.Width, bm.Height), newDockedTree(primary), true)
+func (f *streamFrame) finishDockedOn(frame *preparedFrame, primary core.DecodedSymbol) (*Message, bool) {
+	bm := frame.bitmap
+	data, ok := f.finishDocked(func() *preparedFrame { return frame }, image.Pt(bm.Width, bm.Height), newDockedTree(primary), true)
 	if ok || f.parts != nil {
 		f.write(func(s *Stream) { s.group = evidenceGroup{} })
 	}
@@ -1417,7 +1415,7 @@ func (f *streamFrame) finishDocked(canvas func() *preparedFrame, size image.Poin
 		}
 		if fresh || side != start {
 			frame := canvas()
-			f.work.secondaryReads += tree.read(func() *core.Bitmap { return frame.bitmap }, frame.detectorChannels())
+			f.work.secondaryReads += tree.read(func() *core.Bitmap { return frame.bitmap }, frame.masks)
 			if side != start {
 				f.dockedSide = side
 			}

@@ -258,6 +258,6 @@ func findSecondaryAlignmentPattern(ch [3]*core.Bitmap, x, y, moduleSize float64,
 // DetectPreV2CSecondary finds and samples a JAB Code secondary symbol emitted
 // by the pre-v2.0 C reference implementation, whose alignment patterns use
 // monochrome cores.
-func DetectPreV2CSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int) *core.Bitmap {
-	return detectSecondary(bm, ch, host, secondary, dockedPosition, secondaryPatternPreV2C)
+func DetectPreV2CSecondary(bm *core.Bitmap, masks Masks, host, secondary *core.DecodedSymbol, dockedPosition int) *core.Bitmap {
+	return detectSecondary(bm, masks, host, secondary, dockedPosition, secondaryPatternPreV2C)
 }

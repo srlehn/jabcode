@@ -1513,14 +1513,14 @@ func decodeGPUPrimaryMessageAttemptTraced(
 	}
 	symbols := make([]core.DecodedSymbol, maxSymbolNumber)
 	symbols[0] = symbol
-	// Locating a secondary on the host walks the masks as well as the balanced
-	// image, and both are still on the device.
-	if symbol.Meta.DockedPosition != 0 && (!d.EnsureBalanced() || !d.EnsureChannels()) {
+	// Locating a secondary on the host reads the balanced image, which is still
+	// on the device. The masks follow only for a corner the colours miss.
+	if symbol.Meta.DockedPosition != 0 && !d.EnsureBalanced() {
 		return gpuPrimaryMessageCandidate{}, false
 	}
 	if docked != nil && symbol.Meta.DockedPosition != 0 {
 		tree := newDockedTree(symbol)
-		docked.tried += tree.read(d.Balanced, d.Ch)
+		docked.tried += tree.read(d.Balanced, d.Masks)
 		if !tree.complete() {
 			docked.incomplete = append(docked.incomplete, dockedAttempt{tree: tree, attempt: attempt})
 			return gpuPrimaryMessageCandidate{}, false
@@ -1537,7 +1537,7 @@ func decodeGPUPrimaryMessageAttemptTraced(
 	if traceSecondaries && symbol.Meta.DockedPosition != 0 {
 		detail = &DiagnosticAttempt{}
 	}
-	message, ok := decodeSymbolsTraced(d.Balanced, d.Ch, symbols, 1, detail)
+	message, ok := decodeSymbolsTraced(d.Balanced, d.Masks, symbols, 1, detail)
 	var secondaries []DiagnosticSecondary
 	if detail != nil {
 		secondaries = detail.Secondaries
@@ -1932,7 +1932,7 @@ func decodeCurrentFinderHypothesis(
 		if symbol.Meta.DockedPosition != 0 && !d.EnsureBalanced() {
 			continue
 		}
-		data, ok := decodeSymbolsTraced(d.Balanced, d.Ch, symbols, 1, result.detail)
+		data, ok := decodeSymbolsTraced(d.Balanced, d.Masks, symbols, 1, result.detail)
 		if !ok {
 			continue
 		}

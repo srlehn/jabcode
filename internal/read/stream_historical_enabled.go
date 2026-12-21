@@ -24,8 +24,7 @@ func historicalSeedAdmitted(observed *streamObservation) bool {
 	return observed.seedAdmitted
 }
 
-func (f *streamFrame) finishHistoricalObservation(bm *core.Bitmap, chFn func() [3]*core.Bitmap,
-	observed *streamObservation) (*Message, bool) {
+func (f *streamFrame) finishHistoricalObservation(frame *preparedFrame, observed *streamObservation) (*Message, bool) {
 	if f.work.correctionChains >= 1 || observed.correction == nil {
 		return nil, false
 	}
@@ -34,9 +33,9 @@ func (f *streamFrame) finishHistoricalObservation(bm *core.Bitmap, chFn func() [
 		return nil, false
 	}
 	if observed.symbols[0].Meta.DockedPosition != 0 {
-		return f.finishDockedOn(bm, chFn, observed.symbols[0])
+		return f.finishDockedOn(frame, observed.symbols[0])
 	}
-	data, ok := decodeSymbols(nil, [3]*core.Bitmap{}, observed.symbols, 1)
+	data, ok := decodeSymbols(nil, nil, observed.symbols, 1)
 	if !ok {
 		return nil, false
 	}

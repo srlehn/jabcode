@@ -5,14 +5,15 @@ package read
 import (
 	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/decode"
+	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/wire"
 )
 
-func decodeVariantDockedSecondary(bm *core.Bitmap, ch [3]*core.Bitmap, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
+func decodeVariantDockedSecondary(bm *core.Bitmap, masks detect.Masks, host, secondary *core.DecodedSymbol, dockedPosition int, trace *decode.ModuleClassificationTrace) (*core.Bitmap, *core.Bitmap, int) {
 	if secondary.WireVariant == wire.BSI {
-		return decodeBSIDockedSecondary(bm, ch, host, secondary, dockedPosition, trace)
+		return decodeBSIDockedSecondary(bm, masks, host, secondary, dockedPosition, trace)
 	}
-	matrix, result := decodeCurrentDockedSecondary(bm, ch, host, secondary, dockedPosition, trace)
+	matrix, result := decodeCurrentDockedSecondary(bm, masks, host, secondary, dockedPosition, trace)
 	return matrix, nil, result
 }
 
