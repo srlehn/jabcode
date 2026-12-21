@@ -31,6 +31,12 @@ var finderPoolWGSL string
 //go:embed shaders/finder_corner.wgsl
 var finderCornerWGSL string
 
+//go:embed shaders/finder_quad_score.wgsl
+var finderQuadScoreWGSL string
+
+//go:embed shaders/finder_consensus.wgsl
+var finderConsensusWGSL string
+
 //go:embed shaders/finder_seek.wgsl
 var finderSeekWGSL string
 

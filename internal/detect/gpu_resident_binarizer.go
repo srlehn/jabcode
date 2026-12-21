@@ -203,6 +203,7 @@ type gpuResidentBinarizer struct {
 	poolKernel                 *vulki.Kernel
 	cornerKernel               *vulki.Kernel
 	seekKernel                 *vulki.Kernel
+	consensus                  gpuFinderConsensus
 	finderDecisionKernel       *vulki.Kernel
 	binarizerPrimaryKernel     *vulki.Kernel
 
@@ -921,6 +922,7 @@ func (resident *gpuResidentBinarizer) closeResources() error {
 			closeErrors = append(closeErrors, bindings.Close())
 		}
 	}
+	closeErrors = append(closeErrors, resident.consensus.close())
 	resident.boundsBindings = nil
 	resident.sampleBindings = nil
 	resident.offsetBindings = nil

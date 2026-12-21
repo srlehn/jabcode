@@ -133,7 +133,8 @@ func TestGPUShadersPassSPIRVValidation(t *testing.T) {
 		{name: "finder_chain_control", source: finderChainControlWGSL},
 		{name: "finder_fold_control", source: gpuFinderFoldControlSource()},
 		{name: "finder_geometry", source: finderGeometryWGSL},
-		{name: "finder_corner", source: finderCornerWGSL},
+		{name: "finder_corner", source: finderQuadScoreWGSL + finderCornerWGSL},
+		{name: "finder_consensus", source: finderQuadScoreWGSL + finderConsensusWGSL},
 		{name: "finder_seek", source: finderSeekWGSL + finderChainMachinesWGSL},
 		{name: "finder_chain_current", source: finderChainBindingsWGSL +
 			finderChainPreludeWGSL + finderChainMachinesWGSL + finderChainRowWGSL + finderChainCurrentWGSL},

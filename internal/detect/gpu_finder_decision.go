@@ -869,12 +869,27 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 			pass, capture, afterRow, afterPass,
 		)
 	}
+	// A pass head is a stream's replay. Its host locate samples the rows' quad,
+	// as the sampler's consensus repairs it, before any other direction may
+	// replace it, so the device repairs that quad before its directional folds.
+	afterRow := captureAverageRow
+	if current && part.passHead {
+		afterRow = func(recorder *vulki.Recorder) error {
+			if err := resident.recordFinderConsensus(recorder, true); err != nil {
+				return err
+			}
+			if captureAverageRow != nil {
+				return captureAverageRow(recorder)
+			}
+			return nil
+		}
+	}
 	// A retry pass's stage starts at the filter that prepares its input.
 	if !part.geometryTail {
 		if err := timer.startf("pass0"); err != nil {
 			return nil, err
 		}
-		if err := runPass(0, captureAverageRow, captureAverageDecision); err != nil {
+		if err := runPass(0, afterRow, captureAverageDecision); err != nil {
 			return nil, err
 		}
 	}
@@ -945,6 +960,16 @@ func (resident *gpuResidentBinarizer) foldLocateBatchResident(
 					return nil, err
 				}
 			}
+		}
+	}
+	// The lead lane holds the current family's decision. An inconsistent quad
+	// is replaced by the consensus before anything sizes or samples it.
+	if current && !part.geometryTail {
+		if err := timer.startf("consensus"); err != nil {
+			return nil, err
+		}
+		if err := resident.recordFinderConsensus(recorder, false); err != nil {
+			return nil, err
 		}
 	}
 	if !part.geometryTail {

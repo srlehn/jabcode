@@ -818,9 +818,12 @@ func (set *gpuDecodeKernels) compileFinderChains() error {
 // compileDirectionalFinderChain compiles every compiled family's directional
 // chain and the tiny kernel that dispatches them. Readiness covers all of
 // them, because a chain is only ever dispatched indirectly from arguments that
-// kernel writes.
+// kernel writes. It covers the quad consensus too, which every current-family
+// batch records and which a cold driver cache compiles slowly enough that a
+// frame must never be the one to wait for it.
 func (set *gpuDecodeKernels) compileDirectionalFinderChain() error {
 	kernels := []func() (*vulki.Kernel, error){
+		set.finderConsensus,
 		set.finderChainDirectional,
 		set.finderDispatchArgs,
 		set.finderDirectionalControl,
@@ -1099,6 +1102,22 @@ var gpuKernelLayoutFinderCorner = []vulki.BindingLayout{
 	{Binding: 6, Access: vulki.BufferReadOnly},
 }
 
+// gpuKernelLayoutFinderConsensus is the quad consensus's layout: its stage
+// and mode words, the decision it may rewrite, the family pool and its record,
+// then its own scratch: the per-type partition, the best score and index, and
+// the indirect size of its scoring dispatches; last the directional folds'
+// indirect size, which a row-mode winner stops.
+var gpuKernelLayoutFinderConsensus = []vulki.BindingLayout{
+	{Binding: 0, Access: vulki.BufferReadOnly},
+	{Binding: 1, Access: vulki.BufferReadWrite},
+	{Binding: 2, Access: vulki.BufferReadOnly},
+	{Binding: 3, Access: vulki.BufferReadOnly},
+	{Binding: 4, Access: vulki.BufferReadWrite},
+	{Binding: 5, Access: vulki.BufferReadWrite},
+	{Binding: 6, Access: vulki.BufferReadWrite},
+	{Binding: 7, Access: vulki.BufferReadWrite},
+}
+
 var gpuKernelLayoutFinderSeek = []vulki.BindingLayout{
 	{Binding: 0, Access: vulki.BufferReadOnly},
 	{Binding: 1, Access: vulki.BufferReadWrite},
@@ -1255,7 +1274,11 @@ func (set *gpuDecodeKernels) finderPool() (*vulki.Kernel, error) {
 }
 
 func (set *gpuDecodeKernels) finderCorner() (*vulki.Kernel, error) {
-	return set.kernel("finder corner completion", finderCornerWGSL, gpuKernelLayoutFinderCorner)
+	return set.kernel("finder corner completion", finderQuadScoreWGSL+finderCornerWGSL, gpuKernelLayoutFinderCorner)
+}
+
+func (set *gpuDecodeKernels) finderConsensus() (*vulki.Kernel, error) {
+	return set.kernel("finder quad consensus", finderQuadScoreWGSL+finderConsensusWGSL, gpuKernelLayoutFinderConsensus)
 }
 
 func (set *gpuDecodeKernels) finderSeek() (*vulki.Kernel, error) {
