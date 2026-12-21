@@ -615,9 +615,12 @@ of the frame's clutter competing for its candidate budget.
   Recent winning quads and unused hypotheses are
   bounded search state; a miss never falls through to the exhaustive
   single-image ladder. One capability mask determines the finder signatures in
-  the shared traversal; each physical family is sampled at most once per scan,
-  and a deterministic cursor schedules only irreducible wire corrections
-  across frames. The internal forced-variant constructor uses the same graph.
+  the shared traversal; each physical family is sampled once per quad it
+  publishes, and a deterministic cursor schedules only irreducible wire
+  corrections across frames. A quad the image rows located is sampled before
+  the other scan directions are walked, and they run only when no
+  interpretation admits that sample; a single-image read walks them first.
+  The internal forced-variant constructor uses the same graph.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
   capability. Where a corrected primary's secondaries do not all read at its

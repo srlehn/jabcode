@@ -1058,16 +1058,29 @@ func (f *streamFrame) readSeeded(frame *preparedFrame, attempt detect.PrimaryBat
 }
 
 // observePreparedFrame runs one integrated finder traversal on a prepared,
-// balanced canvas. Each located physical family is sampled at most once; the
+// balanced canvas. Each quad a physical family publishes is sampled once; the
 // shared sample is then offered to applicable wire interpretations in the
 // stream's deterministic route order until one is plausible enough to spend
 // the frame's correction slot.
+//
+// A quad the row walk located is sampled before any other scan direction is
+// walked, and the directions run only when no interpretation admits that
+// sample. A stray corner in the rows' quad, which the sampler's consensus
+// replaces, then does not hand the frame to a later direction's quad.
 func (f *streamFrame) observePreparedFrame(frame *preparedFrame, rf *finding, capabilities wire.Capabilities,
 	wantedFinders detect.FinderFamilySet) *streamObservation {
 	ch := frame.detectorChannels()
-	d := &detect.PrimaryDetector{BM: frame.bitmap, Ch: ch, Mode: detect.IntensiveDetect}
+	d := &detect.PrimaryDetector{BM: frame.bitmap, Ch: ch, Mode: detect.IntensiveDetect, DeferDirections: true}
 	found := d.LocateFinderFamilies(wantedFinders)
-	return f.observeLocatedDetector(frame.bitmap, d, found, rf, capabilities)
+	if observed := f.observeLocatedDetector(frame.bitmap, d, found, rf, capabilities); observed != nil {
+		return observed
+	}
+	retried := d.RetryDirections()
+	if retried == 0 {
+		return nil
+	}
+	*rf = finding{}
+	return f.observeLocatedDetector(frame.bitmap, d, retried, rf, capabilities)
 }
 
 func (f *streamFrame) observeLocatedDetector(bitmap *core.Bitmap, d *detect.PrimaryDetector,

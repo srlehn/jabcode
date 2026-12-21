@@ -102,6 +102,7 @@ func finderRowStride(height, mode int) int {
 // per-signature counters from the same input and channel set.
 func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderFamilySet {
 	// Ports findPrimarySymbol in detector.c and the BSI-era equivalent.
+	d.deferred = nil
 	d.Stats.Passes = append(d.Stats.Passes, FinderPassStats{})
 	d.passFamilies = 0
 	if wantCurrent {
@@ -178,7 +179,8 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 
 	// The row walk is the first of six scan directions and gets no special
 	// standing: a quad it assembles from mismatched corners must not stop the
-	// remaining directions any more than a directional one may.
+	// remaining directions any more than a directional one may, unless the
+	// caller defers them to sample that quad first.
 	var picks [finderFamilyCount]familyPick
 	found := d.locatedFamilies()
 	for family := FinderFamily(0); family < finderFamilyCount; family++ {
@@ -190,7 +192,55 @@ func (d *PrimaryDetector) findPrimaryFamilies(wantCurrent, wantBSI bool) FinderF
 		d.markPublishedScans(found, &picks)
 		return found
 	}
+	// Only a quad the rows located for the family that ends the sweep is left
+	// for the caller to check: where the rows found nothing, the directions are
+	// the search, not a second opinion.
+	deciding := FinderFamilyBSI
+	if wantCurrent {
+		deciding = FinderFamilyCurrent
+	}
+	if d.DeferDirections && !d.AxisAlignedScan && picks[deciding].have {
+		d.deferred = &deferredDirections{
+			picks: picks, wantCurrent: wantCurrent, wantBSI: wantBSI,
+			step: minModuleSize, printPass: d.printPass,
+		}
+		d.markPublishedScans(found, &picks)
+		return found
+	}
 	return d.retryScanDirections(wantCurrent, wantBSI, minModuleSize, &picks)
+}
+
+// deferredDirections is the direction sweep a DeferDirections locate left
+// open: the row walk's picks and what the sweep over the same pass needs.
+type deferredDirections struct {
+	picks                [finderFamilyCount]familyPick
+	wantCurrent, wantBSI bool
+	step                 int
+	printPass            bool
+}
+
+// RetryDirections runs the directional retry a DeferDirections locate left
+// open, on the prepared pass whose rows located, and reports the families whose
+// published quad now comes from another direction. Zero means the row walk's
+// quads stand: none was left open, or no direction gave a better one.
+func (d *PrimaryDetector) RetryDirections() FinderFamilySet {
+	pending := d.deferred
+	if pending == nil {
+		return 0
+	}
+	d.deferred = nil
+	d.printPass = pending.printPass
+	defer func() { d.printPass = false }()
+	picks := pending.picks
+	found := d.retryScanDirections(pending.wantCurrent, pending.wantBSI, pending.step, &picks)
+	var replaced FinderFamilySet
+	for family := FinderFamily(0); family < finderFamilyCount; family++ {
+		row := pending.picks[family]
+		if found.Has(family) && (!row.have || picks[family].result.scan != row.result.scan) {
+			replaced |= family.Mask()
+		}
+	}
+	return replaced
 }
 
 // familyPick holds the quad one wire family will publish: the first consistent

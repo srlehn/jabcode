@@ -655,6 +655,14 @@ type PrimaryDetector struct {
 	// off and let one prepared frame answer every direction.
 	AxisAlignedScan bool
 
+	// DeferDirections leaves the directional retry of a pass whose row walk
+	// located an unsettled quad to the caller, which samples the row quad first
+	// and asks for the other directions through RetryDirections only when that
+	// sample does not hold up, so a later direction's quad cannot displace a
+	// row quad that reads. Ordinary reads leave it off and sweep eagerly.
+	DeferDirections bool
+	deferred        *deferredDirections
+
 	// materializeBitmap and materializeChannels fill the balanced pixels and
 	// the binarized masks a device batch kept resident, when the host's docked
 	// walk reads them. Each runs at most once, while the batch's context is
