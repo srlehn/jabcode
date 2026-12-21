@@ -40,16 +40,28 @@ type evidenceGroup struct {
 	anchorFix int         // the anchor's fixed-pattern agreement (re-anchor rank)
 	reanchors int         // deterministic re-anchors spent (cap 1)
 
-	side    image.Point                   // layout: sampled grid dimensions
-	meta    layoutKey                     // layout: colour mode, mask, ECC, default flag
-	snaps   []*decode.ObservationSnapshot // input order, bounded
-	rejects int                           // consecutive coherent mismatches toward a reset
-	version uint64                        // unique evidence admissions, monotonic within the group
+	side    image.Point    // layout: sampled grid dimensions
+	meta    layoutKey      // layout: colour mode, mask, ECC, default flag
+	snaps   []groupedFrame // input order, bounded
+	rejects int            // consecutive coherent mismatches toward a reset
+	version uint64         // unique evidence admissions, monotonic within the group
 
 	attempt            evidenceAttempt // last aggregate correction input
 	confirmedMessage   *Message        // message confirmed for the retained canonical signature
 	confirmedSignature []byte          // hard bit signature in gross codeword coordinates
 	aggregateDisabled  bool            // unsupported layout such as a docked-symbol primary
+}
+
+// groupedFrame is one frame's observation with its calibrated evidence, which
+// is computed once when the frame is offered, outside the stream's lock, and
+// kept beside the snapshot for every later reduction of the group.
+type groupedFrame struct {
+	snap     *decode.ObservationSnapshot
+	evidence []float64 // nil where the snapshot carries none
+}
+
+func newGroupedFrame(s *decode.ObservationSnapshot) groupedFrame {
+	return groupedFrame{snap: s, evidence: snapshotFrameEvidence(s)}
 }
 
 type evidenceAttempt struct {
@@ -229,8 +241,7 @@ func (g *evidenceGroup) frameMoreConsistent(frame []float64, a *evidenceAccumula
 func (g *evidenceGroup) accumulatedEvidence() evidenceAccumulator {
 	var a evidenceAccumulator
 	for _, s := range g.snaps {
-		frame := snapshotFrameEvidence(s)
-		a.add(frame)
+		a.add(s.evidence)
 	}
 	return a
 }
@@ -361,11 +372,11 @@ func (g *evidenceGroup) sameTrack(f finding, src image.Point) bool {
 // for a content change). Rejection never mutates retained evidence. changed
 // is false for a compatible near-duplicate, which neither consumes bounded
 // storage nor schedules another correction.
-func (g *evidenceGroup) admit(s *decode.ObservationSnapshot, f finding, src image.Point) (admitted, changed bool) {
+func (g *evidenceGroup) admit(o groupedFrame, f finding, src image.Point) (admitted, changed bool) {
+	s, frame := o.snap, o.evidence
 	if s == nil {
 		return false, false
 	}
-	frame := snapshotFrameEvidence(s)
 	if s.Admitted && len(frame) == 0 {
 		return false, false
 	}
@@ -379,7 +390,7 @@ func (g *evidenceGroup) admit(s *decode.ObservationSnapshot, f finding, src imag
 		g.anchorFix = s.FixedAgree
 		g.side = s.Side
 		g.meta = snapshotLayout(s)
-		g.snaps = append(g.snaps, s)
+		g.snaps = append(g.snaps, o)
 		g.rejects = 0
 		g.version = 1
 		return true, true
@@ -413,7 +424,7 @@ func (g *evidenceGroup) admit(s *decode.ObservationSnapshot, f finding, src imag
 	if len(g.snaps) >= evidenceGroupCap {
 		g.snaps = append(g.snaps[:0], g.snaps[1:]...)
 	}
-	g.snaps = append(g.snaps, s)
+	g.snaps = append(g.snaps, o)
 	g.version++
 	return true, true
 }
@@ -421,8 +432,8 @@ func (g *evidenceGroup) admit(s *decode.ObservationSnapshot, f finding, src imag
 // restart replaces provisional or confirmed content with one independently
 // decoded observation. A successful single-frame decode is the strongest
 // available identity signal and must not inherit older mixed evidence.
-func (g *evidenceGroup) restart(s *decode.ObservationSnapshot, f finding, src image.Point) bool {
+func (g *evidenceGroup) restart(o groupedFrame, f finding, src image.Point) bool {
 	*g = evidenceGroup{}
-	admitted, _ := g.admit(s, f, src)
+	admitted, _ := g.admit(o, f, src)
 	return admitted
 }

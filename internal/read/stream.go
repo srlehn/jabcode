@@ -1312,8 +1312,10 @@ func (f *streamFrame) finishObservation(frame *preparedFrame, symbols []core.Dec
 	if snap == nil {
 		return nil, false
 	}
+	// The evidence is computed here, not under the stream's lock.
+	observed := newGroupedFrame(snap)
 	answered := false
-	f.write(func(s *Stream) { data, ok, answered = f.groupEvidence(s, snap, found, src) })
+	f.write(func(s *Stream) { data, ok, answered = f.groupEvidence(s, observed, found, src) })
 	if answered && (ok || f.work.correctionChains == 0) {
 		return data, ok
 	}
@@ -1333,7 +1335,7 @@ func (f *streamFrame) finishObservation(frame *preparedFrame, symbols []core.Dec
 		if obs = f.correctAligned(frame, &symbols[0]); obs == nil {
 			return nil, false
 		}
-		snap = obs.Snapshot()
+		observed = newGroupedFrame(obs.Snapshot())
 	}
 	if symbols[0].Meta.DockedPosition != 0 {
 		return f.finishDockedOn(frame, symbols[0])
@@ -1343,7 +1345,7 @@ func (f *streamFrame) finishObservation(frame *preparedFrame, symbols []core.Dec
 		return nil, false
 	}
 	f.write(func(s *Stream) {
-		if found.located && s.group.restart(snap, found, src) {
+		if found.located && s.group.restart(observed, found, src) {
 			a := s.group.accumulatedEvidence()
 			s.group.confirm(data, &a)
 		}
@@ -1442,13 +1444,13 @@ func (f *streamFrame) finishDocked(canvas func() *preparedFrame, size image.Poin
 // it or now outweighs it. A frame whose own evidence is more consistent than
 // the pool's corrects its own. Its caller holds s.mu, through an aggregate
 // correction too, so the group a correction reads is the one it confirms.
-func (f *streamFrame) groupEvidence(s *Stream, snap *decode.ObservationSnapshot, found finding,
+func (f *streamFrame) groupEvidence(s *Stream, observed groupedFrame, found finding,
 	src image.Point) (data *Message, ok, answered bool) {
 	grouped, changed := false, false
-	frame := snapshotFrameEvidence(snap)
+	frame := observed.evidence
 	if found.located && !f.banked && len(frame) > 0 {
 		f.banked = true
-		grouped, changed = s.group.admit(snap, found, src)
+		grouped, changed = s.group.admit(observed, found, src)
 	}
 	if !grouped {
 		return nil, false, false
@@ -1461,7 +1463,7 @@ func (f *streamFrame) groupEvidence(s *Stream, snap *decode.ObservationSnapshot,
 	if !own && changed && s.group.correctionDue(&a) {
 		f.work.correctionChains++
 		s.group.recordAttempt(&a)
-		symbol, ret := snap.CorrectEvidence(a.signed)
+		symbol, ret := observed.snap.CorrectEvidence(a.signed)
 		if ret != core.Success || symbol == nil {
 			return nil, false, true
 		}

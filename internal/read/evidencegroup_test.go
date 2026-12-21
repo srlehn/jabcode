@@ -42,7 +42,7 @@ func TestEvidenceGroupContracts(t *testing.T) {
 	var g evidenceGroup
 
 	// First admitted observation anchors the group.
-	if admitted, _ := g.admit(groupSnap(side, 2, 7, ecl, 100), groupQuad(100, 100, 200), src); !admitted {
+	if admitted, _ := g.admit(newGroupedFrame(groupSnap(side, 2, 7, ecl, 100)), groupQuad(100, 100, 200), src); !admitted {
 		t.Fatal("first observation not admitted")
 	}
 	if len(g.snaps) != 1 || g.anchorFix != 100 {
@@ -60,7 +60,7 @@ func TestEvidenceGroupContracts(t *testing.T) {
 		groupSnap(side, 2, 3, ecl, 90),
 		groupSnap(side, 2, 7, image.Pt(4, 9), 90),
 	} {
-		if admitted, _ := g.admit(bad, groupQuad(100, 100, 200), src); admitted {
+		if admitted, _ := g.admit(newGroupedFrame(bad), groupQuad(100, 100, 200), src); admitted {
 			t.Fatalf("incompatible layout admitted: %+v", bad.Meta)
 		}
 		g.rejects = 0 // isolate the compatibility check from the reset rule
@@ -70,14 +70,14 @@ func TestEvidenceGroupContracts(t *testing.T) {
 	}
 
 	// A quad a full span away is another track.
-	if admitted, _ := g.admit(groupSnap(side, 2, 7, ecl, 90), groupQuad(500, 500, 200), src); admitted {
+	if admitted, _ := g.admit(newGroupedFrame(groupSnap(side, 2, 7, ecl, 90)), groupQuad(500, 500, 200), src); admitted {
 		t.Fatal("off-track quad admitted")
 	}
 	g.rejects = 0
 
 	// Compatible drifting observations admit; the cap holds in input order.
 	for i := range 12 {
-		if admitted, _ := g.admit(groupSnap(side, 2, 7, ecl, 90), groupQuad(100+float64(i), 100, 200), src); !admitted {
+		if admitted, _ := g.admit(newGroupedFrame(groupSnap(side, 2, 7, ecl, 90)), groupQuad(100+float64(i), 100, 200), src); !admitted {
 			t.Fatalf("compatible observation %d rejected", i)
 		}
 	}
@@ -86,13 +86,13 @@ func TestEvidenceGroupContracts(t *testing.T) {
 	}
 
 	// One strictly better observation re-anchors; a second better one does not.
-	if admitted, _ := g.admit(groupSnap(side, 2, 7, ecl, 150), groupQuad(110, 100, 200), src); !admitted {
+	if admitted, _ := g.admit(newGroupedFrame(groupSnap(side, 2, 7, ecl, 150)), groupQuad(110, 100, 200), src); !admitted {
 		t.Fatal("better observation rejected")
 	}
 	if g.anchorFix != 150 || g.reanchors != 1 {
 		t.Fatalf("re-anchor missing: fix %d, reanchors %d", g.anchorFix, g.reanchors)
 	}
-	if admitted, _ := g.admit(groupSnap(side, 2, 7, ecl, 200), groupQuad(111, 100, 200), src); !admitted {
+	if admitted, _ := g.admit(newGroupedFrame(groupSnap(side, 2, 7, ecl, 200)), groupQuad(111, 100, 200), src); !admitted {
 		t.Fatal("later observation rejected")
 	}
 	if g.anchorFix != 150 {
@@ -101,7 +101,7 @@ func TestEvidenceGroupContracts(t *testing.T) {
 
 	// Persistent coherent incompatibility resets the group.
 	for range evidenceResetAfter {
-		g.admit(groupSnap(side, 3, 7, ecl, 90), groupQuad(111, 100, 200), src)
+		g.admit(newGroupedFrame(groupSnap(side, 3, 7, ecl, 90)), groupQuad(111, 100, 200), src)
 	}
 	if len(g.snaps) != 0 || g.anchorSrc != (image.Point{}) {
 		t.Fatalf("group did not reset after %d coherent mismatches", evidenceResetAfter)
@@ -120,7 +120,7 @@ func TestEvidenceGroupEvictionInputOrder(t *testing.T) {
 	var admitted []*decode.ObservationSnapshot
 	for i := range evidenceGroupCap + 5 {
 		s := groupSnap(side, 2, 7, ecl, 90)
-		if ok, _ := g.admit(s, groupQuad(100+float64(i), 100, 200), src); !ok {
+		if ok, _ := g.admit(newGroupedFrame(s), groupQuad(100+float64(i), 100, 200), src); !ok {
 			t.Fatalf("compatible snapshot %d rejected", i)
 		}
 		admitted = append(admitted, s)
@@ -130,7 +130,7 @@ func TestEvidenceGroupEvictionInputOrder(t *testing.T) {
 	}
 	want := admitted[len(admitted)-evidenceGroupCap:]
 	for i := range g.snaps {
-		if g.snaps[i] != want[i] {
+		if g.snaps[i].snap != want[i] {
 			t.Fatalf("eviction is not FIFO input-order at position %d", i)
 		}
 	}
@@ -242,7 +242,7 @@ func TestEvidenceGroupAccumulatedSnapshot(t *testing.T) {
 	untrusted := *snap
 	untrusted.PartISyndromeOK = false
 
-	g := evidenceGroup{snaps: []*decode.ObservationSnapshot{snap, snap, &untrusted}}
+	g := evidenceGroup{snaps: []groupedFrame{newGroupedFrame(snap), newGroupedFrame(snap), newGroupedFrame(&untrusted)}}
 	a := g.accumulatedEvidence()
 	if a.frames != 1 || a.duplicates != 1 {
 		t.Fatalf("accumulated %d frames and %d duplicates, want 1 and 1", a.frames, a.duplicates)
