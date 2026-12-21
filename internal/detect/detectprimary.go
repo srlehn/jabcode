@@ -663,11 +663,12 @@ type PrimaryDetector struct {
 	DeferDirections bool
 	deferred        *deferredDirections
 
-	// SkipPrintPasses ends the pass ladder before its two print binarizations.
-	// A stream sets it: its next frame is another chance at the same code, so a
-	// frame without a readable one stops before the passes that serve printed
-	// single captures. Ordinary reads leave it off and keep every pass.
-	SkipPrintPasses bool
+	// RawPassOnly ends the pass ladder after its first, raw pass: no averaged
+	// retry, descreen or print binarization. A stream sets it: its next frame
+	// is another chance at the same code, so a frame without a readable one
+	// stops before the retries that rescue hard single captures. Ordinary reads
+	// leave it off and keep every pass.
+	RawPassOnly bool
 
 	// materializeBitmap and materializeChannels fill the balanced pixels and
 	// the binarized masks a device batch kept resident, when the host's docked
@@ -1011,7 +1012,7 @@ func (d *PrimaryDetector) locateFinderFamilies(
 ) (FinderFamilySet, error) {
 	// Ports the retry orchestration of detectMaster in detector.c.
 	found, wantCurrent, wantBSI, stop := d.locateInitialFinderFamilies(wanted)
-	if stop {
+	if stop || d.RawPassOnly {
 		return found, nil
 	}
 	maxSurvivors := d.familySurvivors(wantCurrent, wantBSI)
@@ -1092,7 +1093,7 @@ func (d *PrimaryDetector) locateFinderFamilies(
 		maxSurvivors[FinderFamilyCurrent] <= printRetryMaxSurvivors
 	bsiPrint := wantBSI && d.bsiFamilySeedModules.len() >= printRetryMinSeeds &&
 		maxSurvivors[FinderFamilyBSI] <= printRetryMaxSurvivors
-	if (currentPrint || bsiPrint) && !d.SkipPrintPasses {
+	if currentPrint || bsiPrint {
 		// Two binarizations, and the first success wins, so order matters:
 		// on coarse grain the sharp pass can succeed with a wrong finder
 		// quad and poison the downstream side estimate - the low-passed one

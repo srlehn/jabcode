@@ -620,9 +620,11 @@ of the frame's clutter competing for its candidate budget.
   corrections across frames. A quad the image rows located is sampled before
   the other scan directions are walked, and they run only when no
   interpretation admits that sample; a single-image read walks them first.
-  A stream's host locate ends its pass ladder before the two print
-  binarizations, which serve printed single captures; the device batch still
-  runs them. The internal forced-variant constructor uses the same graph.
+  A stream's finder search runs the raw binarization alone, on the host and
+  in its current-family device replays, whose verdict is weighed against that
+  pass: no averaged, descreen or print retry, which serve hard single
+  captures. Its historical-family replays still run every pass. The internal
+  forced-variant constructor uses the same graph.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
   capability. Where a corrected primary's secondaries do not all read at its
@@ -639,13 +641,13 @@ of the frame's clutter competing for its candidate budget.
   batch tries its quad alternatives, its alignment retry and their corrections,
   so a device stream can read a frame the host's single correction misses; a
   batch that reads nothing leaves the host its correction. The current
-  family's batch is recorded in parts: a frame submits its first finder pass
-  and first geometry, then the retry passes and the later geometries only
-  where the batch status shows the device would run them, one more
-  submission and download each, so at most three, besides a cache
-  preparation submitted before a part is recorded on a fresh context or
-  after a failure on it. The next frame submits a needed part with its head
-  until a frame's result shows the head alone would have settled it. The
+  family's batch is recorded in parts: a frame submits its raw finder pass
+  and first geometry, then the later geometries only where the batch status
+  shows the device would run them, one more submission and download, so at
+  most two, besides a cache preparation submitted before a part is recorded
+  on a fresh context or after a failure on it. The next frame submits the
+  later geometries with its head until a frame's result shows they sampled
+  nothing. The
   rule that host and device reach the same outcome binds the single-image
   decode, not the stream. After the first
   frame that replays, a goroutine records the session's other level batches,

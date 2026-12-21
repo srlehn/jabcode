@@ -20,11 +20,12 @@ import (
 // made for it, for as long as it lives: every submission reads and writes the
 // same resident buffers, and only the frame in the ladder changes.
 //
-// A current-family batch is recorded in parts, so that a frame its first
-// finder pass and first geometry settle does not pay for the retry passes and
-// later geometries the device would run with no work; see readParts. Its
-// parts and the misses that choose between them belong to the one caller
-// submitting the replay.
+// A current-family batch is recorded in parts. A stream's frame runs the first,
+// raw finder pass alone, as its host locate does, so every part it submits is a
+// pass head; and a frame its first geometry settles does not pay for the later
+// geometries the device would run with no work; see readParts. Its parts and
+// the misses that choose between them belong to the one caller submitting the
+// replay.
 type gpuLevelReplay struct {
 	ctx            *gpuRouteContext
 	parts          map[gpuBatchPart]*gpuReplayPart
@@ -34,10 +35,9 @@ type gpuLevelReplay struct {
 	variants       []wire.Variant
 	secondVariants []wire.Variant
 	families       FinderFamilySet
-	// passHeadMissed and geometryHeadMissed are set while the last frame needed
-	// the retry passes or the later geometries behind a head, or ran them and
-	// does not show that the head alone would have settled them.
-	passHeadMissed, geometryHeadMissed bool
+	// geometryHeadMissed is set while the last frame needed the later
+	// geometries behind a head.
+	geometryHeadMissed bool
 	// demanded is set once a frame has asked for the recording. Until then it
 	// was only recorded ahead, and gives way to one a frame does ask for.
 	// Guarded by the session's primaryMu.
@@ -87,40 +87,37 @@ func (replay *gpuLevelReplay) splits() bool {
 	return replay.families == FinderFamilyCurrent.Mask() && len(replay.secondVariants) == 0
 }
 
-// firstPart is the part a frame submits first: both heads, less the ones the
-// last frame missed.
+// firstPart is the part a frame submits first: the pass head, with the
+// geometry head unless the last frame missed it.
 func (replay *gpuLevelReplay) firstPart() gpuBatchPart {
 	if !replay.splits() {
 		return gpuBatchPart{}
 	}
-	return gpuBatchPart{passHead: !replay.passHeadMissed, geometryHead: !replay.geometryHeadMissed}
+	return gpuBatchPart{passHead: true, geometryHead: !replay.geometryHeadMissed}
+}
+
+// passes is the set of finder passes the replay's frames run, against which
+// its results are judged weighed.
+func (replay *gpuLevelReplay) passes() uint32 {
+	if replay.splits() {
+		return gpuFinderRawPass
+	}
+	return gpuFinderDiagnosticPassSet
 }
 
 // readParts submits the parts of the batch a frame needs and returns the result
-// of the last. A head's result is the whole batch's only where the device
-// would have run the part it leaves out without work. Otherwise that part
-// follows against the same resident state, one more submission and download,
-// and the next frame submits it with its head. A frame that ran a part with
-// its head gives the head back to the next frame where its result shows the
-// head alone would have settled it, so one hard frame does not cost every
-// later one the part.
-//
-// The retry passes come before the first geometry, so a pass head that missed
-// is submitted again with the passes: the first geometry it read used a quad
-// the passes could still replace.
+// of the last. A geometry head's result is the pass head's only where the
+// device would have run the later geometries without work. Otherwise they
+// follow against the same resident state, one more submission and download,
+// and the next frame submits them with its head. A frame that ran them gives
+// the head back to the next frame where its result shows they sampled
+// nothing, so one hard frame does not cost every later one the part.
 func (replay *gpuLevelReplay) readParts(submit func(gpuBatchPart) ([]byte, error)) ([]byte, error) {
 	part := replay.firstPart()
 	out, err := submit(part)
 	if err != nil {
 		return nil, err
 	}
-	if part.passHead && !gpuBatchPassesSettled(out) {
-		part.passHead = false
-		if out, err = submit(part); err != nil {
-			return nil, err
-		}
-	}
-	replay.passHeadMissed = !part.passHead && !gpuBatchPassHeadSufficed(out)
 	// The geometries change none of the words their verdict reads, so it is
 	// the same on a result that ran them as on the head's.
 	replay.geometryHeadMissed = !gpuBatchGeometriesSettled(out)
@@ -128,27 +125,6 @@ func (replay *gpuLevelReplay) readParts(submit func(gpuBatchPart) ([]byte, error
 		return submit(gpuBatchPart{geometryTail: true})
 	}
 	return out, nil
-}
-
-// gpuBatchPassesSettled reports whether the retry passes after a head's first
-// pass would have run without work. They prepare an image only for a family
-// that has no quad and has not declined, and traverse only for one whose own
-// decision has not stopped its later folds, which a consistent quad and a
-// decline both do. The batch status the result carries is the decision as the
-// first pass left it.
-func gpuBatchPassesSettled(out []byte) bool {
-	decision, ok := gpuBatchDecisionOf(out)
-	return ok && (decision.declined != 0 || decision.have != 0 && decision.consistent != 0)
-}
-
-// gpuBatchPassHeadSufficed reports whether a result the retry passes ran for
-// shows that the first pass alone would have settled them: its quad is
-// consistent and the first pass located it. The decision never replaces a
-// consistent quad, so the first pass left it as the result holds it. A decline
-// is not credited, since the result does not say which pass declined.
-func gpuBatchPassHeadSufficed(out []byte) bool {
-	decision, ok := gpuBatchDecisionOf(out)
-	return ok && decision.have != 0 && decision.consistent != 0 && decision.pass == 0
 }
 
 // gpuBatchGeometriesSettled reports whether the geometries after the first
@@ -164,8 +140,6 @@ func gpuBatchGeometriesSettled(out []byte) bool {
 // it.
 type gpuBatchDecision struct {
 	have, consistent, declined, alternatives uint32
-	// pass is the finder pass that located the quad.
-	pass uint32
 }
 
 func gpuBatchDecisionOf(out []byte) (gpuBatchDecision, bool) {
@@ -180,9 +154,6 @@ func gpuBatchDecisionOf(out []byte) (gpuBatchDecision, bool) {
 		consistent:   word(gpuFinderDecisionConsistent),
 		declined:     word(gpuFinderDecisionDeclined),
 		alternatives: word(gpuFinderDecisionAlternatives),
-		// The batch status carries the decision's diagnostic word in the
-		// place of its mode.
-		pass: word(gpuFinderDecisionMode) & gpuFinderDiagnosticPassMask,
 	}, true
 }
 
@@ -231,9 +202,10 @@ func (replay *gpuLevelReplay) closeRecording() error {
 // geometry. The first call for a level records its batch into reusable
 // recordings unless PrepareLevelReplay already has; every call submits them
 // against the frame ReplaceBase last uploaded and reads the batch they
-// download, which is the whole batch's result. A current-family frame that
-// needs its retry passes or later geometries pays one more submission and
-// download for each, so a call submits at most three parts. Recording a part
+// download. A current-family frame runs the raw finder pass alone, as a
+// stream's host locate does, and its batch is weighed against that pass; one
+// that needs the later geometries pays one more submission and download, so a
+// call submits at most two parts. Recording a part
 // on a fresh context, or after a recording or submission on it failed, first
 // submits the cache preparation of settleReplayCaches. The context it was
 // recorded against stays with the session until Close or a call with other
@@ -278,7 +250,7 @@ func (session *GPUDecodeSession) ReplayLevelBatch(
 		)
 	}
 	batch, _, err := replay.ctx.parseLevelBatch(
-		level, out, variants, secondVariants, families,
+		level, out, variants, secondVariants, families, replay.passes(),
 	)
 	if err != nil {
 		return nil, PrimaryBatch{}, nil, err

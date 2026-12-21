@@ -91,19 +91,18 @@ func openReplayTestSession(t *testing.T, levels int) (*GPUDecodeSession, image.I
 	return session, frame
 }
 
-// TestReplayPartsEndWithTheWholeBatch submits a level's batch in parts, from
-// every state of the two splits, on a frame its heads settle, a blank one that
-// needs the retry passes and two whose bottom-right finder is whitened or
-// dimmed, so that its corner is constructed or sought. Each must end with the
-// whole batch's result, byte for byte, and the frames must between them take
-// the paths that settle and the one that needs the passes.
+// TestReplayPartsEndWithThePassHead submits a level's batch in parts, from
+// either state of the geometry split, on a frame its heads settle, a blank one
+// and two whose bottom-right finder is whitened or dimmed, so that its corner
+// is constructed or sought. A stream's frame runs the raw pass alone, so each
+// must end with the result of the pass head with every geometry, byte for
+// byte, and the frames must between them take both first parts.
 //
 // A geometry tail does work only beside a constructed corner with ranked
 // alternatives, which no drawn frame gives once the local seek has run, so
-// the tail is also submitted after every head whose passes settled: running
-// the later geometries on the head's state must leave the whole batch's
-// result as well.
-func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
+// the tail is also submitted after every head: running the later geometries on
+// the head's state must leave the same result as well.
+func TestReplayPartsEndWithThePassHead(t *testing.T) {
 	session, frame := openReplayTestSession(t, 1)
 	ink := image.Rectangle{Min: frame.Bounds().Max, Max: frame.Bounds().Min}
 	for y := frame.Bounds().Min.Y; y < frame.Bounds().Max.Y; y++ {
@@ -149,10 +148,10 @@ func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
 			session.leave()
 			t.Fatalf("%s: record: %v", test.name, err)
 		}
-		whole, err := workspace.submitReplayPart(replay, gpuBatchPart{})
+		whole, err := workspace.submitReplayPart(replay, gpuBatchPart{passHead: true})
 		if err != nil {
 			session.leave()
-			t.Fatalf("%s: whole batch: %v", test.name, err)
+			t.Fatalf("%s: pass head: %v", test.name, err)
 		}
 		whole = bytes.Clone(whole)
 		check := func(path string, out []byte, err error) {
@@ -170,8 +169,8 @@ func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
 					test.name, path, at/4)
 			}
 		}
-		for _, missed := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
-			replay.passHeadMissed, replay.geometryHeadMissed = missed[0], missed[1]
+		for _, missed := range []bool{false, true} {
+			replay.geometryHeadMissed = missed
 			var parts []string
 			out, err := replay.readParts(func(part gpuBatchPart) ([]byte, error) {
 				parts = append(parts, part.String())
@@ -181,23 +180,16 @@ func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
 			paths[path] = true
 			check(path, out, err)
 		}
-		for _, head := range []gpuBatchPart{
-			{passHead: true, geometryHead: true}, {geometryHead: true},
-		} {
-			out, err := workspace.submitReplayPart(replay, head)
-			if err != nil {
-				t.Errorf("%s: %s: %v", test.name, head, err)
-				continue
-			}
-			if head.passHead && !gpuBatchPassesSettled(out) {
-				continue
-			}
-			out, err = workspace.submitReplayPart(replay, gpuBatchPart{geometryTail: true})
+		head := gpuBatchPart{passHead: true, geometryHead: true}
+		if _, err := workspace.submitReplayPart(replay, head); err != nil {
+			t.Errorf("%s: %s: %v", test.name, head, err)
+		} else {
+			out, err := workspace.submitReplayPart(replay, gpuBatchPart{geometryTail: true})
 			check(head.String()+",geometry-tail", out, err)
 		}
 		session.leave()
 	}
-	for _, path := range []string{"heads", "heads,geometry-head"} {
+	for _, path := range []string{"heads", "pass-head"} {
 		if !paths[path] {
 			t.Errorf("no frame took %s, only %v", path, slices.Sorted(maps.Keys(paths)))
 		}
@@ -205,12 +197,12 @@ func TestReplayPartsEndWithTheWholeBatch(t *testing.T) {
 }
 
 // TestReplayPartsGiveTheHeadBack walks one level's replay through frames whose
-// heads miss and settle, on results built by hand. The frame after a miss runs
-// the part with its head, and the frame after one whose result shows the head
-// alone would have settled it tries the head again. A decline does not say
-// which pass made it, so it gives nothing back.
+// geometry heads miss and settle, on results built by hand. Every frame runs
+// the raw pass alone. The frame after a miss runs the later geometries with its
+// head, and the frame after one whose result shows they sampled nothing tries
+// the head again.
 func TestReplayPartsGiveTheHeadBack(t *testing.T) {
-	type decision struct{ have, consistent, declined, alternatives, pass uint32 }
+	type decision struct{ have, consistent, declined, alternatives uint32 }
 	result := func(d decision) []byte {
 		out := make([]byte, (gpuPrimaryResultBatchStatus+gpuPrimaryBatchStateWords)*4)
 		put := func(index int, value uint32) {
@@ -220,41 +212,29 @@ func TestReplayPartsGiveTheHeadBack(t *testing.T) {
 		put(gpuFinderDecisionConsistent, d.consistent)
 		put(gpuFinderDecisionDeclined, d.declined)
 		put(gpuFinderDecisionAlternatives, d.alternatives)
-		put(gpuFinderDecisionMode, d.pass)
 		return out
 	}
-	// A scene is the decision as the first pass leaves it and as all the
-	// passes leave it.
-	type scene struct{ head, passes decision }
-	laterPass := scene{decision{have: 1}, decision{have: 1, consistent: 1, pass: 1}}
-	declined := scene{decision{declined: 1}, decision{declined: 1}}
-	firstPass := scene{decision{have: 1, consistent: 1}, decision{have: 1, consistent: 1}}
-	constructed := decision{have: 1, consistent: 1, alternatives: 2}
-	alternatives := scene{constructed, constructed}
+	declined := decision{declined: 1}
+	settled := decision{have: 1, consistent: 1}
+	alternatives := decision{have: 1, consistent: 1, alternatives: 2}
 	replay := &gpuLevelReplay{families: FinderFamilyCurrent.Mask()}
 	for i, frame := range []struct {
-		scene
+		head decision
 		want string
 	}{
-		{laterPass, "heads,geometry-head"},
-		{declined, "geometry-head"},
-		{firstPass, "geometry-head"},
-		{firstPass, "heads"},
+		{settled, "heads"},
+		{declined, "heads"},
 		{alternatives, "heads,geometry-tail"},
 		{alternatives, "pass-head"},
-		{firstPass, "pass-head"},
-		{firstPass, "heads"},
+		{settled, "pass-head"},
+		{settled, "heads"},
 	} {
 		var parts []string
 		var last []byte
 		if _, err := replay.readParts(func(part gpuBatchPart) ([]byte, error) {
 			parts = append(parts, part.String())
-			switch {
-			case part.geometryTail:
-			case part.passHead:
+			if !part.geometryTail {
 				last = result(frame.head)
-			default:
-				last = result(frame.passes)
 			}
 			return last, nil
 		}); err != nil {
@@ -469,9 +449,10 @@ func failReplaySeals(t *testing.T, session *GPUDecodeSession, failures int) *int
 }
 
 // TestReplayTakesBackMemoryForALaterPart runs out of memory in the middle of a
-// frame: its first part is recorded, and the retry passes it turns out to need
-// are not. One failure has to take back the level recorded ahead and end with
-// the whole batch's result. A second one has to reach the caller, which reads
+// stream: the replay's heads are recorded, and the part the next frame turns
+// out to need, the pass head with every geometry after the last frame missed
+// its geometry head, is not. One failure has to take back the level recorded
+// ahead and end with that part's result. A second one has to reach the caller, which reads
 // the level on its CPU route, and leave no recording and no pinned context
 // behind. Nothing is left to give back then, so the next failure is not
 // retried, and the first frame the device has room for reads as before.
@@ -503,6 +484,7 @@ func TestReplayTakesBackMemoryForALaterPart(t *testing.T) {
 			if err := session.PrepareLevelReplay(1, variants, nil, families, IntensiveDetect); err != nil {
 				t.Fatalf("prepare level 1: %v", err)
 			}
+			session.replays[key(0)].geometryHeadMissed = true
 
 			seals := failReplaySeals(t, session, test.failures)
 			_, err = read(blank)
@@ -517,17 +499,17 @@ func TestReplayTakesBackMemoryForALaterPart(t *testing.T) {
 					t.Fatalf("read with the memory given back: %v", err)
 				}
 				replay := session.replays[key(0)]
-				part := replay.parts[gpuBatchPart{geometryHead: true}]
+				part := replay.parts[gpuBatchPart{passHead: true}]
 				if part == nil {
-					t.Fatal("the blank frame did not need the retry passes")
+					t.Fatal("the blank frame did not take the pass head with every geometry")
 				}
 				got := bytes.Clone(part.out)
-				whole, err := session.workspace.submitReplayPart(replay, gpuBatchPart{})
+				again, err := session.workspace.submitReplayPart(replay, gpuBatchPart{passHead: true})
 				if err != nil {
-					t.Fatalf("whole batch: %v", err)
+					t.Fatalf("pass head: %v", err)
 				}
-				if !bytes.Equal(got, whole) {
-					t.Fatal("the part recorded again ends with a result unlike the whole batch's")
+				if !bytes.Equal(got, again) {
+					t.Fatal("the part recorded again ends with a result unlike its own")
 				}
 			} else {
 				outOfMemory := func(err error) {
@@ -569,7 +551,7 @@ func TestReplayTakesBackMemoryForALaterPart(t *testing.T) {
 // TestReplayTailRecordedAgainContinuesFromItsHead runs out of memory while the
 // geometry tail is recorded, after its head ran. Recording it again clears the
 // payload caches in between, and the tail still has to continue from what the
-// head left on the device and end with the whole batch's result.
+// head left on the device and end with the pass head's result.
 func TestReplayTailRecordedAgainContinuesFromItsHead(t *testing.T) {
 	session, _ := openReplayTestSession(t, 2)
 	variants := []wire.Variant{wire.ISO23634}
@@ -588,14 +570,13 @@ func TestReplayTailRecordedAgainContinuesFromItsHead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("record level 0: %v", err)
 	}
-	whole, err := workspace.submitReplayPart(replay, gpuBatchPart{})
+	whole, err := workspace.submitReplayPart(replay, gpuBatchPart{passHead: true})
 	if err != nil {
-		t.Fatalf("whole batch: %v", err)
+		t.Fatalf("pass head: %v", err)
 	}
 	whole = bytes.Clone(whole)
-	head, err := workspace.submitReplayPart(replay, gpuBatchPart{passHead: true, geometryHead: true})
-	if err != nil || !gpuBatchPassesSettled(head) {
-		t.Fatalf("the head did not settle its passes: %v", err)
+	if _, err := workspace.submitReplayPart(replay, gpuBatchPart{passHead: true, geometryHead: true}); err != nil {
+		t.Fatalf("heads: %v", err)
 	}
 
 	seals := failReplaySeals(t, session, 1)
@@ -608,6 +589,6 @@ func TestReplayTailRecordedAgainContinuesFromItsHead(t *testing.T) {
 			*seals, session.replays[gpuReplayKey{level: 1, families: families}] == nil)
 	}
 	if !bytes.Equal(out, whole) {
-		t.Fatal("the tail recorded again ends with a result unlike the whole batch's")
+		t.Fatal("the tail recorded again ends with a result unlike the pass head's")
 	}
 }

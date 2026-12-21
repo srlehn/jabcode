@@ -53,6 +53,7 @@ const (
 	gpuFinderDiagnosticAdmittedShift    = 16
 	gpuFinderDiagnosticLocatedShift     = 24
 	gpuFinderDiagnosticPassSet          = (1 << maxFinderPreparedPasses) - 1
+	gpuFinderRawPass                    = 1 << 0
 	gpuFinderDiagnosticAdmittedMask     = gpuFinderDiagnosticPassSet << gpuFinderDiagnosticAdmittedShift
 	gpuFinderDiagnosticLocatedMask      = gpuFinderDiagnosticPassSet << gpuFinderDiagnosticLocatedShift
 	gpuFinderDiagnosticGeometryMask     = gpuFinderDiagnosticGeometrySeen |

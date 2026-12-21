@@ -35,7 +35,7 @@ func grainedCode(t *testing.T, grain float64) *image.NRGBA {
 	return img
 }
 
-func ladderPasses(t *testing.T, img image.Image, skip bool) []string {
+func ladderPasses(t *testing.T, img image.Image, rawOnly bool) []string {
 	t.Helper()
 	bm := core.BitmapFromImage(img)
 	BalanceRGB(bm)
@@ -43,7 +43,7 @@ func ladderPasses(t *testing.T, img image.Image, skip bool) []string {
 	if !ok {
 		t.Fatal("binarization failed")
 	}
-	d := &PrimaryDetector{BM: bm, Ch: ch, Mode: IntensiveDetect, SkipPrintPasses: skip}
+	d := &PrimaryDetector{BM: bm, Ch: ch, Mode: IntensiveDetect, RawPassOnly: rawOnly}
 	d.LocateFinderFamilies(FinderFamilyCurrent.Mask())
 	var labels []string
 	for _, pass := range d.Stats.Passes {
@@ -52,20 +52,19 @@ func ladderPasses(t *testing.T, img image.Image, skip bool) []string {
 	return labels
 }
 
-// A ladder that skips the print passes runs every other pass it ran before,
-// the descreen passes included, and stops where the print binarizations would
-// start.
-func TestSkipPrintPassesEndsTheLadderBeforeThePrintBinarizations(t *testing.T) {
+// A ladder limited to the raw pass runs it as the full ladder does and stops
+// there, before the averaged, descreen and print retries.
+func TestRawPassOnlyEndsTheLadderAfterTheRawPass(t *testing.T) {
 	// Grain this heavy leaves finder-like runs and no confirmed pattern on any
-	// pass, so the full ladder walks through descreen into the print passes.
+	// pass, so the full ladder walks through every retry.
 	img := grainedCode(t, 0.6)
-	isPrint := func(label string) bool { return strings.HasPrefix(label, "print") }
-	full, skipped := ladderPasses(t, img, false), ladderPasses(t, img, true)
-	first := slices.IndexFunc(full, isPrint)
-	if first < 0 {
-		t.Fatalf("the full ladder ran no print pass: %q", full)
+	full, raw := ladderPasses(t, img, false), ladderPasses(t, img, true)
+	for _, kind := range []string{"avg-RGB", "descreen", "print"} {
+		if !slices.ContainsFunc(full, func(label string) bool { return strings.HasPrefix(label, kind) }) {
+			t.Fatalf("the full ladder ran no %s pass: %q", kind, full)
+		}
 	}
-	if !slices.Equal(skipped, full[:first]) {
-		t.Errorf("ladder without print passes = %q, want %q", skipped, full[:first])
+	if !slices.Equal(raw, full[:1]) || full[0] != "raw" {
+		t.Errorf("raw-only ladder = %q, want %q", raw, full[:1])
 	}
 }

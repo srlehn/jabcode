@@ -10,28 +10,43 @@ import "testing"
 // pitch, descreen and print retries, so every way of covering less than the
 // whole graph has to read as unweighed.
 func TestWeighedEveryPassCoversTheRetryGraph(t *testing.T) {
-	const every = uint32(gpuFinderDiagnosticPassSet)
-	cases := []struct {
-		name  string
-		state gpuPrimaryBatchState
-		want  bool
-	}{
-		{"every pass admitted", gpuPrimaryBatchState{Admitted: every}, true},
+	testWeighed(t, gpuFinderDiagnosticPassSet, []weighedCase{
+		{
+			"partial admission without consistency",
+			gpuPrimaryBatchState{Admitted: gpuFinderDiagnosticPassSet >> 1},
+			false,
+		},
+		{"first pass alone", gpuPrimaryBatchState{Admitted: 1}, false},
+	})
+}
+
+// TestWeighedRawPassCoversAStreamReplay pins the same verdict for a stream's
+// replay, which runs the raw pass alone: that pass is its whole graph.
+func TestWeighedRawPassCoversAStreamReplay(t *testing.T) {
+	testWeighed(t, gpuFinderRawPass, nil)
+}
+
+type weighedCase struct {
+	name  string
+	state gpuPrimaryBatchState
+	want  bool
+}
+
+// testWeighed checks the cases every pass set shares, and extra, against
+// passes.
+func testWeighed(t *testing.T, passes uint32, extra []weighedCase) {
+	t.Helper()
+	cases := append([]weighedCase{
+		{"every asked pass admitted", gpuPrimaryBatchState{Admitted: passes}, true},
 		{
 			"early consistent suppression",
 			gpuPrimaryBatchState{Consistent: true, Admitted: 1},
 			true,
 		},
-		{
-			"partial admission without consistency",
-			gpuPrimaryBatchState{Admitted: every >> 1},
-			false,
-		},
-		{"first pass alone", gpuPrimaryBatchState{Admitted: 1}, false},
 		{"nothing admitted", gpuPrimaryBatchState{}, false},
 		{
 			"decline outranks a complete graph",
-			gpuPrimaryBatchState{Admitted: every, Decline: gpuFinderDeclineFoldDropped},
+			gpuPrimaryBatchState{Admitted: passes, Decline: gpuFinderDeclineFoldDropped},
 			false,
 		},
 		{
@@ -41,7 +56,7 @@ func TestWeighedEveryPassCoversTheRetryGraph(t *testing.T) {
 		},
 		{
 			"unsupported slots leave the locate work",
-			gpuPrimaryBatchState{Admitted: every, Unsupported: 1},
+			gpuPrimaryBatchState{Admitted: passes, Unsupported: 1},
 			false,
 		},
 		{
@@ -49,11 +64,11 @@ func TestWeighedEveryPassCoversTheRetryGraph(t *testing.T) {
 			gpuPrimaryBatchState{Consistent: true, Admitted: 1, Unsupported: 2},
 			false,
 		},
-	}
+	}, extra...)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.state.weighedEveryPass(); got != tc.want {
-				t.Fatalf("weighedEveryPass(%+v) = %v, want %v", tc.state, got, tc.want)
+			if got := tc.state.weighed(passes); got != tc.want {
+				t.Fatalf("weighed(%+v, %#x) = %v, want %v", tc.state, passes, got, tc.want)
 			}
 		})
 	}

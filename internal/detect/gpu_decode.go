@@ -1721,7 +1721,7 @@ func newGPUHistoricalPass(
 	}
 	for _, level := range workspace.pyramidLevelsCoarseFirst() {
 		entry := prepared[level]
-		if !entry.state.weighedEveryPass() {
+		if !entry.state.weighed(gpuFinderDiagnosticPassSet) {
 			continue
 		}
 		pass.order = append(pass.order, level)
@@ -2160,7 +2160,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 		var once sync.Once
 		return prepared.detector, PrimaryBatch{
 			Attempts: prepared.attempts,
-			Weighed:  prepared.state.weighedEveryPass(),
+			Weighed:  prepared.state.weighed(gpuFinderDiagnosticPassSet),
 		}, diag, func() {
 			once.Do(func() {
 				workspace.contexts.release(prepared.ctx)
@@ -2212,7 +2212,7 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 	if err != nil {
 		return nil, batch, diag, nil, err
 	}
-	batch, state, err := ctx.parseLevelBatch(level, out, variants, secondVariants, families)
+	batch, state, err := ctx.parseLevelBatch(level, out, variants, secondVariants, families, gpuFinderDiagnosticPassSet)
 	if err != nil {
 		return nil, batch, diag, nil, err
 	}
@@ -2280,14 +2280,17 @@ func (session *GPUDecodeSession) decodeLevelBatch(
 }
 
 // parseLevelBatch reads one level's result batch, as the fold left it, into
-// each family's verdict. The zero state has weighed nothing, which is what a
-// batch that did no current work reports for that family.
+// each family's verdict, the current family judged weighed against passes, the
+// finder passes the batch was recorded to run. The zero state has weighed
+// nothing, which is what a batch that did no current work reports for that
+// family.
 func (ctx *gpuRouteContext) parseLevelBatch(
 	level int,
 	out []byte,
 	variants []wire.Variant,
 	secondVariants []wire.Variant,
 	families FinderFamilySet,
+	passes uint32,
 ) (PrimaryBatch, gpuPrimaryBatchState, error) {
 	var batch PrimaryBatch
 	var state gpuPrimaryBatchState
@@ -2303,7 +2306,7 @@ func (ctx *gpuRouteContext) parseLevelBatch(
 				level, state.Decline,
 			)
 		}
-		batch.Weighed = state.weighedEveryPass()
+		batch.Weighed = state.weighed(passes)
 		if state.Have {
 			batch.Hypotheses = 1 + state.Alternatives
 		}

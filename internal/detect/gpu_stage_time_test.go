@@ -89,12 +89,11 @@ func TestGPUBatchesReportTheirStages(t *testing.T) {
 		t.Fatalf("an ordinary read reported stages: %+v", got)
 	}
 	got := run(true)
-	// The blank frame locates nothing, so the current replay's heads are
-	// followed by the retry passes.
+	// The blank frame locates nothing, and a stream's replay runs the raw pass
+	// alone, so the current replay submits its heads and nothing after them.
 	want := map[string]string{
-		"replay level=0 part=heads families=1":         "binarize",
-		"replay level=0 part=geometry-head families=1": "binarize",
-		"pyramid level=0 families=1":                   "binarize",
+		"replay level=0 part=heads families=1": "binarize",
+		"pyramid level=0 families=1":           "binarize",
 	}
 	if len(historical) == 0 {
 		want["level families=1"] = "reset"

@@ -116,17 +116,17 @@ func gpuPrimaryResultShaderSource() string {
 	) + primaryResultWGSL
 }
 
-// weighedEveryPass reports whether the batch actually covered the prepared-pass
-// retry graph: either every pass was admitted, or an earlier one produced a
-// consistent selection and legitimately suppressed the rest. A batch that
-// covered less has not weighed the family, so a caller must not treat its
-// silence as a verdict.
-func (state gpuPrimaryBatchState) weighedEveryPass() bool {
+// weighed reports whether the batch actually covered the passes its caller
+// asked for, passes as a set of pass bits: either every one was admitted, or
+// an earlier one produced a consistent selection and legitimately suppressed
+// the rest. A batch that covered less has not weighed the family, so a caller
+// must not treat its silence as a verdict.
+func (state gpuPrimaryBatchState) weighed(passes uint32) bool {
 	// An unsupported slot is geometry this build cannot interpret, not a
 	// family this build has rejected, so it leaves the level's own locate
 	// with work to do however completely the pass graph ran.
 	return state.Decline == 0 && state.Unsupported == 0 &&
-		(state.Consistent || state.Admitted == uint32(gpuFinderDiagnosticPassSet))
+		(state.Consistent || state.Admitted == passes)
 }
 
 type gpuPrimaryBatchState struct {
