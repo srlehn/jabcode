@@ -78,6 +78,12 @@ is deliberately small:
   retained search and content state before an unrelated sequence. It is safe
   for concurrent use: concurrent calls decode in parallel, frames are
   numbered as their calls begin, and results complete in any order.
+  `SetDecodeRoute` selects `DecodeAuto` (the default), `DecodeGPU`, or
+  `DecodeCPU` per stream and clears retained state when the route changes.
+  `DecodeGPU` bypasses the automatic frame-size crossover, uses the resident
+  device batches for search and correction, and surfaces an unavailable
+  device route through `ErrGPUUnavailable`. Docked symbols requiring a host
+  walk remain partial on this route.
   `LastReadOnGPU` says whether the GPU read the frame that completed last,
   until a per-frame report replaces it.
 

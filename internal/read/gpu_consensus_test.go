@@ -165,4 +165,11 @@ func TestUnweighedDeviceBatchPreservesPartial(t *testing.T) {
 	if f.work.secondaryReads != 2 {
 		t.Errorf("%d secondary reads, want one per docked symbol", f.work.secondaryReads)
 	}
+
+	var deviceWork streamWork
+	deviceOnly := streamDeviceRead{unjudged: family, deviceOnly: true}
+	if !deviceOnly.readCurrentBatch(d, batch, capabilities, &deviceWork) || deviceOnly.data != nil ||
+		deviceOnly.docked == nil || len(deviceOnly.docked.parts()) != 1 || deviceWork.secondaryReads != 0 {
+		t.Fatalf("forced GPU did not keep just the device-corrected primary: %+v, %d host reads", deviceOnly, deviceWork.secondaryReads)
+	}
 }

@@ -258,6 +258,7 @@ func mergeDockedAttempts(attempts []dockedAttempt) (merged dockedAttempt, ok boo
 // dockedBatch is what the host's reading of docked secondaries found and cost
 // over all attempts of one device batch.
 type dockedBatch struct {
+	deviceOnly   bool // preserve what the resident batch read without host pixel access
 	incomplete   []dockedAttempt
 	contradicted bool // attempts gave whole messages that contradict each other
 	tried        int  // secondaries, those of complete and discarded attempts too

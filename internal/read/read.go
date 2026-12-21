@@ -1517,6 +1517,11 @@ func decodeGPUPrimaryMessageAttemptTraced(
 			evidence: attempt.Result.Evidence,
 		}, true
 	}
+	if docked != nil && docked.deviceOnly && symbol.Meta.DockedPosition != 0 {
+		tree := newDockedTree(symbol)
+		docked.incomplete = append(docked.incomplete, dockedAttempt{tree: tree, attempt: attempt})
+		return gpuPrimaryMessageCandidate{}, false
+	}
 	// The device queue gave this historical tree up at a symbol that did not
 	// read. A BSI symbol describes itself, so the host can go on from the
 	// corrected primary. A pre-v2.0 C one is described in its host's stream, which

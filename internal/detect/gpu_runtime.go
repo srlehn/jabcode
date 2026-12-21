@@ -40,6 +40,10 @@ func (cache *gpuDeviceCache) deviceFor(width, height int) (*vulki.Device, error)
 	if !automaticGPUWorkload(width, height) {
 		return nil, nil
 	}
+	return cache.discover()
+}
+
+func (cache *gpuDeviceCache) discover() (*vulki.Device, error) {
 	if cache == nil {
 		return nil, fmt.Errorf("jabcode: automatic GPU device cache is unavailable")
 	}

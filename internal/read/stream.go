@@ -1,6 +1,7 @@
 package read
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"sync"
@@ -63,17 +64,18 @@ type Stream struct {
 	mu            sync.Mutex
 	capabilities  wire.Capabilities // zero selects every decoder compiled into this build
 	forced        bool              // capabilities is an explicit internal oracle selection
-	routeCursor   uint8             // next irreducible wire interpretation in deterministic order
-	routeFailures uint8             // consecutive corrections spent on the selected route
-	ring          []streamPrior     // remembered hypotheses, most recent first
-	pending       []streamHyp       // untried hypotheses carried across frames, FIFO
-	group         evidenceGroup     // fixed-anchor content evidence, separate from the search ring
-	ownCorrecting int               // frames correcting their own observation the group also holds
-	gen           uint64            // frames begun, monotonic: a frame's number
-	enlargedGen   uint64            // generation that last spent the enlarged attempt, 0 for none
-	epoch         uint64            // advanced by Reset; a frame begun before it no longer writes
-	writes        uint64            // writes to the shared state, frames begun included
-	work          streamWork        // work counters of the frame that completed last
+	decodeRoute   DecodeRoute
+	routeCursor   uint8         // next irreducible wire interpretation in deterministic order
+	routeFailures uint8         // consecutive corrections spent on the selected route
+	ring          []streamPrior // remembered hypotheses, most recent first
+	pending       []streamHyp   // untried hypotheses carried across frames, FIFO
+	group         evidenceGroup // fixed-anchor content evidence, separate from the search ring
+	ownCorrecting int           // frames correcting their own observation the group also holds
+	gen           uint64        // frames begun, monotonic: a frame's number
+	enlargedGen   uint64        // generation that last spent the enlarged attempt, 0 for none
+	epoch         uint64        // advanced by Reset; a frame begun before it no longer writes
+	writes        uint64        // writes to the shared state, frames begun included
+	work          streamWork    // work counters of the frame that completed last
 	gpuSession    *detect.GPUDecodeSession
 	gpuWidth      int
 	gpuHeight     int
@@ -96,6 +98,7 @@ type streamFrame struct {
 	writes    uint64 // the stream's writes this frame made
 	work      streamWork
 	readOnGPU bool
+	route     DecodeRoute
 	banked    bool
 	// ownCorrecting is set while the frame corrects its own observation
 	// after banking it in the evidence group, counted in the stream's
@@ -111,6 +114,7 @@ type streamFrame struct {
 	gpuDetached uint64
 	base        *core.Bitmap
 	noGPU       bool
+	gpuErr      error
 
 	// levels are the frame's scales, nil for a frame of one scale. dockedSide is the shorter
 	// side of the canvas the frame's secondaries were read on where that was
@@ -308,6 +312,14 @@ func NewStreamOnly(variant wire.Variant) *Stream {
 // but write nothing back.
 func (s *Stream) Reset() {
 	s.mu.Lock()
+	session := s.resetLocked()
+	s.mu.Unlock()
+	if session != nil {
+		_ = session.Close()
+	}
+}
+
+func (s *Stream) resetLocked() *detect.GPUDecodeSession {
 	session := s.detachGPULocked()
 	if !s.forced {
 		s.capabilities = 0
@@ -316,11 +328,8 @@ func (s *Stream) Reset() {
 	s.ring, s.pending, s.group, s.ownCorrecting = nil, nil, evidenceGroup{}, 0
 	s.gen, s.enlargedGen, s.work = 0, 0, streamWork{}
 	s.epoch++
-	s.mu.Unlock()
 	s.readOnGPU.Store(false)
-	if session != nil {
-		_ = session.Close()
-	}
+	return session
 }
 
 // Close releases the optional resident GPU workspace. The zero Stream remains
@@ -410,7 +419,7 @@ func (f *streamFrame) deviceRead(img image.Image, p *pyramid, hyp streamHyp,
 // again. A frame begun before the last Reset finishes on the host: the
 // session it would open or replace belongs to the new sequence.
 func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSession {
-	if f.noGPU {
+	if f.noGPU || f.route == DecodeCPU {
 		return nil
 	}
 	levels := 1
@@ -422,10 +431,12 @@ func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSess
 	if s.epoch != f.epoch {
 		s.mu.Unlock()
 		f.noGPU = true
+		f.noteGPUReplayError(errStreamReset)
 		return nil
 	}
 	if s.gpuHeld {
 		s.mu.Unlock()
+		f.noteGPUReplayError(errStreamGPUBusy)
 		return nil
 	}
 	// A live session is refreshed rather than reacquired, so the acquisition
@@ -439,6 +450,7 @@ func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSess
 			_ = session.Close()
 		}
 		f.noGPU = true
+		f.noteGPUReplayError(errStreamGPUDisabled)
 		return nil
 	}
 	s.gpuHeld = true
@@ -465,8 +477,14 @@ func (f *streamFrame) takeGPU(img image.Image, p *pyramid) *detect.GPUDecodeSess
 			// would wait on this stream.
 			_ = session.Close()
 		}
-		if fresh, err := detect.NewAutomaticGPUDecodeSession(base, levels); err == nil {
+		open := detect.NewAutomaticGPUDecodeSession
+		if f.route == DecodeGPU {
+			open = detect.NewRequiredGPUDecodeSession
+		}
+		if fresh, err := open(base, levels); err == nil {
 			f.gpu = fresh
+		} else {
+			f.noteGPUReplayError(err)
 		}
 	}
 	s.mu.Lock()
@@ -669,6 +687,7 @@ func (f *streamFrame) begin() wire.Capabilities {
 	s.gen++
 	s.writes++
 	f.gen, f.epoch, f.writes = s.gen, s.epoch, 1
+	f.route = s.decodeRoute
 	return s.capabilitySet()
 }
 
@@ -690,6 +709,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	}
 	capabilities := f.begin()
 	defer f.finish()
+	requiredGPU := f.route == DecodeGPU
 	wantedFinders := streamFinderFamilies(capabilities)
 	if wantedFinders == 0 {
 		return nil, errDecodeFailed
@@ -770,7 +790,13 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 				// device's canvas, and only the missing ones are read on.
 				f.work.correctionChains++
 				f.work.deviceDocked++
-				data, ok := f.finishDocked(frame, image.Pt(lb.Dx(), lb.Dy()), read.docked, false)
+				var data *Message
+				var ok bool
+				if requiredGPU {
+					f.parts = read.docked.parts()
+				} else {
+					data, ok = f.finishDocked(frame, image.Pt(lb.Dx(), lb.Dy()), read.docked, false)
+				}
 				if !ok && f.parts == nil {
 					return nil, false
 				}
@@ -784,6 +810,8 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 				return data, ok
 			}
 			switch {
+			case requiredGPU:
+				return nil, false
 			case read.sampled:
 				before := f.work.correctionChains
 				data, rf, ok := f.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
@@ -803,6 +831,9 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 			default:
 				wanted = read.unjudged
 			}
+		}
+		if requiredGPU {
+			return nil, false
 		}
 		// A batch that failed on the device spent no host correction, so a
 		// host locate that finds nothing leaves the frame its other scans.
@@ -841,7 +872,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		f.work.replayAttempts++
 		hyp := streamHyp{side: r.side}
 		frame := canvas(hyp)
-		if r.f.located && r.src == src {
+		if !requiredGPU && r.f.located && r.src == src {
 			if data, ok := f.replayQuad(frame(), hypothesisBounds(src, p, hyp), r, capabilities); ok {
 				return data, nil
 			}
@@ -851,6 +882,9 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		}
 		if data, ok := scan(hyp, frame); ok {
 			return data, nil
+		}
+		if f.gpuErr != nil && requiredGPU {
+			return nil, f.gpuErr
 		}
 		if f.work.correctionChains >= 1 {
 			return nil, f.undecoded.err()
@@ -863,6 +897,9 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	if data, ok := attempt(streamHyp{side: coarsestSide(p, min(src.X, src.Y))}); ok {
 		return data, nil
 	}
+	if f.gpuErr != nil && requiredGPU {
+		return nil, f.gpuErr
+	}
 	if f.work.correctionChains >= 1 {
 		return nil, f.undecoded.err()
 	}
@@ -871,7 +908,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	// hypotheses first, then a fresh probe of the coarse level. Whatever the
 	// budget cannot try now waits for the following frames. Concurrent frames
 	// take different carried hypotheses, so they search side by side.
-	scanned := func(hyp streamHyp) bool { return tried[keyOf(hyp)] }
+	scanned := func(hyp streamHyp) bool { return tried[keyOf(hyp)] || requiredGPU && hyp.enlarged }
 	if hyp, ok := f.nextPending(p, min(src.X, src.Y), scanned); ok {
 		if hyp.enlarged {
 			f.work.enlargedAttempts++
@@ -883,19 +920,23 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		}
 	}
 
+	if f.gpuErr != nil && requiredGPU {
+		return nil, f.gpuErr
+	}
 	return nil, f.undecoded.err()
 }
 
 // streamDeviceRead is what one batched device read of a level answers for a
 // stream frame, with every quad in that level's coordinates.
 type streamDeviceRead struct {
-	data     *Message
-	f        finding // the decoded quad
-	attempt  detect.PrimaryBatchAttempt
-	family   detect.FinderFamily
-	sampled  bool                   // attempt is a symbol the device sampled and could not read
-	docked   *dockedTree            // a primary the device corrected, with those of its secondaries that read
-	unjudged detect.FinderFamilySet // wanted families the device gave no verdict on
+	data       *Message
+	f          finding // the decoded quad
+	attempt    detect.PrimaryBatchAttempt
+	family     detect.FinderFamily
+	sampled    bool                   // attempt is a symbol the device sampled and could not read
+	docked     *dockedTree            // a primary the device corrected, with those of its secondaries that read
+	unjudged   detect.FinderFamilySet // wanted families the device gave no verdict on
+	deviceOnly bool
 }
 
 // readDevice reads one retained level on the replayed device batch: locate,
@@ -909,6 +950,7 @@ type streamDeviceRead struct {
 func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 	wanted detect.FinderFamilySet, capabilities wire.Capabilities) (read streamDeviceRead) {
 	read.unjudged = wanted
+	read.deviceOnly = f.route == DecodeGPU
 	if wanted.Has(detect.FinderFamilyCurrent) {
 		current, count := currentObservationVariants(capabilities)
 		d, batch, _, err := session.ReplayLevelBatch(
@@ -917,7 +959,12 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 		if err == nil {
 			f.work.deviceReplays++
 		}
-		if err != nil || d == nil || read.readCurrentBatch(d, batch, capabilities, &f.work) {
+		f.noteGPUReplayError(err)
+		if err != nil || d == nil {
+			return read
+		}
+		if read.readCurrentBatch(d, batch, capabilities, &f.work) &&
+			(!read.deviceOnly || read.data != nil || read.docked != nil) {
 			return read
 		}
 	}
@@ -929,10 +976,11 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 		level, nil, historical[:count], detect.FinderFamilyBSI.Mask(), detect.IntensiveDetect,
 	)
 	if err != nil || d == nil {
+		f.noteGPUReplayError(err)
 		return read
 	}
 	f.work.deviceReplays++
-	var docked dockedBatch
+	docked := dockedBatch{deviceOnly: read.deviceOnly}
 	data, _, _, tried := decodeGPUSecondFamilyBatch(d, batch, wanted, &read.f, capabilities, &docked)
 	f.work.secondaryReads += docked.tried
 	if tried {
@@ -941,13 +989,19 @@ func (f *streamFrame) readDevice(session *detect.GPUDecodeSession, level int,
 	return read
 }
 
+func (f *streamFrame) noteGPUReplayError(err error) {
+	if err != nil && f.route == DecodeGPU {
+		f.gpuErr = fmt.Errorf("%w: %w", ErrGPUUnavailable, err)
+	}
+}
+
 // readCurrentBatch reports whether the level can stop before the historical
 // batch. A corrected primary can finish or preserve a partial even with
 // incomplete scan coverage. Without a usable read, the host locates again.
 func (read *streamDeviceRead) readCurrentBatch(
 	d *detect.PrimaryDetector, batch detect.PrimaryBatch, capabilities wire.Capabilities, work *streamWork,
 ) (stop bool) {
-	var docked dockedBatch
+	docked := dockedBatch{deviceOnly: read.deviceOnly}
 	data, _, _, _ := decodeGPUPrimaryBatchTraced(
 		d, batch.Attempts, batch.Weighed, &read.f, capabilities, detect.FinderFamilyCurrent, nil, &docked,
 	)

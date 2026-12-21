@@ -60,6 +60,12 @@ func NewAutomaticGPUDecodeSession(base *core.Bitmap, levelCount int) (*GPUDecode
 	return &GPUDecodeSession{device: device, pyramid: pyramid}, nil
 }
 
+// NewRequiredGPUDecodeSession reports that the browser backend cannot replay
+// the resident Stream decode batch.
+func NewRequiredGPUDecodeSession(*core.Bitmap, int) (*GPUDecodeSession, error) {
+	return nil, errGPUDecodeUnavailable
+}
+
 // ReplaceBase refreshes the resident pyramid when frame geometry is stable.
 func (session *GPUDecodeSession) ReplaceBase(base *core.Bitmap) error {
 	if session == nil {

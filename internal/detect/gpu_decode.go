@@ -106,6 +106,20 @@ func NewAutomaticGPUDecodeSession(base *core.Bitmap, levelCount int) (*GPUDecode
 	return automaticGPUDecode.begin(base, levelCount)
 }
 
+// NewRequiredGPUDecodeSession uses the same resident route without the
+// automatic workload crossover and surfaces acquisition failures.
+func NewRequiredGPUDecodeSession(base *core.Bitmap, levelCount int) (*GPUDecodeSession, error) {
+	session, err := automaticGPUDecode.acquireSession(base, levelCount, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := session.WaitReplayKernels(); err != nil {
+		_ = session.Close()
+		return nil, err
+	}
+	return session, nil
+}
+
 // ReplaceBase refreshes the retained image pyramid without rebuilding its
 // sized workspace. A stream reuses this seam for coherent frames with stable
 // geometry; the upload and every halving pass overwrite all frame-owned
@@ -272,18 +286,35 @@ func (runtime *gpuDecodeRuntime) begin(
 	base *core.Bitmap,
 	levelCount int,
 ) (*GPUDecodeSession, error) {
+	return runtime.acquireSession(base, levelCount, false)
+}
+
+func (runtime *gpuDecodeRuntime) acquireSession(
+	base *core.Bitmap,
+	levelCount int,
+	required bool,
+) (*GPUDecodeSession, error) {
 	phaseprobe.Mark("session.begin.start")
 	defer phaseprobe.Mark("session.begin.return")
 	if runtime == nil || runtime.devices == nil || base == nil ||
-		gpuRoutesDisabled.Load() || !automaticGPUWorkload(base.Width, base.Height) {
+		gpuRoutesDisabled.Load() || !required && !automaticGPUWorkload(base.Width, base.Height) {
+		if required {
+			return nil, errors.New("jabcode: resident GPU decode is unavailable")
+		}
 		return nil, nil
 	}
 	phaseprobe.Mark("session.await_warm.start")
 	runtime.awaitWarm()
 	phaseprobe.Mark("session.await_warm.end")
-	device, err := runtime.devices.deviceFor(base.Width, base.Height)
+	device, err := runtime.devices.discover()
 	phaseprobe.Markf("session.device.ready", "error=%t available=%t", err != nil, device != nil)
 	if err != nil || device == nil {
+		if required {
+			if err == nil {
+				err = errors.New("jabcode: no resident GPU device")
+			}
+			return nil, err
+		}
 		return nil, nil
 	}
 	// The cached workspace has one owner. A prior successful decode may have

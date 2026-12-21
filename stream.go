@@ -49,6 +49,28 @@ type Stream struct {
 // NewStream returns a Stream ready for its first frame.
 func NewStream() *Stream { return &Stream{} }
 
+// DecodeRoute selects where a Stream searches and reads camera frames.
+type DecodeRoute = read.DecodeRoute
+
+const (
+	// DecodeAuto lets the stream use the GPU or CPU according to availability.
+	DecodeAuto = read.DecodeAuto
+	// DecodeGPU requires device search and correction. A device miss stays a
+	// decode miss, and a device partial is returned without host retries.
+	DecodeGPU = read.DecodeGPU
+	// DecodeCPU reads on the host without acquiring a GPU session.
+	DecodeCPU = read.DecodeCPU
+)
+
+// ErrGPUUnavailable indicates that a forced GPU frame could not run its
+// device route. Use errors.Is to distinguish it from a completed GPU miss.
+var ErrGPUUnavailable = read.ErrGPUUnavailable
+
+// SetDecodeRoute selects the route for subsequent frames. Changing it clears
+// retained search and correction state so a measurement starts on the selected
+// route's own evidence. In-flight frames keep their selected route.
+func (st *Stream) SetDecodeRoute(route DecodeRoute) error { return st.s.SetDecodeRoute(route) }
+
 // LastReadOnGPU reports whether the GPU read the message of the frame that
 // completed last. A frame the stream reads at the symbol position an earlier
 // frame found is read on the CPU, as are frames without a GPU and frames that

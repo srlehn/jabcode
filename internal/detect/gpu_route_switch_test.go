@@ -12,6 +12,22 @@ import (
 	"github.com/srlehn/jabcode/internal/core"
 )
 
+func TestRequiredGPUBypassesWorkloadGateAndReportsDiscoveryError(t *testing.T) {
+	unavailable := errors.New("test adapter unavailable")
+	opens := 0
+	runtime := newGPUDecodeRuntime(newGPUDeviceCache(func() (*vulki.Device, error) {
+		opens++
+		return nil, unavailable
+	}))
+	base := &core.Bitmap{Width: 320, Height: 240, Channels: 4}
+	if session, err := runtime.begin(base, 1); session != nil || err != nil || opens != 0 {
+		t.Fatalf("automatic session %v, error %v, opens %d", session, err, opens)
+	}
+	if session, err := runtime.acquireSession(base, 1, true); session != nil || !errors.Is(err, unavailable) || opens != 1 {
+		t.Fatalf("required session %v, error %v, opens %d", session, err, opens)
+	}
+}
+
 // A disabled switch has to stop the route before device discovery, not merely
 // somewhere. Counting opens is what proves it: a check placed after the device
 // was borrowed would still return no session and still look correct from the
