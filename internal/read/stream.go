@@ -22,7 +22,9 @@ import (
 // scale attempt and one admission-gated payload correction on the host, with one
 // retry of that correction along the alignment patterns, then returns and waits
 // for the next frame: in a coherent sequence the next frame is usually cheaper
-// than searching this one harder. Hypotheses the budget could not try carry over
+// than searching this one harder. For the same reason its host finder search
+// leaves out the print binarizations Decode keeps for printed captures.
+// Hypotheses the budget could not try carry over
 // to the following frames in deterministic order, so a hard first lock
 // (rotated, or small in the frame) is found across a few frames instead of
 // inside one. The zero value is ready to use.
@@ -1085,7 +1087,8 @@ func (f *streamFrame) readSeeded(frame *preparedFrame, attempt detect.PrimaryBat
 func (f *streamFrame) observePreparedFrame(frame *preparedFrame, rf *finding, capabilities wire.Capabilities,
 	wantedFinders detect.FinderFamilySet) *streamObservation {
 	ch := frame.detectorChannels()
-	d := &detect.PrimaryDetector{BM: frame.bitmap, Ch: ch, Mode: detect.IntensiveDetect, DeferDirections: true}
+	d := &detect.PrimaryDetector{BM: frame.bitmap, Ch: ch, Mode: detect.IntensiveDetect,
+		DeferDirections: true, SkipPrintPasses: true}
 	found := d.LocateFinderFamilies(wantedFinders)
 	if observed := f.observeLocatedDetector(frame.bitmap, d, found, rf, capabilities); observed != nil {
 		return observed

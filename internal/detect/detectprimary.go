@@ -663,6 +663,12 @@ type PrimaryDetector struct {
 	DeferDirections bool
 	deferred        *deferredDirections
 
+	// SkipPrintPasses ends the pass ladder before its two print binarizations.
+	// A stream sets it: its next frame is another chance at the same code, so a
+	// frame without a readable one stops before the passes that serve printed
+	// single captures. Ordinary reads leave it off and keep every pass.
+	SkipPrintPasses bool
+
 	// materializeBitmap and materializeChannels fill the balanced pixels and
 	// the binarized masks a device batch kept resident, when the host's docked
 	// walk reads them. Each runs at most once, while the batch's context is
@@ -1086,7 +1092,7 @@ func (d *PrimaryDetector) locateFinderFamilies(
 		maxSurvivors[FinderFamilyCurrent] <= printRetryMaxSurvivors
 	bsiPrint := wantBSI && d.bsiFamilySeedModules.len() >= printRetryMinSeeds &&
 		maxSurvivors[FinderFamilyBSI] <= printRetryMaxSurvivors
-	if currentPrint || bsiPrint {
+	if (currentPrint || bsiPrint) && !d.SkipPrintPasses {
 		// Two binarizations, and the first success wins, so order matters:
 		// on coarse grain the sharp pass can succeed with a wrong finder
 		// quad and poison the downstream side estimate - the low-passed one

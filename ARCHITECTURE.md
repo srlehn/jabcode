@@ -620,7 +620,9 @@ of the frame's clutter competing for its candidate budget.
   corrections across frames. A quad the image rows located is sampled before
   the other scan directions are walked, and they run only when no
   interpretation admits that sample; a single-image read walks them first.
-  The internal forced-variant constructor uses the same graph.
+  A stream's host locate ends its pass ladder before the two print
+  binarizations, which serve printed single captures; the device batch still
+  runs them. The internal forced-variant constructor uses the same graph.
   `Reset` clears route scheduling, geometry, pending hypotheses, work counters,
   and content evidence; internal oracle streams retain only their forced
   capability. Where a corrected primary's secondaries do not all read at its
