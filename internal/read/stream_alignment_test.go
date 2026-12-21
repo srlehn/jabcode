@@ -8,6 +8,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/srlehn/jabcode/internal/core"
 	"github.com/srlehn/jabcode/internal/detect"
 	"github.com/srlehn/jabcode/internal/wire"
 )
@@ -47,6 +48,37 @@ func TestStreamHostScanForgetsTheDeviceVerdict(t *testing.T) {
 	}
 	if f.work.alignmentRetries != 1 {
 		t.Errorf("%d alignment retries, want one", f.work.alignmentRetries)
+	}
+}
+
+func TestStreamHostLocateCanAlignAfterDeviceSeedMiss(t *testing.T) {
+	payload := bytes.Repeat([]byte{0x00, 0x5c, 0x44, 0xff}, 300)
+	img := bend(encodeStreamTestSide(t, wire.EncodeISO23634, payload, 20), bentPixels)
+	frame := newPreparedFrame(core.BitmapFromImage(img))
+	f := &streamFrame{s: &Stream{}}
+	capabilities := f.begin()
+	family := detect.FinderFamilyCurrent
+
+	// Hold a sampled device quad whose grid does not overlap this canvas.
+	attempt := detect.PrimaryBatchAttempt{Side: image.Pt(97, 97)}
+	for i, center := range []core.PointF{{X: -500, Y: -500}, {X: -50, Y: -500},
+		{X: -50, Y: -50}, {X: -500, Y: -50}} {
+		attempt.Patterns[i] = detect.FinderPattern{Center: center, ModuleSize: 5, Typ: i}
+	}
+	read := streamDeviceRead{sampled: true, family: family, attempt: attempt}
+	src := img.Bounds().Size()
+	if _, _, ok := f.readSeeded(frame, read, func(*finding) {}, src, capabilities); ok ||
+		f.work.correctionChains != 0 {
+		t.Fatal("the device seed did not leave the host free to locate")
+	}
+	var rf finding
+	observed := f.observePreparedFrame(frame, &rf, capabilities, family.Mask())
+	if observed == nil {
+		t.Fatal("the host could not locate the bent code")
+	}
+	message, ok := f.finishStreamObservation(frame, observed, rf, src, capabilities)
+	if !ok || !bytes.Equal(message.Data, payload) || f.work.alignmentRetries != 1 {
+		t.Fatalf("the independently located quad did not read with alignment: %+v", f.work)
 	}
 }
 

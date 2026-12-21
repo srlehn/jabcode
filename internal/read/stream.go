@@ -20,10 +20,11 @@ import (
 // work quota. Unlike the single-image Decode, which escalates
 // through regions of interest until everything failed, a Stream frame spends at
 // most one replay of a remembered hypothesis, one whole-frame scan, one queued
-// scale attempt and one admission-gated payload correction on the host, with one
-// retry of that correction along the alignment patterns, then returns and waits
-// for the next frame: in a coherent sequence the next frame is usually cheaper
-// than searching this one harder. For the same reason its finder search, on
+// scale attempt. If those leave a remembered primary unread and the host
+// correction unspent, the stream checks the area around the remembered quad.
+// The host spends one admission-gated payload correction with one alignment
+// retry. In a coherent sequence the next frame is usually cheaper than
+// searching this one harder. For the same reason its finder search, on
 // the host and on the device, runs the raw binarization alone and leaves out
 // the averaged, descreen and print retries Decode keeps for hard captures.
 // Hypotheses the budget could not try carry over
@@ -126,9 +127,8 @@ type streamFrame struct {
 	// which some secondary did on no canvas.
 	parts []SymbolPart
 
-	// deviceAligned is set while the level being read had a device batch judge
-	// the current family, whose graph has its own alignment retry. A batch that
-	// failed to run, or did not weigh everything, leaves the retry to the host.
+	// deviceAligned applies only while reusing the device's sampled quad. A
+	// host locate can find different geometry that needs its own alignment.
 	deviceAligned bool
 
 	// undecoded is what a primary the frame sampled declared where no enabled
@@ -766,9 +766,8 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 			found.scale(float64(src.X)/float64(lb.Dx()), float64(src.Y)/float64(lb.Dy()))
 		}
 		wanted := wantedFinders
-		f.deviceAligned = false // the level before may have had a batch, this one not
+		f.deviceAligned = false
 		if read, ok := f.deviceRead(img, p, hyp, wanted, capabilities); ok {
-			f.deviceAligned = wanted.Has(detect.FinderFamilyCurrent) && !read.unjudged.Has(detect.FinderFamilyCurrent)
 			if read.data != nil {
 				f.readOnGPU = true
 				f.work.correctionChains++
@@ -814,7 +813,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 				return nil, false
 			case read.sampled:
 				before := f.work.correctionChains
-				data, rf, ok := f.readSeeded(frame(), read.attempt, read.family, toFrame, src, capabilities)
+				data, rf, ok := f.readSeeded(frame(), read, toFrame, src, capabilities)
 				if ok || f.parts != nil {
 					rf.payload = nil
 					f.remember(streamPrior{side: f.provenSide(key.side), f: rf, src: src})
@@ -868,11 +867,16 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	// re-locating scan on the SAME prepared canvas - the finder search is
 	// what survives hand-held drift the stale quad cannot. A miss keeps the
 	// entry: geometry decays on repeated disagreement, not on one bad frame.
-	if r, ok := f.latestPrior(); ok {
+	r, havePrior := f.latestPrior()
+	var recoveryCanvas func() *preparedFrame
+	if havePrior {
 		f.work.replayAttempts++
 		hyp := streamHyp{side: r.side}
 		frame := canvas(hyp)
 		if !requiredGPU && r.f.located && r.src == src {
+			if r.f.family == detect.FinderFamilyCurrent {
+				recoveryCanvas = frame
+			}
 			if data, ok := f.replayQuad(frame(), hypothesisBounds(src, p, hyp), r, capabilities); ok {
 				return data, nil
 			}
@@ -923,7 +927,51 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 	if f.gpuErr != nil && requiredGPU {
 		return nil, f.gpuErr
 	}
+	if recoveryCanvas != nil && f.work.correctionChains == 0 {
+		if data, ok := f.relocateNearPrior(recoveryCanvas(), r, src, capabilities); ok {
+			return data, nil
+		}
+	}
 	return nil, f.undecoded.err()
+}
+
+// relocateNearPrior excludes unrelated finders when hand drift invalidates a
+// remembered quad. Docked symbols still read from the full level after the
+// primary has been located.
+func (f *streamFrame) relocateNearPrior(frame *preparedFrame, prior streamPrior, src image.Point,
+	capabilities wire.Capabilities) (*Message, bool) {
+	bm := frame.bitmap
+	sx, sy := float64(bm.Width)/float64(src.X), float64(bm.Height)/float64(src.Y)
+	quad := prior.f
+	quad.scale(sx, sy)
+	x0, y0, x1, y1 := quad.quad[0].X, quad.quad[0].Y, quad.quad[0].X, quad.quad[0].Y
+	for _, pt := range quad.quad[1:] {
+		x0, y0 = min(x0, pt.X), min(y0, pt.Y)
+		x1, y1 = max(x1, pt.X), max(y1, pt.Y)
+	}
+	marginX, marginY := (x1-x0)/4, (y1-y0)/4
+	bounds := image.Rect(0, 0, bm.Width, bm.Height)
+	region := image.Rect(int(math.Floor(x0-marginX)), int(math.Floor(y0-marginY)),
+		int(math.Ceil(x1+marginX)), int(math.Ceil(y1+marginY))).Intersect(bounds)
+	if region.Empty() || region.Eq(bounds) {
+		return nil, false
+	}
+	crop := detect.CropImage(bm.NRGBA(), region)
+	var rf finding
+	observed := f.observePreparedFrame(newPreparedFrame(core.BitmapFromImage(crop)), &rf,
+		capabilities, prior.f.family.Mask())
+	if observed == nil {
+		return nil, false
+	}
+	rf.toImage(region.Min)
+	observed.symbols[0].PatternPositions = rf.quad
+	rf.scale(1/sx, 1/sy)
+	data, ok := f.finishStreamObservation(frame, observed, rf, src, capabilities)
+	if ok || f.parts != nil {
+		rf.payload = nil
+		f.remember(streamPrior{side: f.provenSide(prior.side), f: rf, src: src})
+	}
+	return data, ok
 }
 
 // streamDeviceRead is what one batched device read of a level answers for a
@@ -1096,11 +1144,14 @@ func (s *Stream) selectDeviceRoute(capabilities wire.Capabilities, family detect
 // offsets, then the frame's correction and the evidence group. It is the
 // stream's form of the CPU seeded route an ordinary read takes after a failed
 // batch, a different sampler and corrector rather than the batch again.
-func (f *streamFrame) readSeeded(frame *preparedFrame, attempt detect.PrimaryBatchAttempt,
-	family detect.FinderFamily, toFrame func(*finding), src image.Point,
+func (f *streamFrame) readSeeded(frame *preparedFrame, read streamDeviceRead,
+	toFrame func(*finding), src image.Point,
 	capabilities wire.Capabilities) (*Message, finding, bool) {
+	family := read.family
+	f.deviceAligned = family == detect.FinderFamilyCurrent && !read.unjudged.Has(family)
+	defer func() { f.deviceAligned = false }()
 	d := &detect.PrimaryDetector{BM: frame.bitmap, Mode: detect.IntensiveDetect}
-	d.PublishPrimaryBatchAttempt(attempt, family)
+	d.PublishPrimaryBatchAttempt(read.attempt, family)
 	var rf finding
 	var sample streamSample
 	sampled := false

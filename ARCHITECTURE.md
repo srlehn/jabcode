@@ -617,7 +617,11 @@ of the frame's clutter competing for its candidate budget.
 - **`stream.go`** - `Stream`: deterministic frame-sequence decoding under one
   replay, one upright scan, one carried finer-scale attempt and one host
   correction chain per frame, retried once along the alignment patterns where
-  no device batch made that retry. Each docked symbol has the same one retry.
+  no device batch made that retry on the same quad. If these scans miss and
+  have spent no correction, one search around a remembered current-family
+  quad can recover a primary obscured by unrelated finder candidates. Its
+  docked symbols use the full canvas. Each docked symbol has one alignment
+  retry.
   Recent winning quads and unused hypotheses are
   bounded search state; a miss never falls through to the exhaustive
   single-image ladder. One capability mask determines the finder signatures in

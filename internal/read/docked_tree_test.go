@@ -48,6 +48,39 @@ func framed(code image.Image, size image.Point, covered ...image.Rectangle) *ima
 	return frame
 }
 
+func TestStreamRelocatesPrimaryWithoutCroppingSecondaries(t *testing.T) {
+	code, payload, _, _ := dockedRow(t, 6)
+	size := image.Pt(1280, 720)
+	capabilities := wire.ISO23634.Mask()
+	frame := framed(code, size)
+	var prior finding
+	var s Stream
+	f := &streamFrame{s: &s}
+	f.begin()
+	if f.observePreparedFrame(newPreparedFrame(core.BitmapFromImage(frame)), &prior,
+		capabilities, detect.FinderFamilyCurrent.Mask()) == nil {
+		t.Fatal("could not locate the initial primary")
+	}
+
+	shift := image.Pt(30, 18)
+	moved := image.NewNRGBA(frame.Bounds())
+	draw.Draw(moved, moved.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(moved, frame.Bounds().Add(shift), frame, image.Point{}, draw.Src)
+	canvas := newPreparedFrame(core.BitmapFromImage(moved))
+	lock := streamPrior{side: size.Y, f: prior, src: size}
+	if _, ok := f.replayQuad(canvas, moved.Bounds(), lock, capabilities); ok || f.work.correctionChains != 0 {
+		t.Fatal("the stale quad did not leave the frame eligible for relocation")
+	}
+	message, ok := f.relocateNearPrior(canvas, lock, size, capabilities)
+	if !ok || !bytes.Equal(message.Data, payload) {
+		t.Fatal("relocation did not read the primary and both docked symbols")
+	}
+	got, ok := f.latestPrior()
+	if !ok || got.f.quad[0].X <= prior.quad[0].X {
+		t.Fatal("relocation did not remember the shifted primary in frame coordinates")
+	}
+}
+
 // TestDockedTreeKeepsWhatEachScaleRead gives a frame whose halved scale lost one
 // symbol and whose full scale lost the other. The two together are the whole
 // code, and neither may be read a second time.
