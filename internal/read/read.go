@@ -266,6 +266,10 @@ type finding struct {
 	// batched is set, so the report shows the sample that attempt read.
 	attempt detect.BatchGridKey
 	batched bool
+	// undecoded is the largest colour mode a primary the route sampled
+	// declared where no enabled variant reads it. It survives the geometry
+	// being replaced, so a failed read can still name it.
+	undecoded undecoded
 }
 
 // locateFromBatch publishes a batch attempt's geometry as the finding.
@@ -408,10 +412,11 @@ func decodeRoutesCapabilities(img image.Image, tr *routeTrace, capabilities wire
 	WarmGPUForFrame(bounds.Dx(), bounds.Dy())
 	if p := newPyramid(img); p != nil {
 		tr.setLevels(p.count())
-		if data, _, ok := decodePyramidCapabilities(p, tr, capabilities); ok {
+		data, _, missing, ok := decodePyramidCapabilities(p, tr, capabilities)
+		if ok {
 			return data, nil
 		}
-		return nil, errDecodeFailed
+		return nil, missing.err()
 	}
 	tr.setLevels(1)
 	// The search abandons losing route slots without joining them, so every
@@ -419,13 +424,14 @@ func decodeRoutesCapabilities(img image.Image, tr *routeTrace, capabilities wire
 	// exactly once here (the pyramid path gets the same guarantee from its
 	// level copies). A straggler may then briefly keep reading this base
 	// after the decode returns without racing the caller's buffer reuse.
-	if data, ok := decodeSearchCapabilities(pyramidBase(img), nil, tr, capabilities); ok {
+	data, missing, ok := decodeSearchCapabilities(pyramidBase(img), nil, tr, capabilities)
+	if ok {
 		return data, nil
 	}
-	return nil, errDecodeFailed
+	return nil, missing.err()
 }
 
-func decodeSearchCapabilities(img image.Image, quit func() bool, tr *routeTrace, capabilities wire.Capabilities) (data *Message, ok bool) {
+func decodeSearchCapabilities(img image.Image, quit func() bool, tr *routeTrace, capabilities wire.Capabilities) (data *Message, missing undecoded, ok bool) {
 	return decodeSearchScaled(img, quit, tr, capabilities, true)
 }
 
@@ -439,26 +445,30 @@ func decodeSearchScaled(
 	tr *routeTrace,
 	capabilities wire.Capabilities,
 	baseScale bool,
-) (data *Message, ok bool) {
+) (data *Message, missing undecoded, ok bool) {
 	var f finding
 	detail := tr.beginAttempt(-1)
 	data, stage, evidence := decodeBitmapFindingTracedCapabilities(core.BitmapFromImage(img), quit, &f, detail, capabilities)
 	tr.finishAttempt(routeAttempt{kind: "frame", roi: -1, stage: stage, side: f.side, deg: attemptDeg(&f)}, detail, messageTransmission(data))
 	if stage == readDecoded {
-		return data, true
+		return data, undecoded{}, true
 	}
 	// A blank or near-uniform image has no finder structure to region-search
 	// for either - the cheap uniform bailout.
 	if !evidence || (quit != nil && quit()) {
-		return nil, false
+		return nil, f.undecoded, false
 	}
-	if data, ok := decodeRetriesRegionsCapabilities(img, quit, nil, baseScale, tr, capabilities); ok {
-		return data, true
+	// The regions publish into f as well; past this point only its
+	// undecoded report is read.
+	if data, ok := decodeRetriesRegionsCapabilities(img, quit, &f, baseScale, tr, capabilities); ok {
+		return data, undecoded{}, true
 	}
 	if !baseScale || stage != readNoFinders || (quit != nil && quit()) {
-		return nil, false
+		return nil, f.undecoded, false
 	}
-	return decodeEnlarged(img, quit, tr, capabilities)
+	data, missing, ok = decodeEnlarged(img, quit, tr, capabilities)
+	missing.merge(f.undecoded)
+	return data, missing, ok
 }
 
 // decodeEnlarged reruns the whole-frame ladder once on an interpolated
@@ -485,18 +495,18 @@ func decodeEnlarged(
 	quit func() bool,
 	tr *routeTrace,
 	capabilities wire.Capabilities,
-) (data *Message, ok bool) {
+) (data *Message, missing undecoded, ok bool) {
 	b := img.Bounds()
 	if min(b.Dx(), b.Dy()) >= detect.SmallestVerifiableFrame() {
-		return nil, false
+		return nil, undecoded{}, false
 	}
 	// The enlarged ladder repeats the whole-frame, rotation and region kinds, so
 	// its attempts are stamped with their own trace level: a diagnostic reader
 	// must be able to tell which scale an attempt ran on.
 	sub := tr.slot(enlargedTraceLevel)
-	data, ok = decodeSearchScaled(detect.UpscaleNRGBA(nrgbaBase(img), enlargeFactor), quit, sub, capabilities, false)
+	data, missing, ok = decodeSearchScaled(detect.UpscaleNRGBA(nrgbaBase(img), enlargeFactor), quit, sub, capabilities, false)
 	tr.merge(sub)
-	return data, ok
+	return data, missing, ok
 }
 
 func decodeRetriesRegionsCapabilities(img image.Image, quit func() bool, f *finding, regions bool, tr *routeTrace, capabilities wire.Capabilities) (data *Message, ok bool) {
@@ -622,6 +632,10 @@ func runRouteSlots(
 		tr.merge(traces[slot])
 		r := &results[slot]
 		decoded := r.stage == readDecoded
+		if f != nil {
+			r.rf.undecoded.merge(f.undecoded)
+			f.undecoded = r.rf.undecoded
+		}
 		if r.rf.located && f != nil && (decoded || !f.located) {
 			r.rf.toImage(r.off)
 			r.rf.payload = cloneMessage(r.data)
@@ -1941,6 +1955,9 @@ func decodeCurrentFinderHypothesis(
 		result.finding.payload = cloneMessage(data)
 		break
 	}
+	if result.stage != readDecoded && !d.Quitting() {
+		result.finding.undecoded = undecodedPrimary(matrix, base, capabilities)
+	}
 	finishCurrentFinderHypothesisDetail(d, result.detail)
 	return result
 }
@@ -1981,7 +1998,9 @@ func commitCurrentFinderHypothesis(
 		copy(d.FPs[:4], result.patterns[:])
 	}
 	if f != nil {
+		prior := f.undecoded
 		*f = result.finding
+		f.undecoded.merge(prior)
 	}
 	if detail != nil && result.detail != nil {
 		*detail = *result.detail
@@ -2025,6 +2044,9 @@ func decodeLocatedDetector(
 			copy(result.patterns[:], d.FPs[:4])
 			if result.stage > stage {
 				stage = result.stage
+			}
+			if f != nil {
+				f.undecoded.merge(result.finding.undecoded)
 			}
 			if !haveBest || result.stage > best.stage {
 				best, haveBest = result, true

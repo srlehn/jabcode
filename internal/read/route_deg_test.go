@@ -36,7 +36,7 @@ func TestSeededRouteCarriesTheSeedDirection(t *testing.T) {
 		seed.sizes[i] = 4
 	}
 	tr := &routeTrace{level: -1}
-	_, _, _ = decodeSeededTracedCapabilities(p, seed, func() bool { return false }, tr, wire.ISO23634.Mask())
+	_, _, _ = decodeSeededTracedCapabilities(p, &seed, func() bool { return false }, tr, wire.ISO23634.Mask())
 
 	if len(tr.attempts) == 0 {
 		t.Fatal("the seeded route recorded no attempt")

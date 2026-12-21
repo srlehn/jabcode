@@ -749,7 +749,11 @@ a local one.
 
 - **ISO encoding, additive decoding.** A default `Encoder` writes the
   ISO target. An untagged `Decode` accepts only ISO; build tags
-  add high-colour, BSI and legacy decoder bits. The fixed attempt order is ISO,
+  add high-colour, BSI and legacy decoder bits. A read that fails after
+  sampling a current-family primary whose colour mode only a left-out variant
+  defines, and which that variant interprets with clean metadata, says so in
+  its error and names the tag; it never replaces a read. The fixed attempt
+  order is ISO,
   high-colour when ISO rejected a reserved colour mode, current C, BSI, then
   pre-v2.0 C. Successful ISO reads never pay a fallback correction chain. The
   verified C-reference baseline is commit `3b56eef7` (2026-04-17). Ported

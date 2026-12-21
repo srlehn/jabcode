@@ -32,21 +32,23 @@ import (
 // The chain is sequential and sourced only from the deterministic finding, so
 // its result is a pure function of the input regardless of scheduling.
 func decodeSeeded(levels []*image.NRGBA, f finding, quit func() bool) (data []byte, side int, ok bool) {
-	message, side, ok := decodeSeededTracedCapabilities(eagerPyramid(levels), f, quit, nil, compiledCapabilities())
+	message, side, ok := decodeSeededTracedCapabilities(eagerPyramid(levels), &f, quit, nil, compiledCapabilities())
 	return messageTransmission(message), side, ok
 }
 
 func decodeSeededTraced(levels []*image.NRGBA, f finding, quit func() bool, tr *routeTrace) (data []byte, side int, ok bool) {
-	message, side, ok := decodeSeededTracedCapabilities(eagerPyramid(levels), f, quit, tr, compiledCapabilities())
+	message, side, ok := decodeSeededTracedCapabilities(eagerPyramid(levels), &f, quit, tr, compiledCapabilities())
 	return messageTransmission(message), side, ok
 }
 
 func decodeSeededTracedOnly(levels []*image.NRGBA, f finding, quit func() bool, tr *routeTrace, variant wire.Variant) (data []byte, side int, ok bool) {
-	message, side, ok := decodeSeededTracedCapabilities(eagerPyramid(levels), f, quit, tr, variant.Mask())
+	message, side, ok := decodeSeededTracedCapabilities(eagerPyramid(levels), &f, quit, tr, variant.Mask())
 	return messageTransmission(message), side, ok
 }
 
-func decodeSeededTracedCapabilities(p *pyramid, f finding, quit func() bool, tr *routeTrace, capabilities wire.Capabilities) (data *Message, side int, ok bool) {
+// decodeSeededTracedCapabilities reads the seed's geometry and adds to
+// f.undecoded what the primaries it sampled declared.
+func decodeSeededTracedCapabilities(p *pyramid, f *finding, quit func() bool, tr *routeTrace, capabilities wire.Capabilities) (data *Message, side int, ok bool) {
 	base := p.dim(0)
 	for j := 1; j < p.count(); j++ {
 		if quit() {
@@ -77,8 +79,8 @@ func decodeSeededTracedCapabilities(p *pyramid, f finding, quit func() bool, tr 
 			tr.level = j
 		}
 		detail := tr.beginAttempt(-1)
-		payload, stage, okj := decodeFromQuadFamilyTracedCapabilities(bm, fps, f.side, f.family, quit, detail, capabilities)
-		tr.finishAttempt(routeAttempt{kind: "seeded", roi: -1, stage: stage, side: f.side, deg: attemptDeg(&f)}, detail, messageTransmission(payload))
+		payload, stage, okj := decodeFromQuadFamilyTracedCapabilities(bm, fps, f.side, f.family, quit, detail, capabilities, &f.undecoded)
+		tr.finishAttempt(routeAttempt{kind: "seeded", roi: -1, stage: stage, side: f.side, deg: attemptDeg(f)}, detail, messageTransmission(payload))
 		if tr != nil {
 			tr.level = oldLevel
 		}
@@ -118,13 +120,15 @@ func decodeFromQuadTracedOnly(bm *core.Bitmap, fps [4]detect.FinderPattern, side
 }
 
 func decodeFromQuadTracedCapabilities(bm *core.Bitmap, fps [4]detect.FinderPattern, sideSize image.Point, quit func() bool, detail *DiagnosticAttempt, capabilities wire.Capabilities) (data *Message, stage readStage, ok bool) {
-	return decodeFromQuadFamilyTracedCapabilities(bm, fps, sideSize, detect.FinderFamilyCurrent, quit, detail, capabilities)
+	return decodeFromQuadFamilyTracedCapabilities(bm, fps, sideSize, detect.FinderFamilyCurrent, quit, detail, capabilities, nil)
 }
 
 // decodeFromQuadFamilyTracedCapabilities samples known geometry once and sends
 // that matrix only to interpretations compatible with the finder signature
 // that established it. It never repeats finder detection for another format.
-func decodeFromQuadFamilyTracedCapabilities(bm *core.Bitmap, fps [4]detect.FinderPattern, sideSize image.Point, family detect.FinderFamily, quit func() bool, detail *DiagnosticAttempt, capabilities wire.Capabilities) (data *Message, stage readStage, ok bool) {
+// A current-family sample none of them reads adds what it declared to missing
+// (nil to skip).
+func decodeFromQuadFamilyTracedCapabilities(bm *core.Bitmap, fps [4]detect.FinderPattern, sideSize image.Point, family detect.FinderFamily, quit func() bool, detail *DiagnosticAttempt, capabilities wire.Capabilities, missing *undecoded) (data *Message, stage readStage, ok bool) {
 	if detail != nil {
 		detail.Balanced = bm
 		detail.Finders = append([]detect.FinderPattern(nil), fps[:]...)
@@ -236,6 +240,9 @@ func decodeFromQuadFamilyTracedCapabilities(bm *core.Bitmap, fps [4]detect.Finde
 		if ok {
 			return data, readDecoded, true
 		}
+	}
+	if missing != nil {
+		missing.merge(undecodedPrimary(matrix, base, capabilities))
 	}
 	return nil, readSampled, false
 }

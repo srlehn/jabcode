@@ -184,7 +184,7 @@ func nrgbaBase(img image.Image) *image.NRGBA {
 	return pyramidBase(img)
 }
 
-func decodePyramidCapabilities(p *pyramid, tr *routeTrace, capabilities wire.Capabilities) (data *Message, side int, ok bool) {
+func decodePyramidCapabilities(p *pyramid, tr *routeTrace, capabilities wire.Capabilities) (data *Message, side int, missing undecoded, ok bool) {
 	return decodePyramidCapabilitiesWithGPU(
 		p,
 		tr,
@@ -203,7 +203,7 @@ func decodePyramidCapabilitiesWithGPU(
 	tr *routeTrace,
 	capabilities wire.Capabilities,
 	newGPUSession gpuDecodeSessionFactory,
-) (data *Message, side int, ok bool) {
+) (data *Message, side int, missing undecoded, ok bool) {
 	gpuBase := &core.Bitmap{
 		Width: p.base.Rect.Dx(), Height: p.base.Rect.Dy(), Channels: 4, Pix: p.base.Pix,
 	}
@@ -254,6 +254,17 @@ func decodePyramidCapabilitiesWithGPU(
 	searchSlot := func(i int) int { return n + 1 + i }
 	historicalSlot := 2*n + 1
 	results := make([]result, 2*n+2)
+	// Each level's routes and the seeded route report what their samples
+	// declared, written before their done channels close and read only once
+	// every route finished without a read.
+	reports := make([]undecoded, n+1)
+	failed := func() undecoded {
+		var missing undecoded
+		for _, report := range reports {
+			missing.merge(report)
+		}
+		return missing
+	}
 	done := make([]chan struct{}, 2*n+2)
 	for s := range done {
 		done[s] = make(chan struct{})
@@ -376,6 +387,7 @@ func decodePyramidCapabilitiesWithGPU(
 			close(done[us])
 			ss := searchSlot(i)
 			if ok || !evidence || quit(ss)() {
+				reports[i] = fp.undecoded
 				if i == 0 {
 					seed <- *fp
 				}
@@ -397,6 +409,7 @@ func decodePyramidCapabilitiesWithGPU(
 				commit(ss)
 				publish(ss)
 			}
+			reports[i] = fp.undecoded
 			if i == 0 {
 				seed <- *fp
 			}
@@ -406,11 +419,12 @@ func decodePyramidCapabilitiesWithGPU(
 	go func() {
 		f := <-seed
 		if f.located && !quit(1)() {
-			if data, side, ok := decodeSeededTracedCapabilities(p, f, quit(1), traces[1], capabilities); ok {
+			if data, side, ok := decodeSeededTracedCapabilities(p, &f, quit(1), traces[1], capabilities); ok {
 				results[1] = result{data, side, true}
 				commit(1)
 				publish(1)
 			}
+			reports[n] = f.undecoded
 		}
 		close(done[1])
 	}()
@@ -429,7 +443,7 @@ func decodePyramidCapabilitiesWithGPU(
 			// theirs, and reading one of those would race their goroutines.
 			tr.merge(traces[s])
 			phaseprobe.Markf("pyramid.return", "slot=%d", s)
-			return results[s].data, results[s].side, true
+			return results[s].data, results[s].side, undecoded{}, true
 		case <-joined:
 		}
 		// Every route finished. A success published in the same moment the last
@@ -438,13 +452,13 @@ func decodePyramidCapabilitiesWithGPU(
 		case s := <-settled:
 			tr.merge(traces[s])
 			phaseprobe.Markf("pyramid.return", "slot=%d", s)
-			return results[s].data, results[s].side, true
+			return results[s].data, results[s].side, undecoded{}, true
 		default:
 		}
 		for s := range done {
 			tr.merge(traces[s])
 		}
-		return nil, 0, false
+		return nil, 0, failed(), false
 	}
 
 	for s := range done {
@@ -452,10 +466,10 @@ func decodePyramidCapabilitiesWithGPU(
 		tr.merge(traces[s])
 		if r := results[s]; r.ok {
 			phaseprobe.Markf("pyramid.return", "slot=%d", s)
-			return r.data, r.side, true
+			return r.data, r.side, undecoded{}, true
 		}
 	}
-	return nil, 0, false
+	return nil, 0, failed(), false
 }
 
 // decodeHistoricalPass is the pyramid's historical route: it reads the

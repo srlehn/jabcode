@@ -123,6 +123,16 @@ type streamFrame struct {
 	// the current family, whose graph has its own alignment retry. A batch that
 	// failed to run, or did not weigh everything, leaves the retry to the host.
 	deviceAligned bool
+
+	// undecoded is what a primary the frame sampled declared where no enabled
+	// variant reads it, for the frame's error when nothing reads.
+	undecoded undecoded
+}
+
+// noteUndecoded keeps what a current-family sample no route of the frame
+// interpreted declared.
+func (f *streamFrame) noteUndecoded(sample streamSample, capabilities wire.Capabilities) {
+	f.undecoded.merge(undecodedPrimary(sample.matrix, sample.base, capabilities))
 }
 
 // provenSide is the scale to remember after a read on a canvas of shorter side
@@ -833,14 +843,14 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 				return data, nil
 			}
 			if f.work.correctionChains >= 1 {
-				return nil, errDecodeFailed
+				return nil, f.undecoded.err()
 			}
 		}
 		if data, ok := scan(hyp, frame); ok {
 			return data, nil
 		}
 		if f.work.correctionChains >= 1 {
-			return nil, errDecodeFailed
+			return nil, f.undecoded.err()
 		}
 	}
 
@@ -851,7 +861,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		return data, nil
 	}
 	if f.work.correctionChains >= 1 {
-		return nil, errDecodeFailed
+		return nil, f.undecoded.err()
 	}
 
 	// One probe-selected rotated (or finer-level) attempt: carried
@@ -870,7 +880,7 @@ func (f *streamFrame) decodeMessage(img image.Image) (*Message, error) {
 		}
 	}
 
-	return nil, errDecodeFailed
+	return nil, f.undecoded.err()
 }
 
 // streamDeviceRead is what one batched device read of a level answers for a
@@ -1056,6 +1066,9 @@ func (f *streamFrame) readSeeded(frame *preparedFrame, attempt detect.PrimaryBat
 			return data, rf, ok
 		}
 	}
+	if sampled && family == detect.FinderFamilyCurrent {
+		f.noteUndecoded(sample, capabilities)
+	}
 	return nil, rf, false
 }
 
@@ -1120,6 +1133,9 @@ func (f *streamFrame) observeLocatedDetector(bitmap *core.Bitmap, d *detect.Prim
 		if observeStreamRoute(samples[familyIndex], route, capabilities, observed) {
 			return observed
 		}
+	}
+	if current := int(detect.FinderFamilyCurrent); sampleOK[current] {
+		f.noteUndecoded(samples[current], capabilities)
 	}
 	return nil
 }
@@ -1245,6 +1261,9 @@ func (f *streamFrame) replayQuad(frame *preparedFrame, lb image.Rectangle, r str
 		}
 	}
 	if !observedOK {
+		if r.f.family == detect.FinderFamilyCurrent {
+			f.noteUndecoded(sample, capabilities)
+		}
 		return nil, false
 	}
 	// Validity pre-check, stricter than the general admission gate: a

@@ -427,7 +427,7 @@ func TestGPUDiagnosticReadTakesTheBatchedRoute(t *testing.T) {
 			session := openDiagnosticSession(t, img, p.count())
 			phaseprobe.Enable()
 			tr := &routeTrace{level: -1, detailed: true, wantImage: tc.wantImage, pictures: new(detect.DiagPictures)}
-			data, _, ok := decodePyramidCapabilitiesWithGPU(
+			data, _, _, ok := decodePyramidCapabilitiesWithGPU(
 				p, tr, compiledCapabilities(),
 				func(got *core.Bitmap, _ int) (*detect.GPUDecodeSession, error) {
 					if err := session.ReplaceBase(got); err != nil {

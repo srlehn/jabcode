@@ -213,7 +213,7 @@ func TestGPUDecodePyramidCurrentTransferBudget(t *testing.T) {
 
 	phaseprobe.Enable()
 	factoryCalls := 0
-	data, _, ok := decodePyramidCapabilitiesWithGPU(
+	data, _, _, ok := decodePyramidCapabilitiesWithGPU(
 		p,
 		nil,
 		compiledCapabilities(),
@@ -329,7 +329,7 @@ func TestGPUDecodePyramidReusesSessionState(t *testing.T) {
 	}
 	before := prepared
 	for at, p := range pyramids {
-		data, _, ok := decodePyramidCapabilities(p, nil, compiledCapabilities())
+		data, _, _, ok := decodePyramidCapabilities(p, nil, compiledCapabilities())
 		if !ok || !bytes.Equal(messageTransmission(data), isoPayload(payloads[at])) {
 			t.Fatalf("GPU reuse decode %d = %q, ok=%v", at, messageTransmission(data), ok)
 		}
@@ -445,7 +445,7 @@ func TestGPUDeviceErrorRestartsOnTheCPURoute(t *testing.T) {
 	}
 
 	phaseprobe.Enable()
-	data, _, ok := decodePyramidCapabilitiesWithGPU(
+	data, _, _, ok := decodePyramidCapabilitiesWithGPU(
 		p, nil, compiledCapabilities(),
 		func(*core.Bitmap, int) (*detect.GPUDecodeSession, error) { return session, nil },
 	)
@@ -477,7 +477,7 @@ func TestDecodePyramidGPUUnavailableFallsBack(t *testing.T) {
 		t.Fatal("automatic GPU fallback image does not hold at least 2 pyramid levels")
 	}
 	openCalls := 0
-	data, _, ok := decodePyramidCapabilitiesWithGPU(
+	data, _, _, ok := decodePyramidCapabilitiesWithGPU(
 		p,
 		nil,
 		compiledCapabilities(),

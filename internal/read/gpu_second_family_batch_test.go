@@ -346,7 +346,7 @@ func TestGPUDecodePyramidHistoricalTransferBudget(t *testing.T) {
 			}
 
 			phaseprobe.Enable()
-			data, _, ok := decodePyramidCapabilitiesWithGPU(
+			data, _, _, ok := decodePyramidCapabilitiesWithGPU(
 				p, nil, compiledCapabilities(),
 				func(got *core.Bitmap, levels int) (*detect.GPUDecodeSession, error) {
 					if levels != p.count() || got.Width != base.Width || got.Height != base.Height {
@@ -563,7 +563,7 @@ func TestGPUPyramidReadsHistoricalBesideAFailedCorrection(t *testing.T) {
 		t.Fatalf("compile GPU composite kernels: %v", err)
 	}
 	phaseprobe.Enable()
-	data, _, ok := decodePyramidCapabilitiesWithGPU(
+	data, _, _, ok := decodePyramidCapabilitiesWithGPU(
 		p, nil, compiledCapabilities(),
 		func(got *core.Bitmap, levels int) (*detect.GPUDecodeSession, error) {
 			if err := session.ReplaceBase(got); err != nil {
